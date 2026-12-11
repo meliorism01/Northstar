@@ -81,6 +81,43 @@ public class Order {
     @Column(name = "customer_notes", length = 1024)
     private String customerNotes;
 
+    @Column(name = "external_order_id", length = 128)
+    private String externalOrderId;
+
+    @Column(name = "external_order_number", length = 128)
+    private String externalOrderNumber;
+
+    @Column(name = "store_connection_id")
+    private UUID storeConnectionId;
+
+    @Column(name = "import_job_id")
+    private UUID importJobId;
+
+    @Column(name = "source_event_id", length = 160)
+    private String sourceEventId;
+
+    @Column(name = "source_payload_ref", length = 512)
+    private String sourcePayloadRef;
+
+    @Column(name = "source_created_at")
+    private OffsetDateTime sourceCreatedAt;
+
+    @Column(name = "received_at", nullable = false)
+    private OffsetDateTime receivedAt;
+
+    @Column(name = "tax_amount", nullable = false, precision = 14, scale = 2)
+    private BigDecimal taxAmount = BigDecimal.ZERO.setScale(2);
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "fulfillment_status", nullable = false, length = 32)
+    private FulfillmentStatus fulfillmentStatus = FulfillmentStatus.UNFULFILLED;
+
+    @Column(name = "customer_instructions", length = 1024)
+    private String customerInstructions;
+
+    @Column(name = "deduplication_key", length = 255)
+    private String deduplicationKey;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
@@ -145,7 +182,18 @@ public class Order {
         if (this.currency == null || this.currency.isBlank()) {
             this.currency = "INR";
         }
-        this.createdAt = now;
+        if (this.taxAmount == null) {
+            this.taxAmount = BigDecimal.ZERO.setScale(2);
+        }
+        if (this.fulfillmentStatus == null) {
+            this.fulfillmentStatus = FulfillmentStatus.UNFULFILLED;
+        }
+        if (this.receivedAt == null) {
+            this.receivedAt = now;
+        }
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
         this.updatedAt = now;
     }
 
@@ -261,4 +309,30 @@ public class Order {
     public List<OrderStatusHistory> getStatusHistory() {
         return statusHistory;
     }
+
+    public String getExternalOrderId() { return externalOrderId; }
+    public void setExternalOrderId(String externalOrderId) { this.externalOrderId = externalOrderId; }
+    public String getExternalOrderNumber() { return externalOrderNumber; }
+    public void setExternalOrderNumber(String externalOrderNumber) { this.externalOrderNumber = externalOrderNumber; }
+    public UUID getStoreConnectionId() { return storeConnectionId; }
+    public void setStoreConnectionId(UUID storeConnectionId) { this.storeConnectionId = storeConnectionId; }
+    public UUID getImportJobId() { return importJobId; }
+    public void setImportJobId(UUID importJobId) { this.importJobId = importJobId; }
+    public String getSourceEventId() { return sourceEventId; }
+    public void setSourceEventId(String sourceEventId) { this.sourceEventId = sourceEventId; }
+    public String getSourcePayloadRef() { return sourcePayloadRef; }
+    public void setSourcePayloadRef(String sourcePayloadRef) { this.sourcePayloadRef = sourcePayloadRef; }
+    public OffsetDateTime getSourceCreatedAt() { return sourceCreatedAt; }
+    public void setSourceCreatedAt(OffsetDateTime sourceCreatedAt) { this.sourceCreatedAt = sourceCreatedAt; }
+    public OffsetDateTime getReceivedAt() { return receivedAt; }
+    public void setReceivedAt(OffsetDateTime receivedAt) { this.receivedAt = receivedAt; }
+    public BigDecimal getTaxAmount() { return taxAmount; }
+    public void setTaxAmount(BigDecimal taxAmount) { this.taxAmount = taxAmount; }
+    public FulfillmentStatus getFulfillmentStatus() { return fulfillmentStatus; }
+    public void setFulfillmentStatus(FulfillmentStatus fulfillmentStatus) { this.fulfillmentStatus = fulfillmentStatus; }
+    public String getCustomerInstructions() { return customerInstructions; }
+    public void setCustomerInstructions(String customerInstructions) { this.customerInstructions = customerInstructions; }
+    public String getDeduplicationKey() { return deduplicationKey; }
+    public void setDeduplicationKey(String deduplicationKey) { this.deduplicationKey = deduplicationKey; }
+    public void setTotalAmount(BigDecimal totalAmount) { this.totalAmount = totalAmount; }
 }

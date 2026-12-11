@@ -11,6 +11,8 @@ server/.env
 
 # Local PostgreSQL cluster data directory & database dumps
 .pgdata/
+.intake-private-storage/
+server/.intake-private-storage/
 *.dump
 *.bak
 backups/

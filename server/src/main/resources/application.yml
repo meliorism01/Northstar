@@ -37,6 +37,11 @@ spring:
     locations: classpath:db/migration
     table: flyway_schema_history
 
+  servlet:
+    multipart:
+      max-file-size: ${MAX_UPLOAD_FILE_SIZE:15MB}
+      max-request-size: ${MAX_UPLOAD_REQUEST_SIZE:40MB}
+
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
@@ -96,6 +101,27 @@ ordexa:
       cookie-name: ${AUTH_COOKIE_NAME:ordexa_refresh_token}
       cookie-secure: ${AUTH_COOKIE_SECURE:true}
       cookie-same-site: ${AUTH_COOKIE_SAMESITE:Strict}
+  intake:
+    storage:
+      mode: ${INTAKE_STORAGE_MODE:PRIVATE_LOCAL}
+      local-root-dir: ${INTAKE_STORAGE_LOCAL_DIR:./.intake-private-storage}
+      supabase-url: ${SUPABASE_URL:}
+      supabase-service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
+      bucket-name: ${INTAKE_STORAGE_BUCKET:ordexa-private-intake}
+      signed-url-ttl-seconds: ${INTAKE_SIGNED_URL_TTL_SECONDS:300}
+    max-screenshot-bytes: ${INTAKE_MAX_SCREENSHOT_BYTES:8388608}
+    csv-batch-size: ${INTAKE_CSV_BATCH_SIZE:100}
+  integrations:
+    encryption-secret: ${INTEGRATION_ENCRYPTION_SECRET:ordexa-dev-integration-aes256-master-key-change-in-prod}
+    shopify:
+      client-id: ${SHOPIFY_CLIENT_ID:}
+      client-secret: ${SHOPIFY_CLIENT_SECRET:}
+      scopes: ${SHOPIFY_SCOPES:read_orders,read_customers,read_products,read_fulfillments}
+      redirect-uri: ${SHOPIFY_REDIRECT_URI:http://localhost:8080/api/v1/integrations/shopify/callback}
+      api-version: ${SHOPIFY_API_VERSION:2025-01}
+      webhook-secret: ${SHOPIFY_WEBHOOK_SECRET:}
+    woocommerce:
+      api-version: ${WOOCOMMERCE_API_VERSION:wc/v3}
 
 northstar:
   nbie:

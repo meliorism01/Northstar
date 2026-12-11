@@ -32,6 +32,12 @@ public class Customer {
     @Column(name = "email", length = 255)
     private String email;
 
+    @Column(name = "external_customer_id", length = 128)
+    private String externalCustomerId;
+
+    @Column(name = "acquisition_source", length = 32)
+    private String acquisitionSource;
+
     @Column(name = "total_orders", nullable = false)
     private int totalOrders;
 
@@ -135,6 +141,22 @@ public class Customer {
 
     public void setEmail(String email) {
         this.email = email;
+    }
+
+    public String getExternalCustomerId() {
+        return externalCustomerId;
+    }
+
+    public void setExternalCustomerId(String externalCustomerId) {
+        this.externalCustomerId = externalCustomerId;
+    }
+
+    public String getAcquisitionSource() {
+        return acquisitionSource;
+    }
+
+    public void setAcquisitionSource(String acquisitionSource) {
+        this.acquisitionSource = acquisitionSource;
     }
 
     public int getTotalOrders() {

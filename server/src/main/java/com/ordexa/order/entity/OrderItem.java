@@ -41,6 +41,21 @@ public class OrderItem {
     @Column(name = "total_price", nullable = false, precision = 14, scale = 2)
     private BigDecimal totalPrice;
 
+    @Column(name = "external_product_id", length = 128)
+    private String externalProductId;
+
+    @Column(name = "discount", nullable = false, precision = 14, scale = 2)
+    private BigDecimal discount = BigDecimal.ZERO.setScale(2);
+
+    @Column(name = "variant_title", length = 160)
+    private String variantTitle;
+
+    @Column(name = "size", length = 64)
+    private String size;
+
+    @Column(name = "color", length = 64)
+    private String color;
+
     protected OrderItem() {
     }
 
@@ -67,6 +82,9 @@ public class OrderItem {
     void onCreate() {
         if (this.id == null) {
             this.id = UUID.randomUUID();
+        }
+        if (this.discount == null) {
+            this.discount = BigDecimal.ZERO.setScale(2);
         }
     }
 
@@ -101,4 +119,15 @@ public class OrderItem {
     public BigDecimal getTotalPrice() {
         return totalPrice;
     }
+
+    public String getExternalProductId() { return externalProductId; }
+    public void setExternalProductId(String externalProductId) { this.externalProductId = externalProductId; }
+    public BigDecimal getDiscount() { return discount; }
+    public void setDiscount(BigDecimal discount) { this.discount = discount; }
+    public String getVariantTitle() { return variantTitle; }
+    public void setVariantTitle(String variantTitle) { this.variantTitle = variantTitle; }
+    public String getSize() { return size; }
+    public void setSize(String size) { this.size = size; }
+    public String getColor() { return color; }
+    public void setColor(String color) { this.color = color; }
 }

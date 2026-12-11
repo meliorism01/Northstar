@@ -37,6 +37,34 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
             SELECT o FROM Order o
             JOIN FETCH o.customer c
             WHERE o.merchantId = :merchantId
+              AND o.deduplicationKey = :deduplicationKey
+            """)
+    Optional<Order> findByMerchantIdAndDeduplicationKeyWithCustomer(
+            @Param("merchantId") UUID merchantId,
+            @Param("deduplicationKey") String deduplicationKey);
+
+    @Query("""
+            SELECT o FROM Order o
+            JOIN FETCH o.customer c
+            WHERE o.merchantId = :merchantId
+              AND o.source = :source
+              AND o.storeConnectionId = :storeConnectionId
+              AND o.externalOrderId = :externalOrderId
+            """)
+    Optional<Order> findByMerchantAndStoreExternalOrderId(
+            @Param("merchantId") UUID merchantId,
+            @Param("source") com.ordexa.order.entity.OrderSource source,
+            @Param("storeConnectionId") UUID storeConnectionId,
+            @Param("externalOrderId") String externalOrderId);
+
+    long countByMerchantIdAndSource(UUID merchantId, com.ordexa.order.entity.OrderSource source);
+
+    long countByMerchantId(UUID merchantId);
+
+    @Query("""
+            SELECT o FROM Order o
+            JOIN FETCH o.customer c
+            WHERE o.merchantId = :merchantId
               AND o.customer.id = :customerId
             ORDER BY o.createdAt DESC
             """)
