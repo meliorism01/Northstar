@@ -113,7 +113,9 @@ export async function apiRequest(
     ...headers,
   };
 
-  if (body !== undefined && body !== null) {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+
+  if (body !== undefined && body !== null && !isFormData) {
     requestHeaders['Content-Type'] = 'application/json';
   }
 
@@ -127,7 +129,12 @@ export async function apiRequest(
       method,
       credentials: 'include',
       headers: requestHeaders,
-      body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
+      body:
+        body !== undefined && body !== null
+          ? isFormData
+            ? body
+            : JSON.stringify(body)
+          : undefined,
     });
   } catch (networkErr) {
     throw new ApiError(

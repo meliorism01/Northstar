@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import {
   LayoutGrid,
+  Inbox,
   PackageCheck,
   Compass,
   PhoneCall,
@@ -50,6 +51,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }) {
 
   const navItems = [
     { to: '/app/dashboard', label: 'Dashboard', icon: LayoutGrid },
+    { to: '/app/intake', label: 'Unified Order Intake', icon: Inbox },
     { to: '/app/orders', label: 'Order Management', icon: PackageCheck, badge: pendingOrdersCount },
     { to: '/app/interventions', label: 'NBIE Interventions', icon: Compass },
     { to: '/app/calling', label: 'Calling Intelligence', icon: PhoneCall },

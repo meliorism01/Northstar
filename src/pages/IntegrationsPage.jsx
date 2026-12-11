@@ -1,237 +1,626 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   PlugZap,
   Store,
-  Upload,
-  Zap,
-  MessageSquare,
-  Truck,
-  Pause,
-  Play,
+  RefreshCw,
+  ShieldCheck,
+  Inbox,
+  Unplug,
+  Link2,
   CheckCircle2,
+  AlertTriangle,
   Clock,
+  ExternalLink,
 } from 'lucide-react';
 import {
   PageHeader,
   Button,
-  IconTile,
+  Field,
+  inputClass,
   SectionTitle,
   Hint,
+  EmptyState,
 } from '../components/ui/Primitives';
+import {
+  fetchIntegrationsOverview,
+  initiateShopifyOAuth,
+  connectShopifyCustomApp,
+  triggerShopifySync,
+  connectWooCommerceStore,
+  triggerWooCommerceSync,
+  disconnectStoreConnection,
+} from '../services/api/integrationsApi';
+import { useAuthStore, hasMinimumRole } from '../store/useAuthStore';
 import { useOrdexaStore } from '../store/useOrdexaStore';
 import { formatDateTime } from '../utils/formatters';
 
-const ECOSYSTEM_CARDS = [
-  {
-    name: 'Local CSV & Manual Order Intake',
-    category: 'Order Ingestion',
-    mode: 'LIVE',
-    icon: Upload,
-    tone: 'emerald',
-    description:
-      'Upload real .csv files or create manual orders directly in the browser with instant deterministic RTO scoring.',
-  },
-  {
-    name: 'WhatsApp / SMS / IVR Sandbox',
-    category: 'Buyer Verification',
-    mode: 'SIMULATED',
-    icon: MessageSquare,
-    tone: 'peri',
-    description:
-      'Interactive handset simulator modeling landmark replies, 1-tap COD confirmation, and ₹150 partial UPI flows.',
-  },
-  {
-    name: 'Delhivery & Shiprocket NDR Feed',
-    category: 'Courier Exceptions',
-    mode: 'SIMULATED',
-    icon: Truck,
-    tone: 'coral',
-    description:
-      'Simulated Attempt #1/#2 courier exception stream wired directly into the NDR Recovery workspace.',
-  },
-  {
-    name: 'Production OAuth & Meta Cloud BSP',
-    category: 'Enterprise Connectors',
-    mode: 'PLANNED',
-    icon: Clock,
-    tone: 'amber',
-    description:
-      'Planned 1-click Shopify App Store OAuth, signed webhook HMAC verification, and live Gupshup/Meta Cloud templates.',
-  },
-];
+const CONN_BADGE = {
+  CONNECTED: 'bg-[#EEFCF6] text-[#17825B] border-[#CCF4E3]',
+  OAUTH_PENDING: 'bg-[#FFF7ED] text-[#B45309] border-[#FDE6C9]',
+  DISCONNECTED: 'bg-[#F1F2F9] text-[#6A7594] border-[#DFE1F5]',
+  ERROR: 'bg-[#FFF0F2] text-[#D13B56] border-[#FECDD6]',
+};
+
+const HEALTH_BADGE = {
+  HEALTHY: 'bg-[#EEFCF6] text-[#17825B] border-[#CCF4E3]',
+  UNVERIFIED: 'bg-[#EEF2FF] text-[#545C9E] border-[#DFE1F5]',
+  DEGRADED: 'bg-[#FFF0F2] text-[#D13B56] border-[#FECDD6]',
+};
+
+function Badge({ value, map }) {
+  const cls = map[value] || 'bg-[#F1F2F9] text-[#465478] border-[#DFE1F5]';
+  return (
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-display font-bold border ${cls}`}>
+      {String(value || 'UNKNOWN').replace(/_/g, ' ')}
+    </span>
+  );
+}
 
 export function IntegrationsPage() {
   const navigate = useNavigate();
-  const stores = useOrdexaStore((s) => s.stores);
-  const toggleStoreConnection = useOrdexaStore((s) => s.toggleStoreConnection);
-  const simulateShopifyWebhook = useOrdexaStore((s) => s.simulateShopifyWebhook);
+  const currentRole = useAuthStore((s) => s.currentRole);
+  const canOperate = hasMinimumRole(currentRole, 'OPERATOR');
+  const canAdmin = hasMinimumRole(currentRole, 'ADMIN');
+  const addToast = useOrdexaStore((s) => s.addToast);
 
-  const getModePill = (mode) => {
-    if (mode === 'LIVE' || mode === 'live-local') {
-      return (
-        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-display font-bold bg-[#ECFEF6] text-[#17825B] border border-[#C3F3DE]">
-          LIVE (LOCAL)
-        </span>
-      );
+  const [overview, setOverview] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+
+  // Shopify Connect State
+  const [shopifyMode, setShopifyMode] = useState('CUSTOM_APP');
+  const [shopifyForm, setShopifyForm] = useState({
+    shopDomain: '',
+    storeName: '',
+    adminAccessToken: '',
+    webhookSecret: '',
+  });
+  const [oauthInitResult, setOauthInitResult] = useState(null);
+
+  // WooCommerce Connect State
+  const [wooForm, setWooForm] = useState({
+    storeName: '',
+    storeUrl: '',
+    consumerKey: '',
+    consumerSecret: '',
+    webhookSecret: '',
+  });
+
+  const loadIntegrations = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchIntegrationsOverview();
+      setOverview(data);
+    } catch (err) {
+      addToast({
+        title: 'Integrations Load Failed',
+        message: err.message || 'Unable to load storefront connections.',
+        tone: 'error',
+      });
+    } finally {
+      setLoading(false);
     }
-    if (mode === 'PLANNED') {
-      return (
-        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-display font-bold bg-[#FFF5ED] text-[#D96030] border border-[#FDE0CA]">
-          PLANNED ROADMAP
-        </span>
-      );
+  }, [addToast]);
+
+  useEffect(() => {
+    loadIntegrations();
+  }, [loadIntegrations]);
+
+  const handleShopifySubmit = async (e) => {
+    e.preventDefault();
+    if (!canAdmin) return;
+    setBusyId('shopify-connect');
+    setOauthInitResult(null);
+    try {
+      if (shopifyMode === 'OAUTH') {
+        const res = await initiateShopifyOAuth({
+          shopDomain: shopifyForm.shopDomain,
+          storeName: shopifyForm.storeName,
+        });
+        setOauthInitResult(res);
+        await loadIntegrations();
+        addToast({
+          title: 'Shopify OAuth State Created',
+          message: res.oauthClientConfigured
+            ? 'Authorization URL generated with cryptographic state nonce.'
+            : 'Store registered in OAUTH_PENDING; configure SHOPIFY_CLIENT_ID/SECRET or use Custom App credentials.',
+          tone: 'info',
+        });
+      } else {
+        await connectShopifyCustomApp(shopifyForm);
+        setShopifyForm({ shopDomain: '', storeName: '', adminAccessToken: '', webhookSecret: '' });
+        await loadIntegrations();
+        addToast({
+          title: 'Shopify Store Connected',
+          message: 'Credentials encrypted with AES-256-GCM; HMAC webhook verification active.',
+          tone: 'success',
+        });
+      }
+    } catch (err) {
+      addToast({ title: 'Shopify Connection Error', message: err.message, tone: 'error' });
+    } finally {
+      setBusyId(null);
     }
-    return (
-      <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-display font-bold bg-[#EEF2FF] text-[#545C9E] border border-[#DFE1F5]">
-        SIMULATED DEMO
-      </span>
-    );
+  };
+
+  const handleWooSubmit = async (e) => {
+    e.preventDefault();
+    if (!canAdmin) return;
+    setBusyId('woo-connect');
+    try {
+      await connectWooCommerceStore(wooForm);
+      setWooForm({
+        storeName: '',
+        storeUrl: '',
+        consumerKey: '',
+        consumerSecret: '',
+        webhookSecret: '',
+      });
+      await loadIntegrations();
+      addToast({
+        title: 'WooCommerce Store Connected',
+        message: 'Consumer key, secret, and webhook secret stored encrypted via AES-256-GCM.',
+        tone: 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'WooCommerce Connection Error', message: err.message, tone: 'error' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSyncStore = async (store) => {
+    if (!canOperate) return;
+    setBusyId(store.id);
+    try {
+      const res =
+        store.platform === 'SHOPIFY'
+          ? await triggerShopifySync(store.id, 50)
+          : await triggerWooCommerceSync(store.id, 50);
+      await loadIntegrations();
+      addToast({
+        title: 'Store Synchronization Complete',
+        message: res.message,
+        tone: 'success',
+      });
+    } catch (err) {
+      await loadIntegrations();
+      addToast({
+        title: `${store.platform} Sync Error`,
+        message: err.message,
+        tone: 'error',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDisconnectStore = async (store) => {
+    if (!canAdmin) return;
+    setBusyId(store.id);
+    try {
+      await disconnectStoreConnection(store.id);
+      await loadIntegrations();
+      addToast({
+        title: 'Store Disconnected',
+        message: `Disconnected ${store.storeDomain} and scrubbed encrypted credentials.`,
+        tone: 'info',
+      });
+    } catch (err) {
+      addToast({ title: 'Disconnect Failed', message: err.message, tone: 'error' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" data-testid="integrations-page">
       <PageHeader
-        eyebrow="Connectivity · Honest Execution Modes"
+        eyebrow="Phase 2 · Encrypted Multi-Tenant Storefront Connectors"
         title="Storefront &"
         accentWord="Integrations"
-        subtitle="Manage connected merchant channels, test simulated Shopify webhooks, or import live local CSV order batches."
+        subtitle="Connect Shopify (GraphQL 2025-01 + OAuth / Custom App HMAC Webhooks) and WooCommerce (REST wc/v3 + X-WC-Webhook-Signature) directly into the Canonical Unified Order Intake pipeline."
         icon={PlugZap}
         iconTone="peri"
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => navigate('/app/orders')}>
-              <Upload className="w-3.5 h-3.5 text-[#7584D6]" /> Open CSV Importer
+            <Button variant="outline" size="sm" onClick={loadIntegrations}>
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
             </Button>
-            <Button variant="primary" size="sm" onClick={simulateShopifyWebhook}>
-              <Zap className="w-3.5 h-3.5" /> Test Webhook Payload
+            <Button variant="primary" size="sm" onClick={() => navigate('/app/intake')}>
+              <Inbox className="w-3.5 h-3.5" /> Open Unified Order Intake
             </Button>
           </>
         }
       />
 
       <Hint>
-        <strong>Transparent Integration Status:</strong> Each connector below explicitly states whether it executes <strong>Live (Local)</strong> in this browser workspace, runs as an interactive <strong>Simulated Demo</strong>, or is on the <strong>Planned Roadmap</strong>.
+        <strong>Zero-Plaintext Credential Security:</strong> Access tokens, WooCommerce consumer secrets, and webhook HMAC secrets are encrypted at rest with{' '}
+        <code>AES-256-GCM</code> in PostgreSQL and are <strong>never</strong> returned to the browser. Webhooks verify raw byte HMAC-SHA256 signatures and enforce idempotent event deduplication + out-of-order timestamp protection.
       </Hint>
 
-      {/* Connected Merchant Channels */}
-      <section>
+      {/* Connected Stores Table / Cards */}
+      <section className="space-y-4">
         <SectionTitle
-          title="Workspace Storefront Channels"
-          subtitle="Toggle webhook listeners or fire a test order into your live queue"
+          title="Connected Workspace Storefronts"
+          subtitle={`Active tenant store connections (${overview?.stores?.length || 0}) · Shopify API ${overview?.shopifyApiVersion || '2025-01'} · WooCommerce ${overview?.wooCommerceApiVersion || 'wc/v3'}`}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {stores.map((st) => (
-            <div
-              key={st.id}
-              className="rescale-card p-6 flex flex-col justify-between space-y-5"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-4">
-                  <IconTile
-                    icon={Store}
-                    tone={st.integrationMode === 'live-local' ? 'emerald' : 'peri'}
-                    size="md"
-                  />
-                  {getModePill(st.integrationMode)}
-                </div>
-
-                <h3 className="font-display text-[17px] font-extrabold text-[#465478]">
-                  {st.name}
-                </h3>
-                <p className="text-[12.5px] text-[#7C86A2] mt-0.5">
-                  {st.platform} · <span className="font-mono text-[11.5px]">{st.domain}</span>
-                </p>
-
-                <div className="mt-4 rounded-[16px] bg-[#F9FAFB] border border-[#E3E6FA] p-3.5 space-y-1.5 text-[12px]">
-                  <div className="flex justify-between">
-                    <span className="text-[#8891AA]">Connection State</span>
-                    <span className="font-display font-bold text-[#465478] inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#2EB37E]" /> {st.status}
-                    </span>
+        {loading ? (
+          <div className="rounded-[22px] bg-white border border-[#DFE1F5] p-8 text-center text-[13px] text-[#7D87A3]">
+            Loading PostgreSQL storefront connections…
+          </div>
+        ) : !overview?.stores?.length ? (
+          <div className="rounded-[24px] bg-white border border-[#DFE1F5] p-8">
+            <EmptyState
+              title="No storefronts connected yet"
+              description="Connect a Shopify or WooCommerce store below to enable verified webhook ingestion and paginated API order synchronization."
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {overview.stores.map((store) => (
+              <div
+                key={store.id}
+                className="rounded-[24px] bg-white border border-[#DFE1F5] shadow-rescale-card p-6 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Store className="w-4 h-4 text-[#7584D6]" />
+                      <h3 className="font-display text-[16px] font-extrabold text-[#465478]">
+                        {store.storeName}
+                      </h3>
+                      <span className="text-[10.5px] font-mono font-bold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#545C9E]">
+                        {store.platform}
+                      </span>
+                    </div>
+                    <div className="text-[12.5px] font-mono text-[#6A7594] mt-1">
+                      {store.storeDomain}
+                    </div>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#8891AA]">Orders Synced</span>
-                    <span className="font-display font-bold text-[#545C9E] num">
-                      {st.ordersSynced}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#8891AA]">Last Sync</span>
-                    <span className="text-[#6E7896]">{formatDateTime(st.lastSync)}</span>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <Badge value={store.connectionStatus} map={CONN_BADGE} />
+                    <Badge value={store.webhookHealthStatus} map={HEALTH_BADGE} />
                   </div>
                 </div>
-              </div>
 
-              <div className="pt-3 border-t border-[#EEF0FA] flex items-center justify-between gap-2">
-                {st.integrationMode === 'live-local' ? (
+                <div className="grid grid-cols-3 gap-2 rounded-[16px] bg-[#F9FAFE] border border-[#E7E9F7] p-3 text-[12px]">
+                  <div>
+                    <div className="text-[#7D87A3] text-[10.5px] uppercase font-display font-bold">
+                      Orders Synced
+                    </div>
+                    <div className="font-display font-extrabold text-[#465478] text-[15px] num">
+                      {store.ordersSyncedCount}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#7D87A3] text-[10.5px] uppercase font-display font-bold">
+                      Last Sync
+                    </div>
+                    <div className="text-[#465478] font-semibold">
+                      {store.lastSyncAt ? formatDateTime(store.lastSyncAt) : 'Never'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#7D87A3] text-[10.5px] uppercase font-display font-bold">
+                      Last Webhook
+                    </div>
+                    <div className="text-[#465478] font-semibold">
+                      {store.lastWebhookAt ? formatDateTime(store.lastWebhookAt) : 'Awaiting'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-[11.5px] text-[#6A7594] space-y-1">
+                  <div>
+                    <strong>Webhook Target:</strong>{' '}
+                    <code className="font-mono bg-[#F4F5FC] px-1.5 py-0.5 rounded">
+                      {store.webhookEndpointUrl}
+                    </code>
+                  </div>
+                  <div>
+                    <strong>Encrypted Vault:</strong> Token:{' '}
+                    {store.hasAccessToken || store.hasApiCredentials ? 'Stored (AES-256-GCM)' : 'Not set'}{' '}
+                    · Webhook Secret: {store.hasWebhookSecret ? 'Stored (AES-256-GCM)' : 'Not set'}
+                  </div>
+                  {store.lastErrorMessage && (
+                    <div className="text-[#D13B56] font-semibold">
+                      Last Error: {store.lastErrorMessage}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-[#EEF0FA] flex flex-wrap items-center justify-between gap-2">
                   <Button
-                    variant="primary"
+                    variant="outline"
                     size="sm"
-                    className="w-full"
-                    onClick={() => navigate('/app/orders')}
+                    disabled={!canOperate || busyId === store.id || store.connectionStatus !== 'CONNECTED'}
+                    onClick={() => handleSyncStore(store)}
                   >
-                    <Upload className="w-3.5 h-3.5" /> Import CSV Batch
+                    <RefreshCw className="w-3.5 h-3.5" />{' '}
+                    {busyId === store.id ? 'Syncing…' : 'Sync Orders Now'}
                   </Button>
-                ) : (
-                  <>
+                  {store.connectionStatus !== 'DISCONNECTED' ? (
                     <Button
                       variant="outline"
                       size="sm"
-                      className="flex-1"
-                      onClick={() => toggleStoreConnection(st.id)}
+                      disabled={!canAdmin || busyId === store.id}
+                      onClick={() => handleDisconnectStore(store)}
                     >
-                      {st.webhookActive ? (
-                        <>
-                          <Pause className="w-3.5 h-3.5 text-[#FA6E43]" /> Pause Sync
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-3.5 h-3.5 text-[#2EB37E]" /> Resume Sync
-                        </>
-                      )}
+                      <Unplug className="w-3.5 h-3.5 text-[#D13B56]" /> Disconnect
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={simulateShopifyWebhook}>
-                      Test Ping
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Messaging & Courier Capability Matrix */}
-      <section>
-        <SectionTitle
-          title="Messaging, Carrier & Roadmap Capabilities"
-          subtitle="Clear separation between browser-native tools, interactive sandboxes, and planned external APIs"
-        />
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {ECOSYSTEM_CARDS.map((card) => (
-            <div key={card.name} className="rescale-card p-6 flex items-start gap-4">
-              <IconTile icon={card.icon} tone={card.tone} size="lg" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                  <span className="text-[11px] font-display font-bold uppercase tracking-[0.12em] text-[#8891AA]">
-                    {card.category}
-                  </span>
-                  {getModePill(card.mode)}
+                  ) : (
+                    <span className="text-[11.5px] text-[#7D87A3]">
+                      Re-enter credentials below to reconnect
+                    </span>
+                  )}
                 </div>
-                <h4 className="font-display text-[16px] font-bold text-[#465478]">
-                  {card.name}
-                </h4>
-                <p className="text-[13px] text-[#6E7896] mt-1 leading-relaxed">
-                  {card.description}
-                </p>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
+
+      {/* Connect New Shopify or WooCommerce Store */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        {/* Shopify Connector Card */}
+        <form
+          onSubmit={handleShopifySubmit}
+          className="rounded-[24px] bg-white border border-[#DFE1F5] shadow-rescale-card p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <SectionTitle
+              title="Connect Shopify Store"
+              subtitle="Supports OAuth 2.0 installation flow or Custom App encrypted Admin API token + Webhook HMAC secret."
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={shopifyMode === 'CUSTOM_APP' ? 'primary' : 'outline'}
+              onClick={() => setShopifyMode('CUSTOM_APP')}
+            >
+              Custom App Credentials
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={shopifyMode === 'OAUTH' ? 'primary' : 'outline'}
+              onClick={() => setShopifyMode('OAUTH')}
+            >
+              OAuth 2.0 Flow
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Shopify Domain (.myshopify.com) *">
+              <input
+                required
+                className={inputClass}
+                placeholder="your-brand.myshopify.com"
+                value={shopifyForm.shopDomain}
+                onChange={(e) => setShopifyForm({ ...shopifyForm, shopDomain: e.target.value })}
+              />
+            </Field>
+            <Field label="Display Name">
+              <input
+                className={inputClass}
+                placeholder="Your Brand India"
+                value={shopifyForm.storeName}
+                onChange={(e) => setShopifyForm({ ...shopifyForm, storeName: e.target.value })}
+              />
+            </Field>
+          </div>
+
+          {shopifyMode === 'CUSTOM_APP' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Admin API Access Token (Encrypted)">
+                <input
+                  type="password"
+                  className={inputClass}
+                  placeholder="shpat_..."
+                  value={shopifyForm.adminAccessToken}
+                  onChange={(e) =>
+                    setShopifyForm({ ...shopifyForm, adminAccessToken: e.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Webhook Signing Secret (HMAC) *">
+                <input
+                  type="password"
+                  required
+                  className={inputClass}
+                  placeholder="Shopify webhook secret"
+                  value={shopifyForm.webhookSecret}
+                  onChange={(e) =>
+                    setShopifyForm({ ...shopifyForm, webhookSecret: e.target.value })
+                  }
+                />
+              </Field>
+            </div>
+          )}
+
+          {oauthInitResult && (
+            <div className="rounded-[14px] bg-[#EEF2FF] border border-[#DFE1F5] p-3.5 text-[12px] text-[#465478] space-y-1.5">
+              <div className="font-bold">{oauthInitResult.setupInstructions}</div>
+              {oauthInitResult.authorizationUrl && (
+                <a
+                  href={oauthInitResult.authorizationUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-[#545C9E] underline"
+                >
+                  Continue to Shopify OAuth Consent <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={!canAdmin || busyId === 'shopify-connect'}
+          >
+            <Link2 className="w-3.5 h-3.5" />{' '}
+            {shopifyMode === 'OAUTH' ? 'Initiate Shopify OAuth' : 'Connect Encrypted Shopify Store'}
+          </Button>
+        </form>
+
+        {/* WooCommerce Connector Card */}
+        <form
+          onSubmit={handleWooSubmit}
+          className="rounded-[24px] bg-white border border-[#DFE1F5] shadow-rescale-card p-6 space-y-4"
+        >
+          <SectionTitle
+            title="Connect WooCommerce Store"
+            subtitle="Connect via WooCommerce REST API v3 consumer key/secret and X-WC-Webhook-Signature secret."
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Store Display Name *">
+              <input
+                required
+                className={inputClass}
+                placeholder="Jaipur Crafts WooStore"
+                value={wooForm.storeName}
+                onChange={(e) => setWooForm({ ...wooForm, storeName: e.target.value })}
+              />
+            </Field>
+            <Field label="Store Domain / HTTPS URL *">
+              <input
+                required
+                className={inputClass}
+                placeholder="https://shop.jaipurcrafts.in"
+                value={wooForm.storeUrl}
+                onChange={(e) => setWooForm({ ...wooForm, storeUrl: e.target.value })}
+              />
+            </Field>
+            <Field label="REST Consumer Key (ck_...) *">
+              <input
+                type="password"
+                required
+                className={inputClass}
+                placeholder="ck_..."
+                value={wooForm.consumerKey}
+                onChange={(e) => setWooForm({ ...wooForm, consumerKey: e.target.value })}
+              />
+            </Field>
+            <Field label="REST Consumer Secret (cs_...) *">
+              <input
+                type="password"
+                required
+                className={inputClass}
+                placeholder="cs_..."
+                value={wooForm.consumerSecret}
+                onChange={(e) => setWooForm({ ...wooForm, consumerSecret: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Webhook Signing Secret (X-WC-Webhook-Signature)">
+            <input
+              type="password"
+              className={inputClass}
+              placeholder="Secret configured in WooCommerce -> Settings -> Advanced -> Webhooks"
+              value={wooForm.webhookSecret}
+              onChange={(e) => setWooForm({ ...wooForm, webhookSecret: e.target.value })}
+            />
+          </Field>
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={!canAdmin || busyId === 'woo-connect'}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" /> Connect Encrypted WooCommerce Store
+          </Button>
+        </form>
+      </div>
+
+      {/* Webhook & Synchronization Audit History */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="rounded-[24px] bg-white border border-[#DFE1F5] shadow-rescale-card p-6 space-y-4">
+          <SectionTitle
+            title="Verified Webhook Event Ledger"
+            subtitle="Idempotent webhook tracking across orders/create, orders/updated, orders/cancelled, and fulfillments."
+          />
+          {!overview?.recentWebhookEvents?.length ? (
+            <EmptyState
+              title="No webhook deliveries recorded yet"
+              description="Incoming HMAC-verified Shopify and WooCommerce webhooks will be logged here."
+            />
+          ) : (
+            <div className="space-y-2">
+              {overview.recentWebhookEvents.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="rounded-[14px] border border-[#E7E9F7] bg-[#F9FAFE] p-3 flex items-center justify-between gap-2 text-[12px]"
+                >
+                  <div>
+                    <div className="font-display font-bold text-[#465478]">
+                      {ev.platform} · {ev.topic}
+                    </div>
+                    <div className="font-mono text-[11px] text-[#7D87A3]">
+                      Event: {ev.webhookEventId} · Ext ID: {ev.externalResourceId || '—'}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-display font-bold text-[11px] text-[#17825B]">
+                      {ev.processingStatus}
+                    </span>
+                    <div className="text-[10.5px] text-[#7D87A3]">
+                      {formatDateTime(ev.receivedAt)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-[24px] bg-white border border-[#DFE1F5] shadow-rescale-card p-6 space-y-4">
+          <SectionTitle
+            title="Store Synchronization History"
+            subtitle="Paginated Shopify GraphQL and WooCommerce REST v3 synchronization runs."
+          />
+          {!overview?.recentSyncJobs?.length ? (
+            <EmptyState
+              title="No synchronization runs yet"
+              description="Trigger 'Sync Orders Now' on a connected store to pull historical orders."
+            />
+          ) : (
+            <div className="space-y-2">
+              {overview.recentSyncJobs.map((job) => (
+                <div
+                  key={job.id}
+                  className="rounded-[14px] border border-[#E7E9F7] bg-[#F9FAFE] p-3 flex items-center justify-between gap-2 text-[12px]"
+                >
+                  <div>
+                    <div className="font-display font-bold text-[#465478]">{job.fileName}</div>
+                    <div className="text-[11px] text-[#7D87A3]">
+                      New: {job.successfulRecords} · Duplicates: {job.duplicateRecords} · Errors:{' '}
+                      {job.failedRecords}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-display font-bold text-[11px] text-[#545C9E]">
+                      {job.status}
+                    </span>
+                    <div className="text-[10.5px] text-[#7D87A3]">
+                      {formatDateTime(job.createdAt)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
