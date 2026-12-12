@@ -48,3 +48,11 @@ ocr-service/weights/
 *.pdmodel
 *.onnx
 *.safetensors
+*.bin
+*.pt
+*.pth
+
+# AI Python inference microservice virtualenv & Qwen model weights (never commit weights)
+ai-service/.venv/
+ai-service/models/
+ai-service/weights/
