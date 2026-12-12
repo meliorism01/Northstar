@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
   Sparkles,
@@ -22,6 +22,16 @@ import { CommunicationSandbox } from '../components/communication/CommunicationS
 import { useOrdexaStore } from '../store/useOrdexaStore';
 import { REASON_CODE_META } from '../services/scoringEngine';
 import { formatINR } from '../utils/formatters';
+import {
+  fetchRiskAnalytics,
+  fetchRiskCalibration,
+  fetchNbieInterventions,
+  fetchNbieAnalytics,
+  approveNbieIntervention,
+  rejectNbieIntervention,
+  executeNbieIntervention,
+  sendWhatsAppRescue,
+} from '../services/api/riskNbieApi';
 
 export function RescueCentrePage() {
   const orders = useOrdexaStore((s) => s.orders);
@@ -35,6 +45,55 @@ export function RescueCentrePage() {
   const simulateShopifyWebhook = useOrdexaStore((s) => s.simulateShopifyWebhook);
 
   const [queueTab, setQueueTab] = useState('ACTIONABLE'); // 'ACTIONABLE' | 'HIGH' | 'RESCUED' | 'ALL'
+  const [liveRiskAnalytics, setLiveRiskAnalytics] = useState(null);
+  const [liveCalibration, setLiveCalibration] = useState(null);
+  const [liveInterventions, setLiveInterventions] = useState([]);
+  const [liveNbieAnalytics, setLiveNbieAnalytics] = useState(null);
+  const [liveBusy, setLiveBusy] = useState(false);
+
+  const loadLiveIntelligence = useCallback(async () => {
+    setLiveBusy(true);
+    try {
+      const [riskRes, calRes, intRes, nbieRes] = await Promise.all([
+        fetchRiskAnalytics().catch(() => null),
+        fetchRiskCalibration().catch(() => null),
+        fetchNbieInterventions({ page: 0, size: 12 }).catch(() => null),
+        fetchNbieAnalytics().catch(() => null),
+      ]);
+      setLiveRiskAnalytics(riskRes);
+      setLiveCalibration(calRes);
+      setLiveInterventions(intRes?.items || []);
+      setLiveNbieAnalytics(nbieRes);
+    } finally {
+      setLiveBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveIntelligence();
+  }, [loadLiveIntelligence]);
+
+  const handleLiveInterventionAction = async (item, action) => {
+    try {
+      if (action === 'APPROVE') {
+        await approveNbieIntervention(item.itemId, 'Approved from Rescue Centre');
+      } else if (action === 'REJECT') {
+        await rejectNbieIntervention(item.itemId, 'Rejected from Rescue Centre');
+      } else if (action === 'EXECUTE') {
+        await executeNbieIntervention(item.itemId);
+      } else if (action === 'WHATSAPP') {
+        await sendWhatsAppRescue({
+          orderId: item.orderId,
+          recommendationId: item.recommendationId,
+          workflowType: item.interventionType || 'COD_CONFIRMATION',
+          languageCode: 'hinglish',
+        });
+      }
+      await loadLiveIntelligence();
+    } catch {
+      // Handled gracefully
+    }
+  };
 
   const filteredQueue = useMemo(() => {
     return orders.filter((o) => {
@@ -149,11 +208,10 @@ export function RescueCentrePage() {
                     <div
                       key={order.id}
                       onClick={() => setSelectedOrderId(order.id)}
-                      className={`rounded-[20px] p-4 border transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#F4F5FC] border-[#9AA6EA] shadow-rescale-card'
-                          : 'bg-white border-[#E3E6FA] hover:border-[#C5CAEC]'
-                      }`}
+                      className={`rounded-[20px] p-4 border transition-all cursor-pointer ${isSelected
+                        ? 'bg-[#F4F5FC] border-[#9AA6EA] shadow-rescale-card'
+                        : 'bg-white border-[#E3E6FA] hover:border-[#C5CAEC]'
+                        }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -255,6 +313,99 @@ export function RescueCentrePage() {
         <div className="lg:col-span-6">
           <CommunicationSandbox order={activeOrder} />
         </div>
+      </div>
+
+      {/* Live Backend Phase 4 RTO Risk & Phase 5 NBIE Rescue Queue */}
+      <div className="bg-white rounded-[22px] border border-[#E7E9F7] shadow-[0_1px_2px_rgba(34,43,69,0.03),0_12px_30px_-14px_rgba(68,78,128,0.12)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[15px] font-display font-bold text-[#222B45]">
+              Live Backend RTO Risk &amp; NBIE Rescue Queue
+            </h3>
+            <p className="text-[12px] text-[#667397]">
+              Persisted Phase 4 assessments, historical calibration, and Phase 5 intervention approvals
+            </p>
+          </div>
+          <Button variant="outline" size="xs" disabled={liveBusy} onClick={loadLiveIntelligence}>
+            Refresh Live Queue
+          </Button>
+        </div>
+
+        {(liveRiskAnalytics || liveNbieAnalytics || liveCalibration) && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+              <div className="text-[#667397]">Assessed Orders</div>
+              <div className="text-[16px] font-display font-bold text-[#222B45]">
+                {liveRiskAnalytics?.totalAssessments ?? 0}
+              </div>
+              <div className="text-[11px] text-[#667397]">
+                HIGH: {liveRiskAnalytics?.highRiskCount ?? 0} · MED: {liveRiskAnalytics?.mediumRiskCount ?? 0}
+              </div>
+            </div>
+            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+              <div className="text-[#667397]">Calibration</div>
+              <div className="text-[14px] font-display font-bold text-[#222B45]">
+                {liveCalibration?.status || 'CALIBRATION_PENDING'}
+              </div>
+              <div className="text-[11px] text-[#667397]">
+                Samples: {liveCalibration?.completedSampleSize ?? 0}
+              </div>
+            </div>
+            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+              <div className="text-[#667397]">Rescue Attempts</div>
+              <div className="text-[16px] font-display font-bold text-[#222B45]">
+                {liveNbieAnalytics?.totalInterventions ?? 0}
+              </div>
+              <div className="text-[11px] text-[#667397]">
+                Confirmed: {liveNbieAnalytics?.customerConfirmedCount ?? 0}
+              </div>
+            </div>
+            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+              <div className="text-[#667397]">Courier Events</div>
+              <div className="text-[16px] font-display font-bold text-[#222B45]">
+                {liveRiskAnalytics?.courierEventsIngested ?? 0}
+              </div>
+              <div className="text-[11px] text-[#667397]">Normalized logistics feed</div>
+            </div>
+          </div>
+        )}
+
+        {liveInterventions.length === 0 ? (
+          <div className="text-[12.5px] text-[#667397] py-2">
+            No live backend NBIE interventions queued yet. Assess an order or evaluate NBIE via API to populate this queue.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {liveInterventions.map((it) => (
+              <div
+                key={it.itemId}
+                className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="text-[12px]">
+                  <span className="font-mono font-bold text-[#222B45]">{it.orderNumber || it.orderId}</span>
+                  <span className="ml-2 font-semibold text-[#545C9E]">{it.interventionType}</span>
+                  <span className="ml-2 text-[#667397]">
+                    [{it.itemStatus}] · RTO {it.rtoScore ?? '—'} ({it.rtoBand || '—'})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button variant="outline" size="xs" onClick={() => handleLiveInterventionAction(it, 'APPROVE')}>
+                    Approve Action
+                  </Button>
+                  <Button variant="outline" size="xs" onClick={() => handleLiveInterventionAction(it, 'EXECUTE')}>
+                    Execute
+                  </Button>
+                  <Button variant="outline" size="xs" onClick={() => handleLiveInterventionAction(it, 'WHATSAPP')}>
+                    WhatsApp
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={() => handleLiveInterventionAction(it, 'REJECT')}>
+                    Reject
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

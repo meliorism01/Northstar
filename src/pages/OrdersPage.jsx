@@ -41,6 +41,12 @@ import {
   importOrdersFromCsv,
 } from '../services/api/ordersApi';
 import { fetchCustomerOrders } from '../services/api/customersApi';
+import {
+  fetchOrderRiskAssessment,
+  reassessOrderRisk,
+  fetchOrderRiskHistory,
+  recommendNbieForOrder,
+} from '../services/api/riskNbieApi';
 import { useAuthStore, hasMinimumRole } from '../store/useAuthStore';
 import { useOrdexaStore } from '../store/useOrdexaStore';
 import { formatINR, formatDateTime } from '../utils/formatters';
@@ -105,6 +111,10 @@ export function OrdersPage() {
     paymentStatus: 'PENDING',
   });
   const [savingMeta, setSavingMeta] = useState(false);
+  const [orderRisk, setOrderRisk] = useState(null);
+  const [orderRiskHistory, setOrderRiskHistory] = useState([]);
+  const [orderNbie, setOrderNbie] = useState(null);
+  const [riskBusy, setRiskBusy] = useState(false);
 
   // Customer Order History Modal
   const [customerHistoryModal, setCustomerHistoryModal] = useState({
@@ -207,8 +217,15 @@ export function OrdersPage() {
     setDetailLoading(true);
     setStatusReason('');
     try {
-      const detail = await fetchOrderById(orderId);
+      const [detail, riskRes, histRes] = await Promise.all([
+        fetchOrderById(orderId),
+        fetchOrderRiskAssessment(orderId).catch(() => null),
+        fetchOrderRiskHistory(orderId).catch(() => []),
+      ]);
       setInspectedDetail(detail);
+      setOrderRisk(riskRes);
+      setOrderRiskHistory(Array.isArray(histRes) ? histRes : []);
+      setOrderNbie(null);
       setEditMeta({
         shippingAddress: detail.order.shippingAddress || '',
         billingAddress: detail.order.billingAddress || '',
@@ -868,7 +885,7 @@ export function OrdersPage() {
           inspectedDetail?.order && (
             <div className="w-full flex flex-wrap items-center justify-between gap-2">
               {canDeleteOrders &&
-              ['CREATED', 'CANCELLED'].includes(inspectedDetail.order.orderStatus) ? (
+                ['CREATED', 'CANCELLED'].includes(inspectedDetail.order.orderStatus) ? (
                 <Button
                   variant="danger"
                   size="sm"
@@ -1077,6 +1094,117 @@ export function OrdersPage() {
                 </Field>
               </div>
             </form>
+
+            {/* Live Phase 4 RTO Risk Assessment & Phase 5 NBIE Recommendation */}
+            <div className="rounded-[18px] bg-[#F9FAFE] border border-[#E7E9F7] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-display font-bold uppercase tracking-[0.12em] text-[#8891AA]">
+                    Backend RTO Risk Assessment ({orderRisk?.engineVersion || 'RTO_ENGINE_V2'})
+                  </div>
+                  {orderRisk && (
+                    <div className="flex items-center gap-2 mt-1">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-display font-bold ${
+                          orderRisk.riskBand === 'HIGH'
+                            ? 'bg-[#FFEAEA] text-[#C62828]'
+                            : orderRisk.riskBand === 'MEDIUM'
+                            ? 'bg-[#FFF4E0] text-[#B26A00]'
+                            : 'bg-[#E7F6EC] text-[#1E7E34]'
+                        }`}
+                      >
+                        {orderRisk.riskBand} ({orderRisk.riskScore}/100)
+                      </span>
+                      <span className="text-[11px] text-[#667397]">
+                        Coverage: {orderRisk.dataCoverage} · History: {orderRiskHistory.length}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={riskBusy}
+                    onClick={async () => {
+                      setRiskBusy(true);
+                      try {
+                        const updated = await reassessOrderRisk(inspectedDetail.order.id);
+                        setOrderRisk(updated);
+                        const hist = await fetchOrderRiskHistory(inspectedDetail.order.id).catch(() => []);
+                        setOrderRiskHistory(Array.isArray(hist) ? hist : []);
+                      } finally {
+                        setRiskBusy(false);
+                      }
+                    }}
+                  >
+                    Re-assess Risk
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={riskBusy}
+                    onClick={async () => {
+                      setRiskBusy(true);
+                      try {
+                        const rec = await recommendNbieForOrder(inspectedDetail.order.id, true);
+                        setOrderNbie(rec);
+                      } finally {
+                        setRiskBusy(false);
+                      }
+                    }}
+                  >
+                    Evaluate NBIE
+                  </Button>
+                </div>
+              </div>
+
+              {orderRisk && (
+                <div className="space-y-2 text-[12px]">
+                  <div className="grid grid-cols-4 gap-2 text-center">
+                    <div className="rounded-[10px] bg-white border border-[#E7E9F7] p-2">
+                      <div className="text-[10px] text-[#8891AA]">Behaviour</div>
+                      <div className="font-mono font-bold text-[#222B45]">{orderRisk.behaviouralScore}</div>
+                    </div>
+                    <div className="rounded-[10px] bg-white border border-[#E7E9F7] p-2">
+                      <div className="text-[10px] text-[#8891AA]">Order</div>
+                      <div className="font-mono font-bold text-[#222B45]">{orderRisk.orderScore}</div>
+                    </div>
+                    <div className="rounded-[10px] bg-white border border-[#E7E9F7] p-2">
+                      <div className="text-[10px] text-[#8891AA]">Calling</div>
+                      <div className="font-mono font-bold text-[#222B45]">{orderRisk.callingScore}</div>
+                    </div>
+                    <div className="rounded-[10px] bg-white border border-[#E7E9F7] p-2">
+                      <div className="text-[10px] text-[#8891AA]">Historical</div>
+                      <div className="font-mono font-bold text-[#222B45]">{orderRisk.historicalScore}</div>
+                    </div>
+                  </div>
+                  {Array.isArray(orderRisk.reasonCodesJson) && orderRisk.reasonCodesJson.length > 0 && (
+                    <div className="space-y-1">
+                      {orderRisk.reasonCodesJson.map((r, i) => (
+                        <div key={i} className="rounded-[10px] bg-white border border-[#E7E9F7] px-2.5 py-1.5 text-[11.5px]">
+                          <strong className="font-mono text-[#545C9E]">{r.code}</strong> ({r.points >= 0 ? `+${r.points}` : r.points}): {r.detail}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {orderNbie && (
+                <div className="rounded-[12px] bg-white border border-[#E7E9F7] p-3 text-[12px] space-y-1">
+                  <div className="font-display font-bold text-[#222B45]">
+                    NBIE Recommendation: {orderNbie.primaryRecommendation?.type || orderNbie.primaryRecommendation?.interventionType || orderNbie.evaluationStatus}
+                  </div>
+                  {orderNbie.primaryRecommendation?.explanation && (
+                    <div className="text-[#465478]">{orderNbie.primaryRecommendation.explanation}</div>
+                  )}
+                  <div className="text-[11px] text-[#667397]">
+                    Status: {orderNbie.status} · Channel: {orderNbie.primaryRecommendation?.recommendedChannel || '—'}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Immutable Order Status History */}
             <div>
@@ -1414,11 +1542,10 @@ export function OrdersPage() {
                   Rows Imported
                 </span>
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-display font-bold ${
-                    csvSummary.failedRowsCount === 0
-                      ? 'bg-[#ECFEF6] text-[#17825B]'
-                      : 'bg-[#FFF5ED] text-[#D96030]'
-                  }`}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-display font-bold ${csvSummary.failedRowsCount === 0
+                    ? 'bg-[#ECFEF6] text-[#17825B]'
+                    : 'bg-[#FFF5ED] text-[#D96030]'
+                    }`}
                 >
                   {csvSummary.failedRowsCount} Failed Row(s)
                 </span>
