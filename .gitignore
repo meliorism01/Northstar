@@ -35,3 +35,16 @@ server/.mvn/wrapper/maven-wrapper.jar
 .idea/
 *.iml
 .vscode/
+
+# OCR Python microservice virtualenv, caches & model weights (never commit weights)
+ocr-service/.venv/
+ocr-service/models/
+ocr-service/weights/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.pdiparams
+*.pdmodel
+*.onnx
+*.safetensors
