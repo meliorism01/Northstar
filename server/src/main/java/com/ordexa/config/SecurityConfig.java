@@ -83,7 +83,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/integrations/shopify/callback",
-                                "/api/v1/intake/whatsapp/screenshots/*/signed-content"
+                                "/api/v1/intake/whatsapp/screenshots/*/signed-content",
+                                "/api/v1/ocr/documents/*/signed-content"
                         ).permitAll()
                         .requestMatchers(
                                 HttpMethod.POST,

@@ -122,6 +122,19 @@ ordexa:
       webhook-secret: ${SHOPIFY_WEBHOOK_SECRET:}
     woocommerce:
       api-version: ${WOOCOMMERCE_API_VERSION:wc/v3}
+  ocr:
+    enabled: ${ORDEXA_OCR_ENABLED:true}
+    base-url: ${ORDEXA_OCR_BASE_URL:http://127.0.0.1:8091}
+    connect-timeout-seconds: ${ORDEXA_OCR_CONNECT_TIMEOUT_SECONDS:5}
+    request-timeout-seconds: ${ORDEXA_OCR_REQUEST_TIMEOUT_SECONDS:35}
+    max-file-bytes: ${ORDEXA_OCR_MAX_FILE_BYTES:8388608}
+    async-threshold-bytes: ${ORDEXA_OCR_ASYNC_THRESHOLD_BYTES:1572864}
+    max-retries: ${ORDEXA_OCR_MAX_RETRIES:2}
+    retry-backoff-ms: ${ORDEXA_OCR_RETRY_BACKOFF_MS:350}
+    default-language: ${ORDEXA_OCR_DEFAULT_LANGUAGE:en}
+    preprocessing-enabled: ${ORDEXA_OCR_PREPROCESSING_ENABLED:true}
+    retention-days: ${ORDEXA_OCR_RETENTION_DAYS:30}
+    fallback-to-stub-on-unavailable: ${ORDEXA_OCR_FALLBACK_ON_UNAVAILABLE:true}
 
 northstar:
   nbie:

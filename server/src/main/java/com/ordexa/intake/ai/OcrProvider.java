@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Provider-independent OCR contract (ready for PaddleOCR, Google Cloud Vision, or multimodal OCR).
+ * Provider-independent OCR contract (ready for local vision OCR microservice or cloud OCR providers).
  */
 public interface OcrProvider {
 
