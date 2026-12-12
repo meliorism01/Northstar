@@ -26,6 +26,11 @@ import com.ordexa.intake.service.ManualOrderIntakeService;
 import com.ordexa.intake.service.OrderDraftService;
 import com.ordexa.intake.service.WhatsAppScreenshotIntakeService;
 import com.ordexa.intake.service.WhatsAppScreenshotIntakeService.SignedScreenshotBytes;
+import com.ordexa.intake.validation.CanonicalValidationDtos.CanonicalValidationResultDto;
+import com.ordexa.intake.validation.CanonicalValidationDtos.ClarificationRequest;
+import com.ordexa.intake.validation.CanonicalValidationDtos.DraftCorrectionHistoryDto;
+import com.ordexa.intake.validation.CanonicalValidationDtos.FieldCorrectionRequest;
+import com.ordexa.intake.validation.DraftCanonicalValidationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -61,6 +66,7 @@ public class OrderIntakeController {
     private final CsvIntakeService csvIntakeService;
     private final WhatsAppScreenshotIntakeService whatsappIntakeService;
     private final OrderDraftService orderDraftService;
+    private final DraftCanonicalValidationService draftValidationService;
     private final Clock clock;
 
     public OrderIntakeController(
@@ -69,12 +75,14 @@ public class OrderIntakeController {
             CsvIntakeService csvIntakeService,
             WhatsAppScreenshotIntakeService whatsappIntakeService,
             OrderDraftService orderDraftService,
+            DraftCanonicalValidationService draftValidationService,
             Clock clock) {
         this.overviewService = overviewService;
         this.manualIntakeService = manualIntakeService;
         this.csvIntakeService = csvIntakeService;
         this.whatsappIntakeService = whatsappIntakeService;
         this.orderDraftService = orderDraftService;
+        this.draftValidationService = draftValidationService;
         this.clock = clock;
     }
 
@@ -305,5 +313,79 @@ public class OrderIntakeController {
         return ResponseEntity.ok(ApiResponse.success(
                 orderDraftService.rejectDraft(id, request, req.getRemoteAddr()),
                 clock));
+    }
+
+    // ── Phase 2 Canonical Data Validation & Draft Review Endpoints ───────────
+
+    @PostMapping("/drafts/{draftId}/validate")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Run Phase 2 Canonical Data Validation Engine on an Order Draft")
+    public ResponseEntity<ApiResponse<CanonicalValidationResultDto>> validateDraft(
+            @PathVariable UUID draftId) {
+        return ResponseEntity.ok(ApiResponse.success(draftValidationService.validateDraft(draftId), clock));
+    }
+
+    @GetMapping("/drafts/{draftId}/validation")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('VIEWER')")
+    @Operation(summary = "Get persisted Canonical Data Validation results and field-level provenance for a draft")
+    public ResponseEntity<ApiResponse<CanonicalValidationResultDto>> getDraftValidation(
+            @PathVariable UUID draftId) {
+        return ResponseEntity.ok(ApiResponse.success(draftValidationService.getLatestValidation(draftId), clock));
+    }
+
+    @PatchMapping("/drafts/{draftId}/fields")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Correct draft fields with audit trail and re-run Canonical Data Validation")
+    public ResponseEntity<ApiResponse<OrderDraftDetailDto>> correctDraftFields(
+            @PathVariable UUID draftId,
+            @RequestBody FieldCorrectionRequest request,
+            HttpServletRequest req) {
+        return ResponseEntity.ok(ApiResponse.success(
+                draftValidationService.correctFields(draftId, request, req.getRemoteAddr()),
+                clock));
+    }
+
+    @PostMapping("/drafts/{draftId}/approve")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Approve an Order Draft with canonical history and promote to Customer Graph & RTO Engine")
+    public ResponseEntity<ApiResponse<DraftApprovalResponseDto>> approveCanonicalDraft(
+            @PathVariable UUID draftId,
+            @RequestBody(required = false) DraftDecisionRequest request,
+            HttpServletRequest req) {
+        return ResponseEntity.ok(ApiResponse.success(
+                draftValidationService.approveDraftWithHistory(draftId, request, req.getRemoteAddr()),
+                clock));
+    }
+
+    @PostMapping("/drafts/{draftId}/reject")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Reject an Order Draft with canonical history without creating a Canonical Order")
+    public ResponseEntity<ApiResponse<OrderDraftDetailDto>> rejectCanonicalDraft(
+            @PathVariable UUID draftId,
+            @RequestBody(required = false) DraftDecisionRequest request,
+            HttpServletRequest req) {
+        return ResponseEntity.ok(ApiResponse.success(
+                draftValidationService.rejectDraftWithHistory(draftId, request, req.getRemoteAddr()),
+                clock));
+    }
+
+    @PostMapping("/drafts/{draftId}/clarification")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Request customer clarification for missing/ambiguous draft fields")
+    public ResponseEntity<ApiResponse<OrderDraftDetailDto>> requestDraftClarification(
+            @PathVariable UUID draftId,
+            @RequestBody ClarificationRequest request,
+            HttpServletRequest req) {
+        return ResponseEntity.ok(ApiResponse.success(
+                draftValidationService.requestClarification(draftId, request, req.getRemoteAddr()),
+                clock));
+    }
+
+    @GetMapping("/drafts/{draftId}/history")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('VIEWER')")
+    @Operation(summary = "Retrieve field correction, validation, clarification, and approval history for a draft")
+    public ResponseEntity<ApiResponse<List<DraftCorrectionHistoryDto>>> getDraftHistory(
+            @PathVariable UUID draftId) {
+        return ResponseEntity.ok(ApiResponse.success(draftValidationService.getHistory(draftId), clock));
     }
 }
