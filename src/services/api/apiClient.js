@@ -98,6 +98,8 @@ export async function apiRequest(
     headers = {},
     skipAuth = false,
     retryOnUnauthorized = true,
+    timeoutMs = 120000,
+    signal = undefined,
   } = {}
 ) {
   const baseUrl = getApiBaseUrl();
@@ -123,12 +125,19 @@ export async function apiRequest(
     requestHeaders.Authorization = `Bearer ${inMemoryAccessToken}`;
   }
 
+  const controller = !signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
   let response;
   try {
     response = await fetch(`${baseUrl}${normalizedPath}`, {
       method,
       credentials: 'include',
       headers: requestHeaders,
+      signal: signal || controller?.signal,
       body:
         body !== undefined && body !== null
           ? isFormData
@@ -137,13 +146,20 @@ export async function apiRequest(
           : undefined,
     });
   } catch (networkErr) {
+    const timedOut = networkErr?.name === 'AbortError' && !signal;
     throw new ApiError(
-      'Unable to reach NORTHSTAR backend server. Please verify the backend is running.',
+      timedOut
+        ? 'Request timed out while waiting for ORDEXA backend response.'
+        : 'Unable to reach NORTHSTAR backend server. Please verify the backend is running.',
       {
         status: 0,
-        errorCode: 'NETWORK_ERROR',
+        errorCode: timedOut ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
       }
     );
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
   }
 
   if (
