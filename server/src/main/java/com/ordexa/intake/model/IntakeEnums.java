@@ -83,21 +83,75 @@ public final class IntakeEnums {
     }
 
     public enum ConversationIntent {
+        // Order-related
         ORDER_INTENT,
         PRODUCT_SELECTION,
         QUANTITY_UPDATE,
         VARIANT_UPDATE,
+        PRICE_ENQUIRY,
+        AVAILABILITY_ENQUIRY,
+        // Customer information
         ADDRESS_UPDATE,
+        PHONE_NUMBER_UPDATE,
+        LANDMARK_CLARIFICATION,
+        CUSTOMER_DETAILS_UPDATE,
+        // Payment
         PAYMENT_PREFERENCE,
+        COD_ENQUIRY,
+        PAYMENT_CONFIRMATION,
+        PAYMENT_ISSUE,
+        // Order lifecycle
         ORDER_CONFIRMATION,
         CANCELLATION_INTENT,
         ORDER_STATUS_QUERY,
+        DELIVERY_ENQUIRY,
+        RETURN_REQUEST,
+        // Other
+        GREETING,
+        GENERAL_ENQUIRY,
+        COMPLAINT,
         OTHER
+    }
+
+    public enum IntentLifecycleStatus {
+        DETECTED,
+        IN_PROGRESS,
+        AWAITING_INFORMATION,
+        CUSTOMER_CONFIRMED,
+        MERCHANT_REVIEW_REQUIRED,
+        VERIFIED,
+        REJECTED,
+        SUPERSEDED
     }
 
     public enum MessageSenderRole {
         BUYER,
         SELLER,
         UNKNOWN
+    }
+
+    public enum AiValidationOutcome {
+        ACCEPTED,
+        ACCEPTED_WITH_WARNINGS,
+        NEEDS_REVIEW,
+        REJECTED,
+        FAILED
+    }
+
+    public enum CanonicalValidationStatus {
+        VALID,
+        INVALID,
+        NEEDS_REVIEW,
+        INCOMPLETE
+    }
+
+    public enum FieldVerificationState {
+        SOURCE_PROVIDED,
+        AI_EXTRACTED,
+        DETERMINISTICALLY_VALIDATED,
+        EXTERNALLY_VERIFIED,
+        MERCHANT_APPROVED,
+        REJECTED,
+        NEEDS_REVIEW
     }
 }

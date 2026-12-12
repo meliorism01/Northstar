@@ -135,6 +135,15 @@ ordexa:
     preprocessing-enabled: ${ORDEXA_OCR_PREPROCESSING_ENABLED:true}
     retention-days: ${ORDEXA_OCR_RETENTION_DAYS:30}
     fallback-to-stub-on-unavailable: ${ORDEXA_OCR_FALLBACK_ON_UNAVAILABLE:true}
+  ai:
+    enabled: ${ORDEXA_AI_ENABLED:true}
+    base-url: ${ORDEXA_AI_BASE_URL:http://127.0.0.1:8092}
+    connect-timeout-seconds: ${ORDEXA_AI_CONNECT_TIMEOUT_SECONDS:5}
+    request-timeout-seconds: ${ORDEXA_AI_REQUEST_TIMEOUT_SECONDS:90}
+    max-retries: ${ORDEXA_AI_MAX_RETRIES:1}
+    retry-backoff-ms: ${ORDEXA_AI_RETRY_BACKOFF_MS:500}
+    include-screenshot-images: ${ORDEXA_AI_INCLUDE_IMAGES:false}
+    fallback-to-stub-on-unavailable: ${ORDEXA_AI_FALLBACK_ON_UNAVAILABLE:true}
 
 northstar:
   nbie:
