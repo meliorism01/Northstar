@@ -50,6 +50,11 @@ import {
   updateOrderDraft,
   approveOrderDraft,
   rejectOrderDraft,
+  validateOrderDraft,
+  fetchOrderDraftValidation,
+  correctOrderDraftFields,
+  requestOrderDraftClarification,
+  fetchOrderDraftHistory,
 } from '../services/api/intakeApi';
 import { fetchCustomers } from '../services/api/customersApi';
 import {
@@ -59,6 +64,13 @@ import {
   retryOcrDocument,
   uploadOcrDocumentWithProgress,
 } from '../services/api/ocrApi';
+import {
+  fetchAiHealth,
+  analyzeConversationWithAi,
+  fetchConversationAiAnalysis,
+  updateIntentLifecycle,
+  reviewAiAnalysis,
+} from '../services/api/aiApi';
 import { useAuthStore, hasMinimumRole } from '../store/useAuthStore';
 import { useOrdexaStore } from '../store/useOrdexaStore';
 import { formatINR, formatDateTime } from '../utils/formatters';
@@ -201,6 +213,16 @@ export function OrderIntakePage() {
   const [ocrUploadPct, setOcrUploadPct] = useState(0);
   const [ocrBusy, setOcrBusy] = useState(false);
 
+  // ── AI Conversation Intelligence (Qwen3-VL) State ─────────────────────────
+  const [aiHealth, setAiHealth] = useState(null);
+  const [aiAnalysis, setAiAnalysis] = useState(null);
+  const [aiTextInput, setAiTextInput] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+
+  // ── Phase 2 Canonical Data Validation & Correction History ────────────────
+  const [canonicalValidation, setCanonicalValidation] = useState(null);
+  const [draftHistory, setDraftHistory] = useState([]);
+
   const loadIntakeDashboard = useCallback(async () => {
     setLoadingOverview(true);
     try {
@@ -234,7 +256,7 @@ export function OrderIntakePage() {
 
   const loadWhatsAppAndDrafts = useCallback(async () => {
     try {
-      const [convPage, draftPage, ocrPage, healthRes] = await Promise.all([
+      const [convPage, draftPage, ocrPage, healthRes, aiHealthRes] = await Promise.all([
         fetchWhatsAppConversations({ page: 0, size: 20 }),
         fetchOrderDrafts({
           status: draftFilterStatus === 'ALL' ? '' : draftFilterStatus,
@@ -243,11 +265,13 @@ export function OrderIntakePage() {
         }),
         fetchOcrDocuments({ page: 0, size: 10 }).catch(() => ({ items: [] })),
         fetchOcrHealth().catch(() => null),
+        fetchAiHealth().catch(() => null),
       ]);
       setConversations(convPage?.items || []);
       setDraftsList(draftPage?.items || []);
       setOcrDocs(ocrPage?.items || []);
       if (healthRes) setOcrHealth(healthRes);
+      if (aiHealthRes) setAiHealth(aiHealthRes);
     } catch (err) {
       addToast({
         title: 'Draft Queue Error',
@@ -311,6 +335,19 @@ export function OrderIntakePage() {
       merchantNotes: draft.merchantNotes || '',
       customerInstructions: draft.customerInstructions || '',
     });
+
+    if (draft?.id) {
+      Promise.all([
+        fetchOrderDraftValidation(draft.id).catch(() => null),
+        fetchOrderDraftHistory(draft.id).catch(() => []),
+      ]).then(([valRes, histRes]) => {
+        setCanonicalValidation(valRes || null);
+        setDraftHistory(Array.isArray(histRes) ? histRes : []);
+      });
+    } else {
+      setCanonicalValidation(null);
+      setDraftHistory([]);
+    }
   };
 
   const handleOpenDraftById = async (draftId) => {
@@ -319,10 +356,15 @@ export function OrderIntakePage() {
       const detail = await fetchOrderDraftDetail(draftId);
       hydrateDraftEditor(detail);
       if (detail.conversationId) {
-        const convDetail = await fetchWhatsAppConversationDetail(detail.conversationId);
+        const [convDetail, existingAi] = await Promise.all([
+          fetchWhatsAppConversationDetail(detail.conversationId),
+          fetchConversationAiAnalysis(detail.conversationId).catch(() => null),
+        ]);
         setSelectedConversation(convDetail);
+        setAiAnalysis(existingAi);
       } else {
         setSelectedConversation(null);
+        setAiAnalysis(null);
       }
       setActiveTab('WHATSAPP');
     } catch (err) {
@@ -596,17 +638,147 @@ export function OrderIntakePage() {
     }
   };
 
+  // ── AI Conversation Intelligence Handlers ─────────────────────────────────
+
+  const handleRunAiAnalysis = async (forceReanalyze = false) => {
+    const convId = selectedConversation?.conversation?.id || selectedDraft?.conversationId;
+    if (!convId || !canOperate) return;
+    setAiBusy(true);
+    try {
+      const textLines = aiTextInput
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const res = await analyzeConversationWithAi(convId, {
+        sourceType: textLines.length > 0 ? 'WHATSAPP_TEXT_EXPORT' : 'WHATSAPP_SCREENSHOT',
+        textMessages: textLines.length > 0 ? textLines : null,
+        includeImages: false,
+        forceReanalyze,
+      });
+      setAiAnalysis(res);
+      addToast({
+        title:
+          res.processingStatus === 'COMPLETED'
+            ? 'Qwen3-VL Analysis Complete'
+            : 'AI Analysis Recorded',
+        message:
+          res.processingStatus === 'COMPLETED'
+            ? `Detected ${res.intents?.length || 0} intent(s) in ${res.latencyMs || 0} ms.`
+            : res.errorMessage || `Status: ${res.processingStatus}`,
+        tone: res.processingStatus === 'COMPLETED' ? 'success' : 'warning',
+      });
+    } catch (err) {
+      addToast({ title: 'AI Analysis Error', message: err.message, tone: 'error' });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleIntentLifecycleUpdate = async (intentId, lifecycleStatus) => {
+    if (!canOperate) return;
+    setAiBusy(true);
+    try {
+      await updateIntentLifecycle(intentId, {
+        lifecycleStatus,
+        resolutionNote: `Marked ${lifecycleStatus} by merchant reviewer`,
+      });
+      const convId = selectedConversation?.conversation?.id || selectedDraft?.conversationId;
+      if (convId) {
+        const refreshed = await fetchConversationAiAnalysis(convId);
+        setAiAnalysis(refreshed);
+      }
+      addToast({
+        title: 'Intent Lifecycle Updated',
+        message: `Intent transitioned to ${lifecycleStatus}.`,
+        tone: 'info',
+      });
+    } catch (err) {
+      addToast({ title: 'Intent Update Error', message: err.message, tone: 'error' });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleReviewAiAnalysis = async (reviewStatus, syncToOrderDraft) => {
+    if (!aiAnalysis?.id || !canOperate) return;
+    setAiBusy(true);
+    try {
+      const updated = await reviewAiAnalysis(aiAnalysis.id, {
+        reviewStatus,
+        reviewNote: reviewNote || `Merchant review: ${reviewStatus}`,
+        syncToOrderDraft,
+      });
+      setAiAnalysis(updated);
+      if (syncToOrderDraft && selectedDraft?.id) {
+        const refreshedDraft = await fetchOrderDraftDetail(selectedDraft.id);
+        hydrateDraftEditor(refreshedDraft);
+      }
+      addToast({
+        title: syncToOrderDraft ? 'AI Extraction Synced to Draft' : 'AI Review Saved',
+        message: `Review status: ${reviewStatus}. Complete draft approval to create canonical order.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'AI Review Failed', message: err.message, tone: 'error' });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleValidateDraftNow = async () => {
+    if (!selectedDraft) return;
+    setDraftBusy(true);
+    try {
+      const [valRes, histRes] = await Promise.all([
+        validateOrderDraft(selectedDraft.id),
+        fetchOrderDraftHistory(selectedDraft.id).catch(() => []),
+      ]);
+      setCanonicalValidation(valRes);
+      setDraftHistory(Array.isArray(histRes) ? histRes : []);
+      addToast({
+        title: 'Canonical Validation Complete',
+        message: `Status: ${valRes.status} (${valRes.completenessScore}% complete, ${valRes.errors?.length || 0} error(s), ${valRes.warnings?.length || 0} warning(s)).`,
+        tone: valRes.errors?.length ? 'warning' : 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'Validation Error', message: err.message, tone: 'error' });
+    } finally {
+      setDraftBusy(false);
+    }
+  };
+
+  const handleRequestClarification = async () => {
+    if (!selectedDraft) return;
+    setDraftBusy(true);
+    try {
+      const updated = await requestOrderDraftClarification(selectedDraft.id, {
+        missingFields: selectedDraft.missingFields || [],
+        message: reviewNote || 'Clarification requested from customer for missing/ambiguous order details.',
+      });
+      hydrateDraftEditor(updated);
+      addToast({
+        title: 'Clarification Logged',
+        message: 'Draft flagged for customer clarification in audit history.',
+        tone: 'info',
+      });
+    } catch (err) {
+      addToast({ title: 'Clarification Failed', message: err.message, tone: 'error' });
+    } finally {
+      setDraftBusy(false);
+    }
+  };
+
   const handleSaveDraftEdits = async () => {
     if (!selectedDraft || !draftEditState) return;
     setDraftBusy(true);
     try {
-      const updated = await updateOrderDraft(selectedDraft.id, {
-        customerData: {
+      const updated = await correctOrderDraftFields(selectedDraft.id, {
+        customer: {
           fullName: draftEditState.fullName,
           phone: draftEditState.phone,
           email: draftEditState.email || null,
         },
-        shippingAddressData: {
+        shippingAddress: {
           houseFlatNumber: draftEditState.houseFlatNumber || null,
           addressLine1: draftEditState.addressLine1,
           addressLine2: draftEditState.addressLine2 || null,
@@ -617,14 +789,14 @@ export function OrderIntakePage() {
           pincode: draftEditState.pincode,
           country: draftEditState.country || 'India',
         },
-        financialData: {
+        financial: {
           paymentMode: draftEditState.paymentMode,
           currency: draftEditState.currency || 'INR',
           shippingCharges: String(draftEditState.shippingCharges || '0'),
           discount: String(draftEditState.discount || '0'),
           taxAmount: String(draftEditState.taxAmount || '0'),
         },
-        itemsData: draftEditState.items.map((it) => ({
+        items: draftEditState.items.map((it) => ({
           productName: it.productName,
           sku: it.sku || null,
           quantity: Number(it.quantity || 1),
@@ -636,6 +808,7 @@ export function OrderIntakePage() {
         })),
         merchantNotes: draftEditState.merchantNotes,
         customerInstructions: draftEditState.customerInstructions,
+        reason: reviewNote || 'Merchant field correction in Order Intake Review',
       });
       hydrateDraftEditor(updated);
       await loadWhatsAppAndDrafts();
@@ -1951,6 +2124,220 @@ export function OrderIntakePage() {
                     </div>
                   )}
 
+                  {/* AI Conversation Intelligence Panel (Qwen3-VL) */}
+                  {(selectedConversation?.conversation?.id || selectedDraft?.conversationId) && (
+                    <div className="rounded-[18px] border border-[#D9DEF7] bg-[#F8F9FE] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Sparkles className="w-4 h-4 text-[#4F5CEB]" />
+                            <span className="font-display font-extrabold text-[13.5px] text-[#465478]">
+                              AI Conversation Intelligence (Qwen3-VL-2B)
+                            </span>
+                            {aiHealth && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-display font-bold border ${
+                                  aiHealth.modelReady
+                                    ? 'bg-[#EEFCF6] text-[#17825B] border-[#CCF4E3]'
+                                    : 'bg-[#FFF7ED] text-[#B45309] border-[#FDE6C9]'
+                                }`}
+                              >
+                                {aiHealth.status} · {aiHealth.quantizationMode || 'auto'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#6A7594] mt-0.5">
+                            Reconstructs OCR/text bubbles, tracks 23 customer intent lifecycles, and detects contradictions without bypassing merchant approval.
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="primary"
+                            disabled={!canOperate || aiBusy}
+                            onClick={() => handleRunAiAnalysis(Boolean(aiAnalysis))}
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />{' '}
+                            {aiBusy
+                              ? 'Analyzing…'
+                              : aiAnalysis
+                              ? 'Re-run Qwen3-VL Analysis'
+                              : 'Analyze Conversation'}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <Field label="Optional WhatsApp Chat Text Export (leave blank to reconstruct directly from OCR)">
+                        <textarea
+                          rows={2}
+                          className={inputClass}
+                          placeholder="Customer: I want 2 black kurtas size XL&#10;Customer: Actually make it 3, COD to Sector 62 Noida"
+                          value={aiTextInput}
+                          onChange={(e) => setAiTextInput(e.target.value)}
+                        />
+                      </Field>
+
+                      {aiAnalysis && (
+                        <div className="space-y-3 pt-2 border-t border-[#E4E7F7]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                            <div className="flex items-center gap-2">
+                              <StatusPill value={aiAnalysis.processingStatus} />
+                              <StatusPill value={aiAnalysis.reviewStatus} />
+                            </div>
+                            <span className="font-mono text-[#6A7594]">
+                              {aiAnalysis.modelId || 'Qwen/Qwen3-VL-2B-Instruct'} · {aiAnalysis.latencyMs ?? 0}ms
+                            </span>
+                          </div>
+
+                          {aiAnalysis.processingStatus === 'FAILED' && (
+                            <div className="rounded-[12px] bg-[#FFF0F2] border border-[#FECDD6] p-2.5 text-[11.5px] text-[#D13B56]">
+                              <strong>AI Inference Error ({aiAnalysis.errorCode}):</strong> {aiAnalysis.errorMessage}
+                            </div>
+                          )}
+
+                          {/* Reconstructed Messages */}
+                          {aiAnalysis.reconstructedMessages?.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-display font-bold uppercase text-[#5C6888]">
+                                Reconstructed Conversation ({aiAnalysis.reconstructedMessages.length})
+                              </div>
+                              <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                                {aiAnalysis.reconstructedMessages.map((m) => (
+                                  <div
+                                    key={m.messageId}
+                                    className="rounded-[10px] bg-white border border-[#E7E9F7] px-2.5 py-1.5 text-[11.5px] flex items-start justify-between gap-2"
+                                  >
+                                    <div>
+                                      <span className="font-mono text-[10px] text-[#7D87A3] mr-1.5">
+                                        {m.messageId}
+                                      </span>
+                                      <span className="font-display font-bold text-[#4F5CEB] mr-1.5">
+                                        [{m.senderRole}{m.ambiguousSpeaker ? '?' : ''}]
+                                      </span>
+                                      <span className="text-[#465478]">{m.text}</span>
+                                    </div>
+                                    {m.timestampHint && (
+                                      <span className="text-[10px] font-mono text-[#7D87A3] flex-shrink-0">
+                                        {m.timestampHint}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Multi-Intent & Lifecycle Tracking */}
+                          {aiAnalysis.intents?.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-display font-bold uppercase text-[#5C6888]">
+                                Detected Intents &amp; Lifecycle States ({aiAnalysis.intents.length})
+                              </div>
+                              <div className="space-y-1.5">
+                                {aiAnalysis.intents.map((it) => (
+                                  <div
+                                    key={it.id}
+                                    className="rounded-[12px] bg-white border border-[#E7E9F7] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-display font-bold text-[#465478]">
+                                          {it.intentType}
+                                        </span>
+                                        <StatusPill value={it.lifecycleStatus} />
+                                        <span className="font-mono text-[10.5px] text-[#7D87A3]">
+                                          {Math.round(Number(it.confidence || 0) * 100)}%
+                                        </span>
+                                      </div>
+                                      {it.evidence?.length > 0 && (
+                                        <div className="text-[11px] text-[#6A7594] truncate max-w-md mt-0.5">
+                                          Evidence: &ldquo;{it.evidence.join(' | ')}&rdquo; ({it.messageReferences?.join(', ')})
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={!canOperate || aiBusy}
+                                        onClick={() => handleIntentLifecycleUpdate(it.id, 'VERIFIED')}
+                                      >
+                                        Verify
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={!canOperate || aiBusy}
+                                        onClick={() => handleIntentLifecycleUpdate(it.id, 'REJECTED')}
+                                      >
+                                        Reject
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Contradictions, Ambiguities, Missing Fields & Validation Warnings */}
+                          {(aiAnalysis.structuredExtraction?.contradictions?.length > 0 ||
+                            aiAnalysis.structuredExtraction?.ambiguities?.length > 0 ||
+                            aiAnalysis.validationReport?.warnings?.length > 0) && (
+                            <div className="rounded-[12px] bg-[#FFF7ED] border border-[#FDE6C9] p-3 space-y-1 text-[11.5px] text-[#9A3412]">
+                              {aiAnalysis.structuredExtraction?.contradictions?.map((c, idx) => (
+                                <div key={`c-${idx}`}>
+                                  • <strong>Revision ({c.field}):</strong> {c.earlierValue} → {c.latestValue} ({c.resolution})
+                                </div>
+                              ))}
+                              {aiAnalysis.structuredExtraction?.ambiguities?.map((a, idx) => (
+                                <div key={`a-${idx}`}>• <strong>Ambiguity:</strong> {a}</div>
+                              ))}
+                              {aiAnalysis.validationReport?.warnings?.map((w, idx) => (
+                                <div key={`w-${idx}`}>• <strong>Validation Warning:</strong> {w}</div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Merchant Review & Draft Sync Actions */}
+                          {aiAnalysis.processingStatus === 'COMPLETED' && (
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!canOperate || aiBusy}
+                                onClick={() => handleReviewAiAnalysis('FOLLOW_UP_MARKED', false)}
+                              >
+                                Mark Follow-up
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!canOperate || aiBusy}
+                                onClick={() => handleReviewAiAnalysis('REJECTED', false)}
+                              >
+                                Reject AI Output
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                disabled={!canOperate || aiBusy}
+                                onClick={() => handleReviewAiAnalysis('APPROVED', true)}
+                              >
+                                Approve &amp; Sync to Order Draft
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Validation & Missing Field Banner */}
                   {selectedDraft.validationIssues?.length > 0 && (
                     <div className="rounded-[16px] bg-[#FFF8F6] border border-[#FDD6C8] p-3.5 space-y-1">
@@ -2172,15 +2559,122 @@ export function OrderIntakePage() {
                     />
                   </Field>
 
+                  {/* Phase 2 Canonical Data Validation & Field Provenance */}
+                  <div className="rounded-[16px] bg-[#F9FAFE] border border-[#E7E9F7] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[12.5px] font-display font-bold text-[#222B45]">
+                          Phase 2 Canonical Data Validation
+                        </p>
+                        <p className="text-[11px] text-[#667397]">
+                          Deterministic customer, address, product, payment, duplicate &amp; cross-field checks
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {canonicalValidation && (
+                          <Badge
+                            tone={
+                              canonicalValidation.status === 'VALID'
+                                ? 'success'
+                                : canonicalValidation.status === 'INVALID'
+                                ? 'danger'
+                                : 'warning'
+                            }
+                          >
+                            {canonicalValidation.status} · {canonicalValidation.completenessScore}%
+                          </Badge>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!canOperate || draftBusy}
+                          onClick={handleValidateDraftNow}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" /> Validate Draft
+                        </Button>
+                      </div>
+                    </div>
+
+                    {canonicalValidation?.duplicateWarnings?.length > 0 && (
+                      <div className="rounded-[12px] bg-[#FFF8EB] border border-[#F2D59B] px-3 py-2 text-[11.5px] text-[#7B5200]">
+                        {canonicalValidation.duplicateWarnings.map((d, idx) => (
+                          <div key={idx}>
+                            <strong>{d.matchType}:</strong> {d.reason} ({d.existingOrderNumber})
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {canonicalValidation?.fieldResults?.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {canonicalValidation.fieldResults.map((fr, idx) => (
+                          <div
+                            key={`${fr.field}-${idx}`}
+                            className="rounded-[12px] bg-white border border-[#E7E9F7] px-3 py-2 text-[11.5px] space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-semibold text-[#222B45]">{fr.field}</span>
+                              <Badge
+                                tone={
+                                  fr.verificationState === 'EXTERNALLY_VERIFIED' ||
+                                  fr.verificationState === 'MERCHANT_APPROVED'
+                                    ? 'success'
+                                    : fr.verificationState === 'DETERMINISTICALLY_VALIDATED'
+                                    ? 'info'
+                                    : 'warning'
+                                }
+                              >
+                                {fr.verificationState}
+                              </Badge>
+                            </div>
+                            <div className="text-[#465478] truncate">
+                              Value: <strong>{fr.normalizedValue || fr.value || '—'}</strong> · Source: {fr.source}
+                              {fr.confidence != null ? ` · ${(fr.confidence * 100).toFixed(0)}%` : ''}
+                            </div>
+                            <div className="text-[10.5px] text-[#667397]">{fr.note}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {draftHistory.length > 0 && (
+                      <div className="pt-2 border-t border-[#E7E9F7] space-y-1">
+                        <p className="text-[11px] font-display font-bold uppercase tracking-wider text-[#667397]">
+                          Correction &amp; Validation History
+                        </p>
+                        <div className="max-h-28 overflow-y-auto space-y-1 text-[11px] text-[#465478]">
+                          {draftHistory.slice(0, 6).map((h) => (
+                            <div key={h.id} className="flex items-center justify-between gap-2">
+                              <span className="truncate">
+                                <strong className="font-mono">{h.actionType}</strong> [{h.fieldPath}]:{' '}
+                                {h.previousValue ? `${h.previousValue} → ` : ''}
+                                {h.newValue}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {selectedDraft.status !== 'APPROVED' && selectedDraft.status !== 'REJECTED' ? (
                     <div className="pt-3 border-t border-[#EEF0FA] flex flex-wrap items-center justify-between gap-3">
-                      <Button
-                        variant="outline"
-                        disabled={!canOperate || draftBusy}
-                        onClick={handleRejectDraft}
-                      >
-                        <XCircle className="w-4 h-4 text-[#D13B56]" /> Reject Draft
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="outline"
+                          disabled={!canOperate || draftBusy}
+                          onClick={handleRejectDraft}
+                        >
+                          <XCircle className="w-4 h-4 text-[#D13B56]" /> Reject Draft
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={!canOperate || draftBusy}
+                          onClick={handleRequestClarification}
+                        >
+                          Request Clarification
+                        </Button>
+                      </div>
                       <div className="flex items-center gap-2.5">
                         <Button
                           variant="outline"

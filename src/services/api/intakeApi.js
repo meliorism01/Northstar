@@ -162,3 +162,42 @@ export async function rejectOrderDraft(draftId, reviewNote = '') {
   });
   return res.data;
 }
+
+// ── Phase 2 Canonical Data Validation & Correction History ──────────────────
+
+export async function validateOrderDraft(draftId) {
+  const res = await apiRequest(`/intake/drafts/${draftId}/validate`, {
+    method: 'POST',
+  });
+  return res.data;
+}
+
+export async function fetchOrderDraftValidation(draftId) {
+  const res = await apiRequest(`/intake/drafts/${draftId}/validation`, {
+    method: 'GET',
+  });
+  return res.data;
+}
+
+export async function correctOrderDraftFields(draftId, payload) {
+  const res = await apiRequest(`/intake/drafts/${draftId}/fields`, {
+    method: 'PATCH',
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function requestOrderDraftClarification(draftId, payload) {
+  const res = await apiRequest(`/intake/drafts/${draftId}/clarification`, {
+    method: 'POST',
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function fetchOrderDraftHistory(draftId) {
+  const res = await apiRequest(`/intake/drafts/${draftId}/history`, {
+    method: 'GET',
+  });
+  return res.data;
+}
