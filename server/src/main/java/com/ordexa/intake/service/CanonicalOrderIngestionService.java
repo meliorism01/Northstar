@@ -33,6 +33,7 @@ import com.ordexa.order.repository.OrderRepository;
 import com.ordexa.order.service.OrderService;
 import com.ordexa.risk.RtoRiskAssessmentDto;
 import com.ordexa.risk.RtoRiskScoringService;
+import com.ordexa.risk.service.RtoRiskAssessmentService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -42,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -75,6 +77,9 @@ public class CanonicalOrderIngestionService {
     private final OrderService orderService;
     private final RtoRiskScoringService rtoRiskScoringService;
     private final Clock clock;
+
+    @Autowired(required = false)
+    private RtoRiskAssessmentService rtoRiskAssessmentService;
 
     public CanonicalOrderIngestionService(
             OrderValidationEngine validationEngine,
@@ -359,6 +364,9 @@ public class CanonicalOrderIngestionService {
 
     private RtoRiskAssessmentDto assessRtoNonBlocking(Order order, Customer customer) {
         try {
+            if (rtoRiskAssessmentService != null) {
+                rtoRiskAssessmentService.assessAndPersist(order.getMerchantId(), order.getId());
+            }
             return rtoRiskScoringService.assessOrder(order, customer, null);
         } catch (Exception ex) {
             log.warn("[intake-rto] Non-fatal RTO assessment error after ingesting order {}: {}",

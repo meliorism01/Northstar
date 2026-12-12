@@ -139,11 +139,10 @@ export function NdrRecoveryPage() {
                   <div
                     key={ndr.id}
                     onClick={() => setSelectedNdrId(ndr.id)}
-                    className={`rounded-[20px] p-4 border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#F4F5FC] border-[#9AA6EA] shadow-rescale-card'
-                        : 'bg-white border-[#E3E6FA] hover:border-[#C5CAEC]'
-                    }`}
+                    className={`rounded-[20px] p-4 border transition-all cursor-pointer ${isSelected
+                      ? 'bg-[#F4F5FC] border-[#9AA6EA] shadow-rescale-card'
+                      : 'bg-white border-[#E3E6FA] hover:border-[#C5CAEC]'
+                      }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">

@@ -848,11 +848,10 @@ export function CustomerGraphPage() {
                 key={cust.customerId}
                 type="button"
                 onClick={() => handleSelectCustomer(cust.customerId)}
-                className={`w-full h-[122px] text-left p-3.5 rounded-[18px] border transition-all flex flex-col justify-between overflow-hidden relative ${
-                  isSelected
-                    ? 'bg-gradient-to-br from-[#EEF0FA] via-[#F4F6FE] to-[#ECFAFF] border-[#7584D6] shadow-[0_10px_24px_-10px_rgba(84,92,158,0.28)]'
-                    : 'bg-white border-[#E3E6FA] hover:border-[#C7CEF2] hover:bg-[#FAFBFD]'
-                }`}
+                className={`w-full h-[122px] text-left p-3.5 rounded-[18px] border transition-all flex flex-col justify-between overflow-hidden relative ${isSelected
+                  ? 'bg-gradient-to-br from-[#EEF0FA] via-[#F4F6FE] to-[#ECFAFF] border-[#7584D6] shadow-[0_10px_24px_-10px_rgba(84,92,158,0.28)]'
+                  : 'bg-white border-[#E3E6FA] hover:border-[#C7CEF2] hover:bg-[#FAFBFD]'
+                  }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar name={cust.fullName} size="sm" />
@@ -884,9 +883,9 @@ export function CustomerGraphPage() {
                     <span className="font-normal text-[#8891AA]">
                       {cust.purchaseMetrics.lastOrderAt
                         ? new Date(cust.purchaseMetrics.lastOrderAt).toLocaleDateString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                          })
+                          day: '2-digit',
+                          month: 'short',
+                        })
                         : '—'}
                     </span>
                   </span>
@@ -1060,10 +1059,10 @@ export function CustomerGraphPage() {
             <div className="font-display text-[11.5px] font-extrabold text-[#465478] truncate">
               {profile.purchaseMetrics.lastOrderAt
                 ? new Date(profile.purchaseMetrics.lastOrderAt).toLocaleDateString('en-IN', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                  })
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                })
                 : '—'}
             </div>
             <div className="text-[10px] text-[#7C86A2] truncate">
@@ -1083,11 +1082,10 @@ export function CustomerGraphPage() {
               key={t.id}
               type="button"
               onClick={() => setRightPanelTab(t.id)}
-              className={`py-1.5 px-1 rounded-[9px] font-display text-[11px] font-bold truncate transition-all ${
-                rightPanelTab === t.id
-                  ? 'bg-white text-[#465478] shadow-xs border border-[#DFE1F5]'
-                  : 'text-[#6E7896] hover:text-[#465478]'
-              }`}
+              className={`py-1.5 px-1 rounded-[9px] font-display text-[11px] font-bold truncate transition-all ${rightPanelTab === t.id
+                ? 'bg-white text-[#465478] shadow-xs border border-[#DFE1F5]'
+                : 'text-[#6E7896] hover:text-[#465478]'
+                }`}
             >
               {t.label}
             </button>
@@ -1250,8 +1248,8 @@ export function CustomerGraphPage() {
                     .map(([k, v]) => {
                       const formattedVal =
                         k.toLowerCase().includes('spend') ||
-                        k.toLowerCase().includes('amount') ||
-                        k.toLowerCase().includes('value')
+                          k.toLowerCase().includes('amount') ||
+                          k.toLowerCase().includes('value')
                           ? formatINR(v, true)
                           : k.toLowerCase().includes('at') && v
                             ? formatDateTime(v)
@@ -1323,13 +1321,12 @@ export function CustomerGraphPage() {
             height: cardH,
             opacity: isConnected ? 1 : 0.35,
           }}
-          className={`absolute rounded-[22px] p-3.5 bg-gradient-to-br from-[#424B8C] via-[#5561B0] to-[#6A78E2] text-white border-2 transition-shadow duration-150 cursor-grab active:cursor-grabbing flex items-center gap-3 overflow-hidden ${
-            isSelected
-              ? 'border-[#34D399] shadow-[0_0_0_4px_rgba(52,211,153,0.25),0_18px_36px_-10px_rgba(66,75,140,0.55)]'
-              : isHovered
-                ? 'border-[#9BEBFF] shadow-[0_0_0_4px_rgba(155,235,255,0.28),0_18px_36px_-10px_rgba(66,75,140,0.5)]'
-                : 'border-[#95A0F2] shadow-[0_16px_34px_-10px_rgba(66,75,140,0.45)]'
-          }`}
+          className={`absolute rounded-[22px] p-3.5 bg-gradient-to-br from-[#424B8C] via-[#5561B0] to-[#6A78E2] text-white border-2 transition-shadow duration-150 cursor-grab active:cursor-grabbing flex items-center gap-3 overflow-hidden ${isSelected
+            ? 'border-[#34D399] shadow-[0_0_0_4px_rgba(52,211,153,0.25),0_18px_36px_-10px_rgba(66,75,140,0.55)]'
+            : isHovered
+              ? 'border-[#9BEBFF] shadow-[0_0_0_4px_rgba(155,235,255,0.28),0_18px_36px_-10px_rgba(66,75,140,0.5)]'
+              : 'border-[#95A0F2] shadow-[0_16px_34px_-10px_rgba(66,75,140,0.45)]'
+            }`}
         >
           <div className="w-12 h-12 rounded-2xl bg-white/18 border border-white/30 flex items-center justify-center shrink-0 backdrop-blur-xs">
             <Users className="w-6 h-6 text-[#9BEBFF]" />
@@ -1404,13 +1401,12 @@ export function CustomerGraphPage() {
           height: cardH,
           opacity: isConnected ? 1 : 0.32,
         }}
-        className={`absolute rounded-[20px] bg-white/98 backdrop-blur-md border-2 p-3 transition-all duration-150 cursor-grab active:cursor-grabbing flex items-center gap-3 overflow-hidden ${
-          isSelected
-            ? 'border-[#10B981] ring-4 ring-[#10B981]/20 shadow-[0_16px_32px_-10px_rgba(16,185,129,0.28)]'
-            : isHovered
-              ? `${st.border} ring-4 ${st.hoverRing} shadow-[0_16px_32px_-10px_rgba(70,84,120,0.2)]`
-              : `${st.border} shadow-[0_10px_24px_-10px_rgba(58,68,133,0.14)]`
-        }`}
+        className={`absolute rounded-[20px] bg-white/98 backdrop-blur-md border-2 p-3 transition-all duration-150 cursor-grab active:cursor-grabbing flex items-center gap-3 overflow-hidden ${isSelected
+          ? 'border-[#10B981] ring-4 ring-[#10B981]/20 shadow-[0_16px_32px_-10px_rgba(16,185,129,0.28)]'
+          : isHovered
+            ? `${st.border} ring-4 ${st.hoverRing} shadow-[0_16px_32px_-10px_rgba(70,84,120,0.2)]`
+            : `${st.border} shadow-[0_10px_24px_-10px_rgba(58,68,133,0.14)]`
+          }`}
       >
         {/* Top Accent Ribbon */}
         <div className={`absolute top-0 left-5 right-5 h-[3.5px] rounded-b-full ${st.topBar}`} />
@@ -1472,9 +1468,8 @@ export function CustomerGraphPage() {
             />
             <Button variant="outline" size="sm" onClick={refreshAll}>
               <RefreshCw
-                className={`w-3.5 h-3.5 ${
-                  overviewLoading || dirLoading || graphLoading ? 'animate-spin' : ''
-                }`}
+                className={`w-3.5 h-3.5 ${overviewLoading || dirLoading || graphLoading ? 'animate-spin' : ''
+                  }`}
               />
               Refresh
             </Button>
@@ -1627,9 +1622,8 @@ export function CustomerGraphPage() {
 
             {/* CENTRE PANEL: HIGH-CONTRAST HTML+SVG CONSTELLATION GRAPH */}
             <div
-              className={`${
-                isGraphExpanded ? 'lg:col-span-12' : 'lg:col-span-6'
-              } lg:h-[760px] flex flex-col rescale-card p-5 gap-3.5 border border-[#E3E6FA] overflow-hidden transition-all duration-200`}
+              className={`${isGraphExpanded ? 'lg:col-span-12' : 'lg:col-span-6'
+                } lg:h-[760px] flex flex-col rescale-card p-5 gap-3.5 border border-[#E3E6FA] overflow-hidden transition-all duration-200`}
             >
               <div className="flex items-center justify-between gap-3 shrink-0 min-w-0">
                 <div className="min-w-0 flex-1">
@@ -1799,11 +1793,10 @@ export function CustomerGraphPage() {
                         key={layer.id}
                         type="button"
                         onClick={() => setGraphLayerFilter(layer.id)}
-                        className={`px-3.5 py-1.5 rounded-full font-display text-[11.5px] font-bold transition-all ${
-                          graphLayerFilter === layer.id
-                            ? 'bg-[#545C9E] text-white shadow-xs'
-                            : 'text-[#5C6888] hover:text-[#465478]'
-                        }`}
+                        className={`px-3.5 py-1.5 rounded-full font-display text-[11.5px] font-bold transition-all ${graphLayerFilter === layer.id
+                          ? 'bg-[#545C9E] text-white shadow-xs'
+                          : 'text-[#5C6888] hover:text-[#465478]'
+                          }`}
                       >
                         {layer.label}
                       </button>
@@ -2125,11 +2118,10 @@ export function CustomerGraphPage() {
                           key={p.sku}
                           type="button"
                           onClick={() => setSelectedSku(p.sku)}
-                          className={`w-full h-[76px] text-left rounded-[16px] border p-3.5 flex items-center justify-between gap-3 transition-all overflow-hidden ${
-                            isSelected
-                              ? 'bg-[#EEF0FA] border-[#9AA6EA]'
-                              : 'bg-[#F9FAFB] border-[#E3E6FA] hover:bg-white'
-                          }`}
+                          className={`w-full h-[76px] text-left rounded-[16px] border p-3.5 flex items-center justify-between gap-3 transition-all overflow-hidden ${isSelected
+                            ? 'bg-[#EEF0FA] border-[#9AA6EA]'
+                            : 'bg-[#F9FAFB] border-[#E3E6FA] hover:bg-white'
+                            }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 min-w-0">
