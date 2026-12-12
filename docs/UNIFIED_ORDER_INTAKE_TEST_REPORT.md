@@ -1,13 +1,15 @@
-# ORDEXA — Unified Order Intake & OCR Test Report
+# ORDEXA — Unified Order Intake Test Report
 
-## 1. Execution Summary
+## 1. Summary
 
-| Suite | Command | Result | Notes |
-|---|---|---|---|
-| Python OCR Microservice (`pytest`) | `ocr-service\.venv\Scripts\python.exe -m pytest -v -s tests/test_ocr_service.py` | **8 / 8 PASSED** | Real `PP-OCRv5_mobile_det` + `en_PP-OCRv5_mobile_rec` + `devanagari_PP-OCRv5_mobile_rec` inference on CPU |
-| Frontend Production Build | `npm run build` | **PASSED** (`✓ built in 1m 3s`) | Includes `OrderIntakePage.jsx`, `IntegrationsPage.jsx`, `ocrApi.js`, `intakeApi.js` |
-| Backend Maven Suite (`mvnw test -B`) | `server\mvnw.cmd test -B` | **81 / 81 Executed PASSED** (`82 run, 0 failures, 0 errors, 1 skipped`) | Covers Auth, Calling, NBIE, Orders, Customer Intelligence, Unified Intake, and OCR Integration (`OcrIntegrationAndSecurityTest`: 4/4) |
+All Unified Order Intake channels (Manual, CSV, Shopify/WooCommerce adapters, WhatsApp Screenshot OCR, Qwen3-VL AI Intelligence, and Phase 2 Canonical Data Validation) share the single canonical pipeline (`OrderNormalizationService` → `OrderValidationEngine` / `CanonicalValidationOrchestrator` → `CanonicalOrderIngestionService` → `CustomerIntelligenceService` → `RtoRiskScoringService`).
 
-## 2. Environment-Dependent Tests
-- `PostgresTestcontainersIntegrationTest`: **Skipped (1 skipped)** — Docker daemon is not installed on this Windows host.
-- `LivePostgresMultiTenantIntegrationTest`: Excluded by its host reachability guard unless live PostgreSQL test credentials are explicitly targeted.
+## 2. Verified Capabilities
+
+- **Backend (`mvnw.cmd test -B`):** `86` tests run, `0` failures, `0` errors (`1` Testcontainers test skipped because Docker is unavailable on host).
+- **Canonical Draft Validation & Provenance (`CanonicalValidationEngineIntegrationTest`):** `2 / 2` passed — validates customer, address, product, payment, duplicate warnings, field corrections, clarification requests, correction history, cross-merchant isolation, and canonical order promotion.
+- **Frontend (`npm run build`):** `vite build` passed in `30.21 s`.
+
+## 3. Environment Notes
+
+- H2 PostgreSQL-compatibility mode is used in automated `test` profile runs; live Supabase PostgreSQL `V10__canonical_data_validation.sql` migration execution should be verified when the Spring Boot server connects to Supabase.
