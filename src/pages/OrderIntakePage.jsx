@@ -52,6 +52,13 @@ import {
   rejectOrderDraft,
 } from '../services/api/intakeApi';
 import { fetchCustomers } from '../services/api/customersApi';
+import {
+  fetchOcrHealth,
+  fetchOcrDocuments,
+  fetchOcrDocumentDetail,
+  retryOcrDocument,
+  uploadOcrDocumentWithProgress,
+} from '../services/api/ocrApi';
 import { useAuthStore, hasMinimumRole } from '../store/useAuthStore';
 import { useOrdexaStore } from '../store/useOrdexaStore';
 import { formatINR, formatDateTime } from '../utils/formatters';
@@ -185,6 +192,15 @@ export function OrderIntakePage() {
   const [reviewNote, setReviewNote] = useState('');
   const [draftBusy, setDraftBusy] = useState(false);
 
+  // ── OCR Extraction Layer State ────────────────────────────────────────────
+  const [ocrHealth, setOcrHealth] = useState(null);
+  const [ocrDocs, setOcrDocs] = useState([]);
+  const [selectedOcrDoc, setSelectedOcrDoc] = useState(null);
+  const [ocrLanguage, setOcrLanguage] = useState('en');
+  const [ocrPreprocessing, setOcrPreprocessing] = useState(true);
+  const [ocrUploadPct, setOcrUploadPct] = useState(0);
+  const [ocrBusy, setOcrBusy] = useState(false);
+
   const loadIntakeDashboard = useCallback(async () => {
     setLoadingOverview(true);
     try {
@@ -218,16 +234,20 @@ export function OrderIntakePage() {
 
   const loadWhatsAppAndDrafts = useCallback(async () => {
     try {
-      const [convPage, draftPage] = await Promise.all([
+      const [convPage, draftPage, ocrPage, healthRes] = await Promise.all([
         fetchWhatsAppConversations({ page: 0, size: 20 }),
         fetchOrderDrafts({
           status: draftFilterStatus === 'ALL' ? '' : draftFilterStatus,
           page: 0,
           size: 20,
         }),
+        fetchOcrDocuments({ page: 0, size: 10 }).catch(() => ({ items: [] })),
+        fetchOcrHealth().catch(() => null),
       ]);
       setConversations(convPage?.items || []);
       setDraftsList(draftPage?.items || []);
+      setOcrDocs(ocrPage?.items || []);
+      if (healthRes) setOcrHealth(healthRes);
     } catch (err) {
       addToast({
         title: 'Draft Queue Error',
@@ -506,6 +526,73 @@ export function OrderIntakePage() {
       addToast({ title: 'Screenshot Upload Failed', message: err.message, tone: 'error' });
     } finally {
       setWaUploading(false);
+    }
+  };
+
+  const handleOcrFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !canOperate) return;
+    setOcrBusy(true);
+    setOcrUploadPct(0);
+    try {
+      const detail = await uploadOcrDocumentWithProgress(file, {
+        sourceType: 'WHATSAPP_SCREENSHOT',
+        language: ocrLanguage,
+        preprocessingEnabled: ocrPreprocessing,
+        onProgress: (pct) => setOcrUploadPct(pct),
+      });
+      setSelectedOcrDoc(detail);
+      await loadWhatsAppAndDrafts();
+      const status = detail?.document?.processingStatus;
+      addToast({
+        title: status === 'COMPLETED' ? 'OCR Text Extraction Complete' : 'OCR Processing Recorded',
+        message:
+          status === 'COMPLETED'
+            ? `Extracted ${detail?.document?.blockCount || 0} text region(s) (${Math.round(
+                (Number(detail?.document?.overallConfidence) || 0) * 100
+              )}% confidence).`
+            : detail?.document?.errorMessage || `Status: ${status}`,
+        tone: status === 'COMPLETED' ? 'success' : 'warning',
+      });
+    } catch (err) {
+      addToast({ title: 'OCR Extraction Error', message: err.message, tone: 'error' });
+    } finally {
+      setOcrBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSelectOcrDoc = async (docId) => {
+    setOcrBusy(true);
+    try {
+      const detail = await fetchOcrDocumentDetail(docId);
+      setSelectedOcrDoc(detail);
+    } catch (err) {
+      addToast({ title: 'OCR Load Failed', message: err.message, tone: 'error' });
+    } finally {
+      setOcrBusy(false);
+    }
+  };
+
+  const handleRetryOcr = async (docId) => {
+    if (!canOperate) return;
+    setOcrBusy(true);
+    try {
+      const detail = await retryOcrDocument(docId, {
+        language: ocrLanguage,
+        preprocessingEnabled: ocrPreprocessing,
+      });
+      setSelectedOcrDoc(detail);
+      await loadWhatsAppAndDrafts();
+      addToast({
+        title: 'OCR Retry Finished',
+        message: `Document status: ${detail?.document?.processingStatus}`,
+        tone: detail?.document?.processingStatus === 'COMPLETED' ? 'success' : 'warning',
+      });
+    } catch (err) {
+      addToast({ title: 'OCR Retry Failed', message: err.message, tone: 'error' });
+    } finally {
+      setOcrBusy(false);
     }
   };
 
@@ -1481,11 +1568,189 @@ export function OrderIntakePage() {
       {activeTab === 'WHATSAPP' && (
         <div className="space-y-6">
           <Hint>
-            <strong>Model-Ready Non-AI Foundation:</strong> Screenshots are validated by magic bytes, stored in{' '}
-            <strong>private merchant-scoped object storage</strong> with expiring HMAC-signed access URLs (zero binary data in PostgreSQL, zero public URLs), and routed through{' '}
-            <code>OcrProvider → ConversationExtractionProvider → IntentClassificationProvider → OrderExtractionProvider</code>.{' '}
-            Currently running explicit development stub <code>DEV_STUB_NON_AI</code>; drafts require merchant review and approval before entering the canonical order store.
+            <strong>ORDEXA Vision OCR &amp; Draft Pipeline:</strong> Screenshots are validated by magic bytes, stored in{' '}
+            <strong>private merchant-scoped object storage</strong> with expiring HMAC-signed access URLs (zero binary data in PostgreSQL, zero public URLs), and processed by ORDEXA&apos;s{' '}
+            <code>OcrProvider</code> before staging editable <code>OrderDraft</code> records. Merchant confirmation and approval are always required before canonical order creation.
           </Hint>
+
+          {/* Dedicated OCR Extraction & Side-by-Side Verification Card */}
+          <div className="rounded-[24px] bg-white border border-[#DFE1F5] shadow-rescale-card p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <SectionTitle
+                title="Screenshot OCR Extraction Inspector"
+                subtitle="Upload a chat screenshot to inspect extracted text regions, confidence scores, quality warnings, or retry failed jobs."
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                {ocrHealth && (
+                  <span
+                    className={`px-3 py-1 rounded-full text-[11px] font-display font-bold border ${
+                      ocrHealth.modelReady
+                        ? 'bg-[#EEFCF6] text-[#17825B] border-[#CCF4E3]'
+                        : 'bg-[#FFF0F2] text-[#D13B56] border-[#FECDD6]'
+                    }`}
+                  >
+                    OCR Engine: {ocrHealth.status} ({ocrHealth.deviceUsed?.toUpperCase() || 'CPU'})
+                  </span>
+                )}
+                <select
+                  className={`${inputClass} max-w-[140px]`}
+                  value={ocrLanguage}
+                  onChange={(e) => setOcrLanguage(e.target.value)}
+                >
+                  <option value="en">English / Hinglish</option>
+                  <option value="hi">Hindi (Devanagari)</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 text-[12px] font-display font-semibold text-[#5C6888]">
+                  <input
+                    type="checkbox"
+                    checked={ocrPreprocessing}
+                    onChange={(e) => setOcrPreprocessing(e.target.checked)}
+                  />
+                  Preprocess
+                </label>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#4F5CEB] text-white text-[12px] font-display font-bold hover:bg-[#434ED8] transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  {ocrBusy ? `Processing (${ocrUploadPct}%)…` : 'Extract Text (OCR)'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    disabled={!canOperate || ocrBusy}
+                    onChange={handleOcrFileUpload}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {ocrBusy && ocrUploadPct > 0 && (
+              <div className="w-full h-2 rounded-full bg-[#EEF0FA] overflow-hidden">
+                <div
+                  className="h-full bg-[#4F5CEB] transition-all"
+                  style={{ width: `${ocrUploadPct}%` }}
+                />
+              </div>
+            )}
+
+            {ocrDocs.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {ocrDocs.slice(0, 6).map((doc) => (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => handleSelectOcrDoc(doc.id)}
+                    className={`px-3 py-1.5 rounded-full text-[11.5px] font-display font-semibold border transition-all ${
+                      selectedOcrDoc?.document?.id === doc.id
+                        ? 'bg-[#EEF2FF] border-[#7584D6] text-[#465478]'
+                        : 'bg-[#F9FAFE] border-[#E7E9F7] text-[#5C6888] hover:border-[#CFD5F2]'
+                    }`}
+                  >
+                    {doc.originalFilename} · {doc.processingStatus}
+                    {doc.overallConfidence != null
+                      ? ` (${Math.round(Number(doc.overallConfidence) * 100)}%)`
+                      : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectedOcrDoc && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-[#EEF0FA]">
+                <div className="lg:col-span-5 space-y-2">
+                  <div className="flex items-center justify-between text-[12px] font-display font-bold text-[#5C6888]">
+                    <span>Original Screenshot (Signed Private URL)</span>
+                    <StatusPill value={selectedOcrDoc.document?.processingStatus} />
+                  </div>
+                  <img
+                    src={selectedOcrDoc.signedImageUrl}
+                    alt={selectedOcrDoc.document?.originalFilename}
+                    className="w-full max-h-[340px] object-contain rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7]"
+                  />
+                  {selectedOcrDoc.result?.qualityReport?.warnings?.length > 0 && (
+                    <div className="rounded-[12px] bg-[#FFF7ED] border border-[#FDE6C9] p-2.5 text-[11.5px] text-[#B45309]">
+                      {selectedOcrDoc.result.qualityReport.warnings.map((w, idx) => (
+                        <div key={idx}>• {w}</div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-mono text-[#7D87A3]">
+                      Model: {selectedOcrDoc.document?.modelVersion || '—'} · Blocks:{' '}
+                      {selectedOcrDoc.document?.blockCount ?? 0}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!canOperate || ocrBusy}
+                      onClick={() => handleRetryOcr(selectedOcrDoc.document.id)}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Retry OCR
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 space-y-2.5">
+                  <div className="flex items-center justify-between text-[12px] font-display font-bold text-[#5C6888]">
+                    <span>
+                      Extracted Text Regions (Reading Order) — Overall Confidence:{' '}
+                      {selectedOcrDoc.document?.overallConfidence != null
+                        ? `${Math.round(Number(selectedOcrDoc.document.overallConfidence) * 100)}%`
+                        : '—'}
+                    </span>
+                    {selectedOcrDoc.document?.requiresReview && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#FFF7ED] text-[#B45309] border border-[#FDE6C9]">
+                        REVIEW RECOMMENDED
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedOcrDoc.document?.processingStatus === 'FAILED' ? (
+                    <div className="rounded-[14px] bg-[#FFF0F2] border border-[#FECDD6] p-4 text-[12.5px] text-[#D13B56]">
+                      <strong>Extraction Failed ({selectedOcrDoc.document?.errorCode}):</strong>{' '}
+                      {selectedOcrDoc.document?.errorMessage}
+                    </div>
+                  ) : !selectedOcrDoc.result?.extractedText?.length ? (
+                    <EmptyState
+                      title="No readable text regions detected"
+                      description="Try toggling preprocessing or retrying with Hindi/English language selection."
+                    />
+                  ) : (
+                    <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                      {selectedOcrDoc.result.extractedText.map((reg) => (
+                        <div
+                          key={reg.sequence}
+                          className={`rounded-[12px] border p-2.5 text-[12px] flex items-start justify-between gap-3 ${
+                            reg.uncertain
+                              ? 'bg-[#FFF8F6] border-[#FDD6C8]'
+                              : 'bg-[#F9FAFE] border-[#E7E9F7]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#465478] break-words">
+                              #{reg.sequence}. {reg.text}
+                            </div>
+                            <div className="text-[10.5px] font-mono text-[#7D87A3] mt-0.5">
+                              {reg.probableRole} · {reg.regionType} · bbox({reg.boundingBox?.x},
+                              {reg.boundingBox?.y},{reg.boundingBox?.width}x
+                              {reg.boundingBox?.height})
+                            </div>
+                          </div>
+                          <span
+                            className={`flex-shrink-0 px-2 py-0.5 rounded-full text-[10.5px] font-display font-bold border ${
+                              reg.uncertain
+                                ? 'bg-[#FFF0F2] text-[#D13B56] border-[#FECDD6]'
+                                : 'bg-[#EEFCF6] text-[#17825B] border-[#CCF4E3]'
+                            }`}
+                          >
+                            {Math.round((Number(reg.confidence) || 0) * 100)}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
             {/* Left Column: Upload + Conversations & Draft List */}
@@ -1674,6 +1939,12 @@ export function OrderIntakePage() {
                             <div className="text-[10.5px] font-mono text-[#6A7594] truncate">
                               #{shot.sequenceIndex} · {shot.originalFilename}
                             </div>
+                            {shot.ocrSummary && (
+                              <div className="text-[10px] font-display font-semibold text-[#545C9E]">
+                                OCR: {shot.ocrSummary.blockCount ?? 0} blocks ·{' '}
+                                {Math.round((Number(shot.ocrSummary.overallConfidence) || 0) * 100)}%
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
