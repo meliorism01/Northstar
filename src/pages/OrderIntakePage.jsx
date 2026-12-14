@@ -32,6 +32,7 @@ import {
   SectionTitle,
   Hint,
   EmptyState,
+  Badge,
 } from '../components/ui/Primitives';
 import {
   fetchIntakeOverview,
@@ -109,18 +110,23 @@ function StatusPill({ value }) {
 function ProvenanceBadge({ meta }) {
   if (!meta) return null;
   const isMerchant = meta.origin === 'MERCHANT_CONFIRMED' || meta.origin === 'MERCHANT_MANUAL_DRAFT';
+  const label = isMerchant
+    ? 'MERCHANT CONFIRMED'
+    : `${meta.stub ? 'DEV STUB' : (meta.origin || meta.source || 'AI EXTRACTED')} · ${Math.round(
+        (Number(meta.confidence) || 0) * 100
+      )}%`;
   return (
     <span
       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-display font-bold border ${
         isMerchant
           ? 'bg-[#EEFCF6] text-[#17825B] border-[#CCF4E3]'
-          : 'bg-[#FFF7ED] text-[#B45309] border-[#FDE6C9]'
+          : meta.stub
+          ? 'bg-[#FFF7ED] text-[#B45309] border-[#FDE6C9]'
+          : 'bg-[#EEF2FF] text-[#4C56A8] border-[#CFD5F2]'
       }`}
     >
       {isMerchant ? <UserCheck className="w-2.5 h-2.5" /> : <Sparkles className="w-2.5 h-2.5" />}
-      {isMerchant
-        ? 'MERCHANT CONFIRMED'
-        : `${meta.stub ? 'DEV STUB' : 'AI EXTRACTED'} · ${Math.round((Number(meta.confidence) || 0) * 100)}%`}
+      {label}
     </span>
   );
 }
@@ -292,6 +298,42 @@ export function OrderIntakePage() {
       loadWhatsAppAndDrafts();
     }
   }, [activeTab, loadCustomersForManual, loadWhatsAppAndDrafts]);
+
+  // Live poll whenever Qwen analysis is QUEUED or PROCESSING so UI auto-refreshes on completion
+  useEffect(() => {
+    const status = aiAnalysis?.processingStatus;
+    const convId = aiAnalysis?.conversationId || selectedConversation?.conversation?.id;
+    const draftId = selectedDraft?.id;
+    if (!convId || (status !== 'PROCESSING' && status !== 'QUEUED')) {
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const latestAi = await fetchConversationAiAnalysis(convId);
+        if (cancelled || !latestAi) return;
+        setAiAnalysis(latestAi);
+        if (latestAi.processingStatus !== 'PROCESSING' && latestAi.processingStatus !== 'QUEUED') {
+          clearInterval(timer);
+          if (draftId) {
+            const refreshedDraft = await fetchOrderDraftDetail(draftId);
+            if (!cancelled && refreshedDraft) {
+              hydrateDraftEditor(refreshedDraft);
+            }
+          }
+          if (!cancelled) {
+            loadWhatsAppAndDrafts();
+          }
+        }
+      } catch {
+        // Ignore transient polling errors while inference is running
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [aiAnalysis?.processingStatus, aiAnalysis?.conversationId, selectedConversation?.conversation?.id, selectedDraft?.id, loadWhatsAppAndDrafts]);
 
   // Populate editable state when a draft is selected
   const hydrateDraftEditor = (draft) => {
@@ -555,16 +597,34 @@ export function OrderIntakePage() {
       setSelectedConversation(convDetail);
       if (convDetail.draft) {
         hydrateDraftEditor(convDetail.draft);
+        await handleOpenDraftById(convDetail.draft.id);
       }
       setWaFiles([]);
       setWaConvLabel('');
       await Promise.all([loadWhatsAppAndDrafts(), loadIntakeDashboard()]);
       addToast({
-        title: 'Screenshots Stored & Draft Staged',
-        message: 'Conversation stored in private bucket and Order Draft opened for merchant review.',
+        title: 'Screenshots Analyzed & Draft Populated',
+        message: 'OCR, Qwen3-VL extraction, and Canonical Validation completed. Review fields before approving.',
         tone: 'success',
       });
     } catch (err) {
+      // If browser/proxy timed out while backend inference continues, load latest draft so live polling tracks completion
+      try {
+        const latestDrafts = await fetchOrderDrafts({ page: 0, size: 5, status: 'REVIEW_REQUIRED' });
+        await loadWhatsAppAndDrafts();
+        const newest = latestDrafts?.items?.[0];
+        if (newest?.id) {
+          await handleOpenDraftById(newest.id);
+          addToast({
+            title: 'Qwen3-VL Analysis Running in Background',
+            message: 'Draft staged; fields will auto-refresh as soon as Qwen3-VL completes.',
+            tone: 'info',
+          });
+          return;
+        }
+      } catch {
+        // Fall through to error toast
+      }
       addToast({ title: 'Screenshot Upload Failed', message: err.message, tone: 'error' });
     } finally {
       setWaUploading(false);
@@ -2051,8 +2111,11 @@ export function OrderIntakePage() {
                           <StatusPill value={d.status} />
                         </div>
                         <div className="text-[11.5px] text-[#6A7594] mt-1">
-                          {d.sourceType} · {d.stubProvider ? 'DEV_STUB_NON_AI' : 'MANUAL'} · Missing:{' '}
-                          <strong>{d.missingFieldCount}</strong>
+                          {d.sourceType} ·{' '}
+                          {d.stubProvider
+                            ? 'DEV_STUB_NON_AI'
+                            : d.extractionProviderInfo || (d.aiExtracted ? 'AI_EXTRACTED' : 'MANUAL')}{' '}
+                          · Missing: <strong>{d.missingFieldCount}</strong>
                         </div>
                       </button>
                     ))}
@@ -2186,7 +2249,10 @@ export function OrderIntakePage() {
                               <StatusPill value={aiAnalysis.reviewStatus} />
                             </div>
                             <span className="font-mono text-[#6A7594]">
-                              {aiAnalysis.modelId || 'Qwen/Qwen3-VL-2B-Instruct'} · {aiAnalysis.latencyMs ?? 0}ms
+                              {aiAnalysis.modelId || 'Qwen/Qwen3-VL-2B-Instruct'} ·{' '}
+                              {aiAnalysis.processingStatus === 'PROCESSING' || aiAnalysis.processingStatus === 'QUEUED'
+                                ? 'Inference in progress…'
+                                : `${aiAnalysis.latencyMs ?? 0}ms`}
                             </span>
                           </div>
 
@@ -2549,6 +2615,49 @@ export function OrderIntakePage() {
                       <Plus className="w-3.5 h-3.5" /> Add Product Line
                     </Button>
                   </div>
+
+                  {/* Extracted / Computed Financials & Payment Summary */}
+                  {(() => {
+                    const computedSubtotal = (draftEditState.items || []).reduce(
+                      (acc, it) => acc + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0),
+                      0
+                    );
+                    const fin = selectedDraft?.financialData || {};
+                    const subtotalVal = computedSubtotal > 0 ? computedSubtotal : Number(fin.subtotal || 0);
+                    const discountVal = Number(draftEditState.discount || fin.discount || 0);
+                    const shippingVal = Number(draftEditState.shippingCharges || fin.shippingCharges || 0);
+                    const taxVal = Number(draftEditState.taxAmount || fin.taxAmount || 0);
+                    const totalVal =
+                      subtotalVal > 0
+                        ? Math.max(0, subtotalVal - discountVal + shippingVal + taxVal)
+                        : Number(fin.totalAmount || 0);
+                    return (
+                      <div className="rounded-[16px] bg-[#F9FAFE] border border-[#E7E9F7] px-4 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 text-[12px]">
+                        <div>
+                          <div className="text-[10.5px] uppercase tracking-wider text-[#7D87A3] font-semibold">Subtotal</div>
+                          <div className="font-mono font-bold text-[#222B45] mt-0.5">{formatINR(subtotalVal)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px] uppercase tracking-wider text-[#7D87A3] font-semibold">Discount</div>
+                          <div className="font-mono font-semibold text-[#465478] mt-0.5">{formatINR(discountVal)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px] uppercase tracking-wider text-[#7D87A3] font-semibold">Shipping</div>
+                          <div className="font-mono font-semibold text-[#465478] mt-0.5">{formatINR(shippingVal)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px] uppercase tracking-wider text-[#7D87A3] font-semibold">Total Payable</div>
+                          <div className="font-mono font-extrabold text-[#4C56A8] mt-0.5">{formatINR(totalVal)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px] uppercase tracking-wider text-[#7D87A3] font-semibold">Payment</div>
+                          <div className="font-display font-bold text-[#222B45] mt-0.5">
+                            {draftEditState.paymentMode || fin.paymentMode || 'UNKNOWN'} · {fin.paymentStatus || 'PENDING'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <Field label="Reviewer Note (Audit Trail)">
                     <input

@@ -23,6 +23,12 @@ import com.ordexa.intervention.rules.InterventionRuleEvaluator.CandidateInterven
 import com.ordexa.intervention.service.InterventionFeasibilityService.FeasibilityResult;
 import com.ordexa.intervention.service.InterventionRankingService.RankedIntervention;
 import com.ordexa.order.entity.Order;
+import com.ordexa.order.repository.OrderRepository;
+import com.ordexa.risk.entity.CourierEvent;
+import com.ordexa.risk.entity.NormalizedCourierEvent;
+import com.ordexa.risk.repository.CourierEventRepository;
+import com.ordexa.risk.repository.RtoRiskAssessmentRepository;
+import com.ordexa.risk.service.RtoRiskAssessmentService;
 import com.ordexa.tenant.context.TenantContext;
 import com.ordexa.tenant.context.TenantContextHolder;
 import java.nio.charset.StandardCharsets;
@@ -63,6 +69,18 @@ public class InterventionEngineService {
     private final InterventionRecommendationRepository recommendationRepository;
     private final InterventionAuditService auditService;
     private final Clock clock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderRepository orderRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RtoRiskAssessmentRepository rtoAssessmentRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CourierEventRepository courierEventRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RtoRiskAssessmentService rtoRiskAssessmentService;
 
     public InterventionEngineService(
             InterventionInputAssembler inputAssembler,
@@ -400,6 +418,62 @@ public class InterventionEngineService {
             rtoPillarMap.put("callingOutcomePoints", ctx.rtoSnapshot().callingOutcomePoints());
             rtoPillarMap.put("historicalConfirmationPoints", ctx.rtoSnapshot().historicalConfirmationPoints());
             snap.put("rtoPillarScores", rtoPillarMap);
+        }
+
+        if (rtoAssessmentRepository != null) {
+            rtoAssessmentRepository
+                    .findTopByMerchantIdAndOrderIdOrderByAssessedAtDesc(ctx.merchantId(), ctx.orderId())
+                    .ifPresent(rtoRec -> {
+                        snap.put("rtoEngineVersion", rtoRec.getEngineVersion());
+                        snap.put("rtoDataCoverage", rtoRec.getDataCoverage());
+                        List<Map<String, Object>> factors = new ArrayList<>();
+                        if (rtoRec.getReasonCodesJson() != null) {
+                            for (Map<String, Object> r : rtoRec.getReasonCodesJson()) {
+                                Map<String, Object> fm = new LinkedHashMap<>(r);
+                                int pts = r.get("points") instanceof Number n ? n.intValue() : 0;
+                                fm.put("polarity", pts > 0 ? "RISK_INCREASING" : pts < 0 ? "RISK_REDUCING" : "NEUTRAL");
+                                fm.put("signalSource", "DETERMINISTIC_RTO_ENGINE");
+                                factors.add(fm);
+                            }
+                        }
+                        snap.put("rtoRiskFactors", factors);
+                    });
+        }
+
+        if (courierEventRepository != null && orderRepository != null && ctx.customerId() != null) {
+            List<UUID> custOrderIds = orderRepository
+                    .findByMerchantIdAndCustomerIdOrderByCreatedAtDesc(ctx.merchantId(), ctx.customerId())
+                    .stream().map(Order::getId).toList();
+            List<CourierEvent> evts = custOrderIds.isEmpty()
+                    ? List.of()
+                    : courierEventRepository.findByMerchantIdAndOrderIdIn(ctx.merchantId(), custOrderIds);
+            long rtoCnt = evts.stream().filter(e -> e.getNormalizedEvent().isRtoOutcome()).count();
+            long ndrCnt = evts.stream().filter(e ->
+                    e.getNormalizedEvent() == NormalizedCourierEvent.NDR_RAISED
+                            || e.getNormalizedEvent() == NormalizedCourierEvent.DELIVERY_ATTEMPT_FAILED
+                            || e.getNormalizedEvent() == NormalizedCourierEvent.ADDRESS_ISSUE
+                            || e.getNormalizedEvent() == NormalizedCourierEvent.CUSTOMER_UNAVAILABLE).count();
+            long dlvCnt = evts.stream().filter(e -> e.getNormalizedEvent() == NormalizedCourierEvent.DELIVERED).count();
+            snap.put("verifiedRtoCount", rtoCnt);
+            Map<String, Object> courierMap = new LinkedHashMap<>();
+            courierMap.put("signalSource", "COURIER_TELEMETRY");
+            courierMap.put("verifiedRtoCount", rtoCnt);
+            courierMap.put("verifiedNdrCount", ndrCnt);
+            courierMap.put("verifiedDeliveredCount", dlvCnt);
+            courierMap.put("recentEvents", evts.stream().limit(5).map(e -> Map.of(
+                    "event", e.getNormalizedEvent().name(),
+                    "courier", e.getCourierProvider() != null ? e.getCourierProvider() : "UNKNOWN",
+                    "simulated", e.isSimulated(),
+                    "timestamp", e.getEventTimestamp() != null ? e.getEventTimestamp().toString() : ""
+            )).toList());
+            snap.put("courierOutcomes", courierMap);
+        }
+
+        if (rtoRiskAssessmentService != null) {
+            Map<String, Object> qwen = rtoRiskAssessmentService.loadQwenIntelligenceForOrder(ctx.merchantId(), ctx.orderId());
+            if (qwen != null) {
+                snap.put("qwenIntelligence", qwen);
+            }
         }
 
         snap.put("conflictingEvidenceIndicators", ctx.conflictingEvidenceIndicators());

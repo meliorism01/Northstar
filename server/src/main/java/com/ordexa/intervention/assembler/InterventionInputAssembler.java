@@ -43,6 +43,10 @@ import com.ordexa.order.entity.PaymentMethod;
 import com.ordexa.order.repository.OrderRepository;
 import com.ordexa.risk.RtoRiskAssessmentDto;
 import com.ordexa.risk.RtoRiskScoringService;
+import com.ordexa.risk.entity.CourierEvent;
+import com.ordexa.risk.entity.RtoRiskAssessmentRecord;
+import com.ordexa.risk.repository.CourierEventRepository;
+import com.ordexa.risk.service.RtoRiskAssessmentService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -88,6 +92,12 @@ public class InterventionInputAssembler {
     private final RtoRiskScoringService rtoRiskScoringService;
     private final NbieProperties nbieProperties;
     private final Clock clock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RtoRiskAssessmentService rtoRiskAssessmentService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CourierEventRepository courierEventRepository;
 
     public InterventionInputAssembler(
             OrderRepository orderRepository,
@@ -321,22 +331,44 @@ public class InterventionInputAssembler {
         CodConfirmationStatus codStatus = resolveCodConfirmationStatus(
                 order, lastCallOutcome, outcomeTypes, verifiedDeliveries, conflicts);
 
-        // 7. Existing 4-Pillar RTO Engine Assessment (Only computed for pre-dispatch active evaluation)
+        // 7. Existing 4-Pillar RTO Engine Assessment (Uses RTO_ENGINE_V2 with courier RTO + PIN intelligence when available)
         RtoAssessmentSnapshot rtoSnapshot = null;
         if (dispatchState == DispatchLifecycleState.PRE_DISPATCH) {
             try {
-                RtoRiskAssessmentDto rtoDto = rtoRiskScoringService.assessOrder(order, customer, callSession);
-                if (rtoDto != null && rtoDto.riskBand() != null && !rtoDto.riskBand().isBlank()) {
-                    rtoSnapshot = new RtoAssessmentSnapshot(
-                            rtoDto.totalRiskScore(),
-                            rtoDto.riskBand(),
-                            rtoDto.behaviouralRiskPoints(),
-                            rtoDto.orderRiskPoints(),
-                            rtoDto.callingOutcomePoints(),
-                            rtoDto.historicalConfirmationPoints(),
-                            rtoDto.reasonCodes() != null ? List.copyOf(rtoDto.reasonCodes()) : Collections.emptyList(),
-                            now,
-                            false);
+                if (rtoRiskAssessmentService != null) {
+                    RtoRiskAssessmentRecord rec = rtoRiskAssessmentService.assessAndPersist(merchantId, order.getId());
+                    if (rec != null && rec.getRiskBand() != null && !rec.getRiskBand().isBlank()) {
+                        List<String> codes = rec.getReasonCodesJson() != null
+                                ? rec.getReasonCodesJson().stream()
+                                        .map(m -> m.get("code") != null ? m.get("code").toString() : null)
+                                        .filter(java.util.Objects::nonNull)
+                                        .toList()
+                                : Collections.emptyList();
+                        rtoSnapshot = new RtoAssessmentSnapshot(
+                                rec.getRiskScore(),
+                                rec.getRiskBand(),
+                                rec.getBehaviouralScore(),
+                                rec.getOrderScore(),
+                                rec.getCallingScore(),
+                                rec.getHistoricalScore(),
+                                codes,
+                                rec.getAssessedAt() != null ? rec.getAssessedAt() : now,
+                                false);
+                    }
+                } else {
+                    RtoRiskAssessmentDto rtoDto = rtoRiskScoringService.assessOrder(order, customer, callSession);
+                    if (rtoDto != null && rtoDto.riskBand() != null && !rtoDto.riskBand().isBlank()) {
+                        rtoSnapshot = new RtoAssessmentSnapshot(
+                                rtoDto.totalRiskScore(),
+                                rtoDto.riskBand(),
+                                rtoDto.behaviouralRiskPoints(),
+                                rtoDto.orderRiskPoints(),
+                                rtoDto.callingOutcomePoints(),
+                                rtoDto.historicalConfirmationPoints(),
+                                rtoDto.reasonCodes() != null ? List.copyOf(rtoDto.reasonCodes()) : Collections.emptyList(),
+                                now,
+                                false);
+                    }
                 }
             } catch (Exception ex) {
                 log.warn("[nbie-assembler] Existing RTO risk assessment unavailable for orderNumber={}: {}",

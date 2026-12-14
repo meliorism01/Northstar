@@ -14,6 +14,7 @@ import com.ordexa.risk.service.PinCodeIntelligenceService;
 import com.ordexa.risk.service.RtoCalibrationService;
 import com.ordexa.risk.service.RtoCalibrationService.CalibrationReportDto;
 import com.ordexa.risk.service.RtoRiskAssessmentService;
+import com.ordexa.risk.service.RtoRiskAssessmentService.PersistedOrderRiskItemDto;
 import com.ordexa.risk.service.RtoRiskAssessmentService.RiskAnalyticsSummaryDto;
 import com.ordexa.tenant.context.TenantContext;
 import com.ordexa.tenant.context.TenantContextHolder;
@@ -89,6 +90,17 @@ public class RtoRiskController {
     public ResponseEntity<ApiResponse<RiskAnalyticsSummaryDto>> getAnalytics() {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
         return ResponseEntity.ok(ApiResponse.success(assessmentService.getAnalytics(ctx.merchantId()), clock));
+    }
+
+    @GetMapping("/assessments")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('VIEWER')")
+    @Operation(summary = "List latest persisted backend RTO risk assessments per order for the active merchant")
+    public ResponseEntity<ApiResponse<List<PersistedOrderRiskItemDto>>> listAssessments(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String band,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "50") int limit) {
+        TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
+        return ResponseEntity.ok(ApiResponse.success(
+                assessmentService.listLatestAssessments(ctx.merchantId(), band, limit), clock));
     }
 
     @GetMapping("/configuration")

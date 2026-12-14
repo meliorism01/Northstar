@@ -981,12 +981,18 @@ export function InterventionsPage() {
               </div>
             )}
 
-            {/* Existing 4-Pillar RTO Snapshot */}
-            <div className="rounded-[18px] bg-white border border-[#E3E6FA] p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-[13.5px] font-bold text-[#465478]">
-                  Reused Four-Pillar RTO Risk Snapshot
-                </span>
+            {/* Existing 4-Pillar RTO Snapshot (Deterministic Backend Calculation) */}
+            <div className="rounded-[18px] bg-white border border-[#E3E6FA] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-display text-[13.5px] font-bold text-[#465478]">
+                    Backend Four-Pillar RTO Risk Assessment
+                  </span>
+                  <div className="text-[11px] text-[#6E7896]">
+                    Deterministic Engine: <code>{snap.rtoEngineVersion || 'RTO_ENGINE_V2'}</code> · Coverage:{' '}
+                    <strong>{snap.rtoDataCoverage || 'LIMITED_HISTORY'}</strong>
+                  </div>
+                </div>
                 {rec.riskSnapshot ? (
                   <div className="flex items-center gap-2">
                     <Pill value={rec.riskSnapshot.band} styleMap={RISK_BADGE} />
@@ -1004,33 +1010,153 @@ export function InterventionsPage() {
               {rec.riskSnapshot && (
                 <>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px] text-[#5C6888]">
-                    <div className="p-2 rounded-xl bg-[#F8F9FE]">
-                      Behavioural: <strong>{rec.riskSnapshot.behaviouralPoints ?? 0}</strong>
+                    <div className="p-2 rounded-xl bg-[#F8F9FE] border border-[#E7E9F7]">
+                      Behavioural:{' '}
+                      <strong className="font-mono">
+                        {(rec.riskSnapshot.behaviouralPoints ?? 0) > 0
+                          ? `+${rec.riskSnapshot.behaviouralPoints}`
+                          : rec.riskSnapshot.behaviouralPoints ?? 0}
+                      </strong>
                     </div>
-                    <div className="p-2 rounded-xl bg-[#F8F9FE]">
-                      Order: <strong>{rec.riskSnapshot.orderPoints ?? 0}</strong>
+                    <div className="p-2 rounded-xl bg-[#F8F9FE] border border-[#E7E9F7]">
+                      Order:{' '}
+                      <strong className="font-mono">
+                        {(rec.riskSnapshot.orderPoints ?? 0) > 0
+                          ? `+${rec.riskSnapshot.orderPoints}`
+                          : rec.riskSnapshot.orderPoints ?? 0}
+                      </strong>
                     </div>
-                    <div className="p-2 rounded-xl bg-[#F8F9FE]">
-                      Calling Signal: <strong>{rec.riskSnapshot.callingOutcomePoints ?? 0}</strong>
+                    <div className="p-2 rounded-xl bg-[#F8F9FE] border border-[#E7E9F7]">
+                      Calling Signal:{' '}
+                      <strong className="font-mono">
+                        {(rec.riskSnapshot.callingOutcomePoints ?? 0) > 0
+                          ? `+${rec.riskSnapshot.callingOutcomePoints}`
+                          : rec.riskSnapshot.callingOutcomePoints ?? 0}
+                      </strong>
                     </div>
-                    <div className="p-2 rounded-xl bg-[#F8F9FE]">
-                      Historical Conf.:{' '}
-                      <strong>{rec.riskSnapshot.historicalConfirmationPoints ?? 0}</strong>
+                    <div className="p-2 rounded-xl bg-[#F8F9FE] border border-[#E7E9F7]">
+                      Historical / PIN:{' '}
+                      <strong className="font-mono">
+                        {(rec.riskSnapshot.historicalConfirmationPoints ?? 0) > 0
+                          ? `+${rec.riskSnapshot.historicalConfirmationPoints}`
+                          : rec.riskSnapshot.historicalConfirmationPoints ?? 0}
+                      </strong>
                     </div>
                   </div>
-                  {(rec.riskSnapshot.reasonCodes || []).length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {rec.riskSnapshot.reasonCodes.map((code) => (
+
+                  {/* Positive vs Negative Risk Factor Contributions */}
+                  {Array.isArray(snap.rtoRiskFactors) && snap.rtoRiskFactors.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-display font-bold uppercase tracking-wider text-[#5C6888]">
+                        Score Contributions (Deterministic Reason Codes)
+                      </div>
+                      <div className="space-y-1.5">
+                        {snap.rtoRiskFactors.map((f, idx) => {
+                          const pts = Number(f.points || 0);
+                          const isRiskUp = pts > 0;
+                          const isRiskDown = pts < 0;
+                          return (
+                            <div
+                              key={`${f.code}-${idx}`}
+                              className={`rounded-[12px] border px-3 py-2 text-[11.5px] flex items-start justify-between gap-2 ${
+                                isRiskUp
+                                  ? 'bg-[#FFF5F6] border-[#FCD6DC] text-[#7F1D1D]'
+                                  : isRiskDown
+                                  ? 'bg-[#EEFCF6] border-[#C9F4E2] text-[#14532D]'
+                                  : 'bg-[#F8F9FE] border-[#E3E6FA] text-[#465478]'
+                              }`}
+                            >
+                              <div className="space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-bold text-[10.5px]">{f.code}</span>
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/80 border border-current/15 font-semibold">
+                                    {f.pillar}
+                                  </span>
+                                  <span className="font-display font-bold">{f.title}</span>
+                                </div>
+                                <div className="text-[11px] opacity-90">{f.detail}</div>
+                              </div>
+                              <span className="font-mono font-extrabold text-[12px] shrink-0">
+                                {pts > 0 ? `+${pts}` : pts}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    (rec.riskSnapshot.reasonCodes || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {rec.riskSnapshot.reasonCodes.map((code) => (
+                          <span
+                            key={code}
+                            className="px-2 py-0.5 rounded-md bg-[#F4F5FC] border border-[#DFE1F5] text-[11px] font-mono text-[#545C9E]"
+                          >
+                            {code}
+                          </span>
+                        ))}
+                      </div>
+                    )
+                  )}
+                </>
+              )}
+
+              {/* Courier Telemetry (Externally Verified / Simulated) */}
+              {snap.courierOutcomes && (
+                <div className="rounded-[12px] bg-[#F8F9FE] border border-[#E3E6FA] px-3 py-2 text-[11.5px] text-[#465478] space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display font-bold text-[11.5px]">Courier Delivery &amp; RTO Telemetry</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-[#DFE1F5] text-[#545C9E]">
+                      COURIER_TELEMETRY
+                    </span>
+                  </div>
+                  <div>
+                    Verified RTO: <strong>{snap.courierOutcomes.verifiedRtoCount ?? 0}</strong> · NDR:{' '}
+                    <strong>{snap.courierOutcomes.verifiedNdrCount ?? 0}</strong> · Delivered:{' '}
+                    <strong>{snap.courierOutcomes.verifiedDeliveredCount ?? 0}</strong>
+                  </div>
+                  {Array.isArray(snap.courierOutcomes.recentEvents) && snap.courierOutcomes.recentEvents.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {snap.courierOutcomes.recentEvents.map((ev, idx) => (
                         <span
-                          key={code}
-                          className="px-2 py-0.5 rounded-md bg-[#F4F5FC] border border-[#DFE1F5] text-[11px] font-mono text-[#545C9E]"
+                          key={idx}
+                          className="px-2 py-0.5 rounded bg-white border border-[#DFE1F5] text-[10.5px] font-mono"
                         >
-                          {code}
+                          {ev.courier}: {ev.event}
+                          {ev.simulated ? ' (SIM)' : ''}
                         </span>
                       ))}
                     </div>
                   )}
-                </>
+                </div>
+              )}
+
+              {/* Qwen3-VL Conversation Intelligence (AI Extracted Signals) */}
+              {snap.qwenIntelligence && (
+                <div className="rounded-[12px] bg-[#EEF2FF] border border-[#CFD5F2] px-3 py-2.5 text-[11.5px] text-[#373F6E] space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display font-bold">
+                      Qwen3-VL Conversation Intents &amp; Evidence
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-[#CFD5F2]">
+                      AI_EXTRACTED · {snap.qwenIntelligence.modelId || 'Qwen/Qwen3-VL-2B-Instruct'}
+                    </span>
+                  </div>
+                  {Array.isArray(snap.qwenIntelligence.intents) && snap.qwenIntelligence.intents.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {snap.qwenIntelligence.intents.map((it, idx) => (
+                        <span
+                          key={`${it.type}-${idx}`}
+                          className="px-2 py-0.5 rounded-md bg-white border border-[#CFD5F2] text-[10.5px] font-mono"
+                        >
+                          {it.type} ({it.status} · {Math.round((Number(it.confidence) || 0) * 100)}%)
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[#5C6888]">No intents extracted for linked conversation.</div>
+                  )}
+                </div>
               )}
             </div>
 

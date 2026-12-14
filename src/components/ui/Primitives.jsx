@@ -377,6 +377,25 @@ export function StatusBadge({ status }) {
   );
 }
 
+const BADGE_TONE_STYLES = {
+  success: 'bg-[#ECFEF6] text-[#17825B] border-[#C9F4E2]',
+  danger: 'bg-[#FFF0F2] text-[#D13B56] border-[#FECDD6]',
+  warning: 'bg-[#FFF8EB] text-[#B45309] border-[#F2D59B]',
+  info: 'bg-[#EEF2FF] text-[#545C9E] border-[#DFE1F5]',
+  neutral: 'bg-[#F5F7FC] text-[#556183] border-[#E3E7F4]',
+};
+
+export function Badge({ tone = 'neutral', className = '', children }) {
+  const toneClass = BADGE_TONE_STYLES[tone] || BADGE_TONE_STYLES.neutral;
+  return (
+    <span
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-display font-semibold border whitespace-nowrap ${toneClass} ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
 export function ReasonCodePill({ code }) {
   return (
     <span className="inline-block font-mono text-[10.5px] font-medium bg-[#F1F2F9] text-[#545C9E] border border-[#DFE1F5] rounded-full px-2.5 py-0.5 whitespace-nowrap">

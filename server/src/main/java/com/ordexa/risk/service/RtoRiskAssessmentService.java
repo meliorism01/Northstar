@@ -1,9 +1,16 @@
 package com.ordexa.risk.service;
 
+import com.ordexa.ai.entity.AiConversationAnalysis;
+import com.ordexa.ai.entity.AiDetectedIntent;
+import com.ordexa.ai.repository.AiConversationAnalysisRepository;
+import com.ordexa.ai.repository.AiDetectedIntentRepository;
 import com.ordexa.calling.entity.CallSession;
 import com.ordexa.calling.repository.CallSessionRepository;
+import com.ordexa.calling.service.CallingDndPolicy;
 import com.ordexa.common.exception.ResourceNotFoundException;
 import com.ordexa.customer.entity.Customer;
+import com.ordexa.intake.entity.OrderDraft;
+import com.ordexa.intake.repository.OrderDraftRepository;
 import com.ordexa.order.entity.Order;
 import com.ordexa.order.entity.OrderStatus;
 import com.ordexa.order.entity.PaymentMethod;
@@ -49,6 +56,38 @@ public class RtoRiskAssessmentService {
     ) {
     }
 
+    public record PersistedOrderRiskItemDto(
+            UUID assessmentId,
+            UUID orderId,
+            String orderNumber,
+            String orderStatus,
+            String paymentMethod,
+            String paymentStatus,
+            BigDecimal totalAmount,
+            String currency,
+            String source,
+            UUID customerId,
+            String customerName,
+            String maskedPhone,
+            String shippingAddress,
+            int riskScore,
+            String riskBand,
+            int behaviouralScore,
+            int orderScore,
+            int callingScore,
+            int historicalScore,
+            String dataCoverage,
+            String engineVersion,
+            List<Map<String, Object>> reasons,
+            Map<String, Object> inputSnapshot,
+            long verifiedCourierRtoCount,
+            long verifiedCourierNdrCount,
+            long verifiedCourierDeliveredCount,
+            Map<String, Object> qwenIntelligence,
+            OffsetDateTime assessedAt
+    ) {
+    }
+
     private final RtoRiskScoringService legacyScoringService;
     private final MerchantRiskConfigurationService configService;
     private final PinCodeIntelligenceService pinCodeService;
@@ -57,6 +96,15 @@ public class RtoRiskAssessmentService {
     private final OrderRepository orderRepository;
     private final CallSessionRepository callSessionRepository;
     private final Clock clock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderDraftRepository orderDraftRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiConversationAnalysisRepository aiAnalysisRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiDetectedIntentRepository aiIntentRepository;
 
     public RtoRiskAssessmentService(
             RtoRiskScoringService legacyScoringService,
@@ -230,6 +278,114 @@ public class RtoRiskAssessmentService {
                 Math.round(avg * 10.0) / 10.0,
                 eventsCount,
                 pinCodeService.listTopPins(merchantId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<PersistedOrderRiskItemDto> listLatestAssessments(UUID merchantId, String bandFilter, int limit) {
+        List<RtoRiskAssessmentRecord> all = assessmentRepository.findByMerchantIdOrderByAssessedAtDesc(merchantId);
+        Map<UUID, RtoRiskAssessmentRecord> latestByOrder = new LinkedHashMap<>();
+        for (RtoRiskAssessmentRecord r : all) {
+            latestByOrder.putIfAbsent(r.getOrderId(), r);
+        }
+
+        int maxItems = Math.max(1, Math.min(limit, 100));
+        List<PersistedOrderRiskItemDto> out = new ArrayList<>();
+        for (RtoRiskAssessmentRecord rec : latestByOrder.values()) {
+            if (bandFilter != null && !bandFilter.isBlank()
+                    && !"ALL".equalsIgnoreCase(bandFilter)
+                    && !bandFilter.equalsIgnoreCase(rec.getRiskBand())) {
+                continue;
+            }
+            Optional<Order> orderOpt = orderRepository.findByIdAndMerchantIdWithCustomer(rec.getOrderId(), merchantId);
+            if (orderOpt.isEmpty()) continue;
+            Order o = orderOpt.get();
+            Customer c = o.getCustomer();
+
+            List<Order> custOrders = orderRepository.findByMerchantIdAndCustomerIdOrderByCreatedAtDesc(merchantId, c.getId());
+            List<UUID> custOrderIds = custOrders.stream().map(Order::getId).toList();
+            List<CourierEvent> custEvents = custOrderIds.isEmpty()
+                    ? List.of()
+                    : courierEventRepository.findByMerchantIdAndOrderIdIn(merchantId, custOrderIds);
+            long rtoCount = custEvents.stream().filter(e -> e.getNormalizedEvent().isRtoOutcome()).count();
+            long ndrCount = custEvents.stream().filter(e ->
+                    e.getNormalizedEvent() == NormalizedCourierEvent.NDR_RAISED
+                            || e.getNormalizedEvent() == NormalizedCourierEvent.DELIVERY_ATTEMPT_FAILED
+                            || e.getNormalizedEvent() == NormalizedCourierEvent.ADDRESS_ISSUE
+                            || e.getNormalizedEvent() == NormalizedCourierEvent.CUSTOMER_UNAVAILABLE).count();
+            long dlvCount = custEvents.stream().filter(e -> e.getNormalizedEvent() == NormalizedCourierEvent.DELIVERED).count();
+
+            Map<String, Object> qwenIntel = loadQwenIntelligenceForOrder(merchantId, o.getId());
+
+            out.add(new PersistedOrderRiskItemDto(
+                    rec.getId(),
+                    o.getId(),
+                    o.getOrderNumber(),
+                    o.getOrderStatus().name(),
+                    o.getPaymentMethod().name(),
+                    o.getPaymentStatus().name(),
+                    o.getTotalAmount(),
+                    o.getCurrency(),
+                    o.getSource().name(),
+                    c.getId(),
+                    c.getFullName(),
+                    CallingDndPolicy.maskPhone(c.getPhoneNumber()),
+                    o.getShippingAddress(),
+                    rec.getRiskScore(),
+                    rec.getRiskBand(),
+                    rec.getBehaviouralScore(),
+                    rec.getOrderScore(),
+                    rec.getCallingScore(),
+                    rec.getHistoricalScore(),
+                    rec.getDataCoverage(),
+                    rec.getEngineVersion(),
+                    rec.getReasonCodesJson() != null ? rec.getReasonCodesJson() : List.of(),
+                    rec.getInputSnapshotJson() != null ? rec.getInputSnapshotJson() : Map.of(),
+                    rtoCount,
+                    ndrCount,
+                    dlvCount,
+                    qwenIntel,
+                    rec.getAssessedAt()));
+            if (out.size() >= maxItems) break;
+        }
+        return out;
+    }
+
+    public Map<String, Object> loadQwenIntelligenceForOrder(UUID merchantId, UUID orderId) {
+        if (orderDraftRepository == null || aiAnalysisRepository == null || aiIntentRepository == null) {
+            return null;
+        }
+        Optional<OrderDraft> draftOpt = orderDraftRepository.findByApprovedOrderIdAndMerchantId(orderId, merchantId);
+        if (draftOpt.isEmpty() || draftOpt.get().getConversationId() == null) {
+            return null;
+        }
+        UUID convId = draftOpt.get().getConversationId();
+        Optional<AiConversationAnalysis> analysisOpt = aiAnalysisRepository
+                .findFirstByMerchantIdAndConversationIdOrderByCreatedAtDesc(merchantId, convId);
+        if (analysisOpt.isEmpty()) {
+            return null;
+        }
+        AiConversationAnalysis a = analysisOpt.get();
+        List<AiDetectedIntent> intents = aiIntentRepository
+                .findByAnalysisIdAndMerchantIdOrderByCreatedAtAsc(a.getId(), merchantId);
+        List<Map<String, Object>> intentMaps = intents.stream().map(i -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("type", i.getIntentType() != null ? i.getIntentType().name() : "OTHER");
+            m.put("status", i.getLifecycleStatus() != null ? i.getLifecycleStatus().name() : "DETECTED");
+            m.put("confidence", i.getConfidence());
+            m.put("evidence", i.getEvidence());
+            return m;
+        }).toList();
+
+        Map<String, Object> qwen = new LinkedHashMap<>();
+        qwen.put("signalSource", "AI_EXTRACTED");
+        qwen.put("analysisId", a.getId());
+        qwen.put("conversationId", convId);
+        qwen.put("modelId", a.getModelId());
+        qwen.put("processingStatus", a.getProcessingStatus().name());
+        qwen.put("overallConfidence", a.getOverallConfidence());
+        qwen.put("latencyMs", a.getLatencyMs());
+        qwen.put("intents", intentMaps);
+        return qwen;
     }
 
     private String extractPin(String address) {

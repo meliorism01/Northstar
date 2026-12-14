@@ -2,11 +2,10 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
   Sparkles,
-  Wallet,
+  RefreshCw,
+  AlertTriangle,
   CheckCircle2,
-  PauseCircle,
-  ArrowRight,
-  Zap,
+  Activity,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -14,17 +13,17 @@ import {
   Button,
   Tabs,
   AttentionBadge,
-  StatusBadge,
-  ReasonCodePill,
+  Badge,
   EmptyState,
 } from '../components/ui/Primitives';
-import { CommunicationSandbox } from '../components/communication/CommunicationSandbox';
 import { useOrdexaStore } from '../store/useOrdexaStore';
-import { REASON_CODE_META } from '../services/scoringEngine';
-import { formatINR } from '../utils/formatters';
+import { formatINR, formatDateTime } from '../utils/formatters';
 import {
+  fetchRiskAssessments,
   fetchRiskAnalytics,
   fetchRiskCalibration,
+  reassessOrderRisk,
+  recommendNbieForOrder,
   fetchNbieInterventions,
   fetchNbieAnalytics,
   approveNbieIntervention,
@@ -34,38 +33,40 @@ import {
 } from '../services/api/riskNbieApi';
 
 export function RescueCentrePage() {
-  const orders = useOrdexaStore((s) => s.orders);
-  const messagingExpenses = useOrdexaStore((s) => s.messagingExpenses);
-  const selectedOrderId = useOrdexaStore((s) => s.selectedOrderId);
-  const setSelectedOrderId = useOrdexaStore((s) => s.setSelectedOrderId);
-  const approveIntervention = useOrdexaStore((s) => s.approveIntervention);
-  const overrideIntervention = useOrdexaStore((s) => s.overrideIntervention);
-  const holdOrder = useOrdexaStore((s) => s.holdOrder);
-  const dispatchOrder = useOrdexaStore((s) => s.dispatchOrder);
-  const simulateShopifyWebhook = useOrdexaStore((s) => s.simulateShopifyWebhook);
+  const addToast = useOrdexaStore((s) => s.addToast);
 
-  const [queueTab, setQueueTab] = useState('ACTIONABLE'); // 'ACTIONABLE' | 'HIGH' | 'RESCUED' | 'ALL'
+  const [bandTab, setBandTab] = useState('ALL'); // 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW'
+  const [assessments, setAssessments] = useState([]);
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [liveRiskAnalytics, setLiveRiskAnalytics] = useState(null);
   const [liveCalibration, setLiveCalibration] = useState(null);
   const [liveInterventions, setLiveInterventions] = useState([]);
   const [liveNbieAnalytics, setLiveNbieAnalytics] = useState(null);
-  const [liveBusy, setLiveBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const loadLiveIntelligence = useCallback(async () => {
-    setLiveBusy(true);
+    setLoading(true);
     try {
-      const [riskRes, calRes, intRes, nbieRes] = await Promise.all([
+      const [assessRes, riskRes, calRes, intRes, nbieRes] = await Promise.all([
+        fetchRiskAssessments({ band: 'ALL', limit: 60 }).catch(() => []),
         fetchRiskAnalytics().catch(() => null),
         fetchRiskCalibration().catch(() => null),
-        fetchNbieInterventions({ page: 0, size: 12 }).catch(() => null),
+        fetchNbieInterventions({ page: 0, size: 15 }).catch(() => null),
         fetchNbieAnalytics().catch(() => null),
       ]);
+      const list = Array.isArray(assessRes) ? assessRes : [];
+      setAssessments(list);
       setLiveRiskAnalytics(riskRes);
       setLiveCalibration(calRes);
       setLiveInterventions(intRes?.items || []);
       setLiveNbieAnalytics(nbieRes);
+      setSelectedOrderId((prev) => {
+        if (prev && list.some((a) => a.orderId === prev)) return prev;
+        return list[0]?.orderId || null;
+      });
     } finally {
-      setLiveBusy(false);
+      setLoading(false);
     }
   }, []);
 
@@ -73,12 +74,61 @@ export function RescueCentrePage() {
     loadLiveIntelligence();
   }, [loadLiveIntelligence]);
 
+  const filteredAssessments = useMemo(() => {
+    if (bandTab === 'ALL') return assessments;
+    return assessments.filter((a) => a.riskBand === bandTab);
+  }, [assessments, bandTab]);
+
+  const activeAssessment = useMemo(() => {
+    return (
+      filteredAssessments.find((a) => a.orderId === selectedOrderId) ||
+      filteredAssessments[0] ||
+      assessments[0] ||
+      null
+    );
+  }, [filteredAssessments, assessments, selectedOrderId]);
+
+  const handleReassessOrder = async (orderId) => {
+    setActionBusy(true);
+    try {
+      await reassessOrderRisk(orderId);
+      await loadLiveIntelligence();
+      addToast({
+        title: 'RTO Risk Re-Assessed',
+        message: 'Persisted a fresh deterministic RTO_ENGINE_V2 risk assessment from Supabase.',
+        tone: 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'Re-Assessment Failed', message: err.message, tone: 'error' });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleEvaluateNbie = async (orderId) => {
+    setActionBusy(true);
+    try {
+      const rec = await recommendNbieForOrder(orderId, true);
+      await loadLiveIntelligence();
+      addToast({
+        title: 'NBIE Recommendation Persisted',
+        message: `Primary action: ${rec?.primaryRecommendation?.type || rec?.evaluationStatus} (merchant approval required).`,
+        tone: 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'NBIE Evaluation Failed', message: err.message, tone: 'error' });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleLiveInterventionAction = async (item, action) => {
+    setActionBusy(true);
     try {
       if (action === 'APPROVE') {
-        await approveNbieIntervention(item.itemId, 'Approved from Rescue Centre');
+        await approveNbieIntervention(item.itemId, 'Approved from AI RTO Rescue');
       } else if (action === 'REJECT') {
-        await rejectNbieIntervention(item.itemId, 'Rejected from Rescue Centre');
+        await rejectNbieIntervention(item.itemId, 'Rejected from AI RTO Rescue');
       } else if (action === 'EXECUTE') {
         await executeNbieIntervention(item.itemId);
       } else if (action === 'WHATSAPP') {
@@ -90,216 +140,129 @@ export function RescueCentrePage() {
         });
       }
       await loadLiveIntelligence();
-    } catch {
-      // Handled gracefully
+      addToast({
+        title: 'Intervention Updated',
+        message: `Action ${action} persisted (SANDBOX / DRY_RUN guardrails active).`,
+        tone: 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'Action Failed', message: err.message, tone: 'error' });
+    } finally {
+      setActionBusy(false);
     }
   };
 
-  const filteredQueue = useMemo(() => {
-    return orders.filter((o) => {
-      if (queueTab === 'ACTIONABLE') {
-        return (
-          o.attentionLevel !== 'LOW' &&
-          !['Delivered', 'RTO', 'Cancelled', 'Dispatched'].includes(o.status)
-        );
-      }
-      if (queueTab === 'HIGH') return o.attentionLevel === 'HIGH';
-      if (queueTab === 'RESCUED') return Boolean(o.rescued);
-      return true;
-    });
-  }, [orders, queueTab]);
-
-  const activeOrder = useMemo(
-    () =>
-      orders.find((o) => o.id === selectedOrderId) ||
-      filteredQueue[0] ||
-      orders[0] ||
-      null,
-    [orders, selectedOrderId, filteredQueue]
-  );
-
-  const stats = useMemo(() => {
-    const actionable = orders.filter(
-      (o) =>
-        o.attentionLevel !== 'LOW' &&
-        !['Delivered', 'RTO', 'Cancelled', 'Dispatched'].includes(o.status)
-    ).length;
-    const rescuedTotal = orders.filter((o) => o.rescued).length;
-    return { actionable, rescuedTotal };
-  }, [orders]);
+  const counts = useMemo(() => {
+    const high = assessments.filter((a) => a.riskBand === 'HIGH').length;
+    const med = assessments.filter((a) => a.riskBand === 'MEDIUM').length;
+    const low = assessments.filter((a) => a.riskBand === 'LOW').length;
+    return { total: assessments.length, high, med, low };
+  }, [assessments]);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Pre-Dispatch · Proportionate Intervention"
-        title="AI RTO"
-        accentWord="Rescue"
-        subtitle="Match every flagged order with the lightest effective verification—landmark prompts, 1-tap WhatsApp confirmation, or optional partial UPI—before courier handoff."
-        icon={ShieldCheck}
-        iconTone="coral"
+        eyebrow="AI RTO Rescue · Live Backend Engine"
+        title="AI RTO Rescue & Risk Intelligence"
+        subtitle="100% persisted backend Four-Pillar RTO_ENGINE_V2 assessments (0–24 LOW · 25–54 MEDIUM · 55–100 HIGH) and NBIE rescue queue — zero frontend mock scoring."
         actions={
-          <Button variant="primary" size="sm" onClick={simulateShopifyWebhook}>
-            <Zap className="w-3.5 h-3.5" /> Inject Risky COD Order
+          <Button variant="outline" size="sm" disabled={loading} onClick={loadLiveIntelligence}>
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Persisted Data
           </Button>
         }
       />
 
-      {/* Top Rescale KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+      {/* Live Backend KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title="Flagged Rescue Queue"
-          value={String(stats.actionable)}
-          delta="Actionable"
-          subtitle="Awaiting merchant approval or buyer reply"
-          icon={ShieldCheck}
+          label="Persisted Assessments"
+          value={liveRiskAnalytics?.totalAssessments ?? counts.total}
+          subValue={`Avg Score: ${liveRiskAnalytics?.averageRiskScore ?? 0}/100`}
+          icon={Activity}
+          accent="indigo"
+        />
+        <KpiCard
+          label="High Risk Orders"
+          value={liveRiskAnalytics?.highRiskCount ?? counts.high}
+          subValue="Score 55–100 (Backend Threshold)"
+          icon={AlertTriangle}
           accent="coral"
         />
         <KpiCard
-          title="Confirmed Order Rescues"
-          value={String(stats.rescuedTotal)}
-          delta="Verified Intent"
-          subtitle="Landmark or UPI verified prior to manifest"
-          icon={Sparkles}
-          accent="peri"
+          label="Medium / Low Risk"
+          value={`${liveRiskAnalytics?.mediumRiskCount ?? counts.med} / ${liveRiskAnalytics?.lowRiskCount ?? counts.low}`}
+          subValue="25–54 MEDIUM · 0–24 LOW"
+          icon={ShieldCheck}
+          accent="mint"
         />
         <KpiCard
-          title="Cumulative Outreach Spend"
-          value={`₹${messagingExpenses.toFixed(2)}`}
-          delta="Sub-Rupee Avg"
-          subtitle="Simulated WhatsApp, SMS & Voice IVR ledger"
-          icon={Wallet}
-          accent="pink"
+          label="NBIE Rescue Queue"
+          value={liveNbieAnalytics?.totalInterventions ?? liveInterventions.length}
+          subValue={`Confirmed: ${liveNbieAnalytics?.customerConfirmedCount ?? 0} · Calibration: ${liveCalibration?.status || 'PENDING'}`}
+          icon={Sparkles}
+          accent="indigo"
         />
       </div>
 
-      {/* Main Split Workspace: Left Intervention Queue + Right Live Sandbox */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-6 space-y-4">
-          <div className="rescale-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Tabs
-                items={[
-                  { id: 'ACTIONABLE', label: 'Actionable', count: stats.actionable },
-                  { id: 'HIGH', label: 'High Risk' },
-                  { id: 'RESCUED', label: 'Rescued', count: stats.rescuedTotal },
-                  { id: 'ALL', label: 'All' },
-                ]}
-                value={queueTab}
-                onChange={setQueueTab}
-              />
-            </div>
+      {/* Main Split: Live Persisted Risk Assessments Queue + Evidence Inspector */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left: Persisted Per-Order RTO Risk Queue */}
+        <div className="lg:col-span-5 space-y-3">
+          <div className="bg-white rounded-[22px] border border-[#E7E9F7] shadow-[0_1px_2px_rgba(34,43,69,0.03),0_12px_30px_-14px_rgba(68,78,128,0.12)] p-4 space-y-3">
+            <Tabs
+              tabs={[
+                { id: 'ALL', label: `All (${counts.total})` },
+                { id: 'HIGH', label: `High (${counts.high})` },
+                { id: 'MEDIUM', label: `Medium (${counts.med})` },
+                { id: 'LOW', label: `Low (${counts.low})` },
+              ]}
+              activeTab={bandTab}
+              onChange={setBandTab}
+            />
 
-            {filteredQueue.length === 0 ? (
+            {filteredAssessments.length === 0 ? (
               <EmptyState
-                icon={CheckCircle2}
-                title="Queue clear!"
-                description="All flagged orders in this view have been resolved. Inject a simulated COD webhook order to test another rescue."
-                action={
-                  <Button variant="primary" size="sm" onClick={simulateShopifyWebhook}>
-                    Inject Simulated Order
-                  </Button>
-                }
+                icon={ShieldCheck}
+                title="No persisted assessments in this band"
+                description="Approve an Order Draft or re-assess an order in Order Management to persist a Four-Pillar RTO assessment."
               />
             ) : (
-              <div className="space-y-3 max-h-[620px] overflow-y-auto pr-1">
-                {filteredQueue.map((order) => {
-                  const isSelected = activeOrder?.id === order.id;
+              <div className="space-y-2 max-h-[620px] overflow-y-auto pr-1">
+                {filteredAssessments.map((item) => {
+                  const selected = activeAssessment?.orderId === item.orderId;
                   return (
                     <div
-                      key={order.id}
-                      onClick={() => setSelectedOrderId(order.id)}
-                      className={`rounded-[20px] p-4 border transition-all cursor-pointer ${isSelected
-                        ? 'bg-[#F4F5FC] border-[#9AA6EA] shadow-rescale-card'
-                        : 'bg-white border-[#E3E6FA] hover:border-[#C5CAEC]'
-                        }`}
+                      key={item.assessmentId}
+                      onClick={() => setSelectedOrderId(item.orderId)}
+                      className={`p-3.5 rounded-[16px] border cursor-pointer transition-all ${
+                        selected
+                          ? 'bg-[#EEF2FF] border-[#7584D6] shadow-sm'
+                          : 'bg-[#F9FAFE] border-[#E7E9F7] hover:border-[#CFD5F2]'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-display text-[15px] font-extrabold text-[#465478]">
-                            {order.id}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono font-bold text-[12.5px] text-[#222B45]">
+                            {item.orderNumber}
                           </span>
-                          <AttentionBadge level={order.attentionLevel} />
+                          <AttentionBadge level={item.riskBand} />
                         </div>
-                        <StatusBadge status={order.status} />
+                        <span className="font-mono font-extrabold text-[13px] text-[#465478]">
+                          {item.riskScore}/100
+                        </span>
                       </div>
-
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[#6E7896]">
+                      <div className="mt-1 flex items-center justify-between text-[12px] text-[#465478]">
+                        <span className="font-semibold truncate">{item.customerName}</span>
+                        <span className="font-mono font-bold shrink-0">
+                          {formatINR(item.totalAmount)} · {item.paymentMethod}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-[#667397] flex items-center justify-between">
                         <span>
-                          <strong className="text-[#465478]">{order.customerName}</strong> ·{' '}
-                          {order.address.city} ({order.address.pincode})
+                          {item.source} · {item.dataCoverage}
                         </span>
-                        <span className="font-display font-bold text-[#465478] num">
-                          {formatINR(order.orderValue)} ({order.paymentMode})
-                        </span>
-                      </div>
-
-                      {/* Reason Codes */}
-                      {(order.reasonCodes || []).length > 0 && (
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          {order.reasonCodes.map((rc) => (
-                            <span key={rc} title={REASON_CODE_META[rc]?.description || rc}>
-                              <ReasonCodePill code={rc} />
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Proportionate Recommendation Bar */}
-                      <div className="mt-3 pt-3 border-t border-[#E6E9F8] flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[12px]">
-                          <span className="text-[#8891AA]">Recommended: </span>
-                          <span className="font-display font-bold text-[#545C9E]">
-                            {order.recommendedIntervention}
-                          </span>
-                          <span className="text-[#8891AA] ml-1.5 num">
-                            (₹{Number(order.interventionCost || 0).toFixed(2)} vs{' '}
-                            {formatINR(order.estimatedRtoExposure)} risk)
-                          </span>
-                        </div>
-
-                        <div
-                          className="flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {['Pending Verification', 'Held for Review'].includes(order.status) && (
-                            <Button
-                              variant="primary"
-                              size="xs"
-                              onClick={() => approveIntervention(order.id)}
-                            >
-                              Approve <ArrowRight className="w-3 h-3" />
-                            </Button>
-                          )}
-                          {order.status === 'Ready for Dispatch' && (
-                            <Button
-                              variant="success"
-                              size="xs"
-                              onClick={() => dispatchOrder(order.id)}
-                            >
-                              Manifest
-                            </Button>
-                          )}
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            onClick={() =>
-                              overrideIntervention(
-                                order.id,
-                                'Ready for Dispatch',
-                                'Approved manually in Rescue Centre'
-                              )
-                            }
-                          >
-                            Override
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => holdOrder(order.id)}
-                          >
-                            <PauseCircle className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
+                        <span>{formatDateTime(item.assessedAt)}</span>
                       </div>
                     </div>
                   );
@@ -309,97 +272,271 @@ export function RescueCentrePage() {
           </div>
         </div>
 
-        {/* Right: Interactive Communication Sandbox */}
-        <div className="lg:col-span-6">
-          <CommunicationSandbox order={activeOrder} />
+        {/* Right: Complete Backend Risk & Evidence Inspector */}
+        <div className="lg:col-span-7">
+          {!activeAssessment ? (
+            <div className="bg-white rounded-[22px] border border-[#E7E9F7] p-10">
+              <EmptyState
+                icon={ShieldCheck}
+                title="Select an Assessed Order"
+                description="Click any order on the left to inspect its persisted Four-Pillar RTO score, reason-code contributions, courier telemetry, and Qwen intents."
+              />
+            </div>
+          ) : (
+            <div className="bg-white rounded-[22px] border border-[#E7E9F7] shadow-[0_1px_2px_rgba(34,43,69,0.03),0_12px_30px_-14px_rgba(68,78,128,0.12)] p-5 space-y-4">
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#EEF0FA]">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-display text-[17px] font-extrabold text-[#222B45]">
+                      {activeAssessment.orderNumber} · {activeAssessment.customerName}
+                    </h3>
+                    <AttentionBadge level={activeAssessment.riskBand} />
+                    <Badge tone="info">{activeAssessment.engineVersion}</Badge>
+                  </div>
+                  <div className="text-[12px] text-[#667397] mt-1">
+                    {activeAssessment.maskedPhone} · {formatINR(activeAssessment.totalAmount)} ·{' '}
+                    <strong>{activeAssessment.paymentMethod}</strong> ({activeAssessment.paymentStatus}) · Status:{' '}
+                    <strong>{activeAssessment.orderStatus}</strong>
+                  </div>
+                  <div className="text-[11.5px] text-[#667397] mt-0.5">
+                    Address: {activeAssessment.shippingAddress || '—'}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="font-mono text-[26px] font-extrabold text-[#222B45] leading-none">
+                    {activeAssessment.riskScore}
+                    <span className="text-[13px] font-semibold text-[#7D87A3]">/100</span>
+                  </div>
+                  <div className="text-[11px] text-[#667397] mt-1">
+                    Coverage: <strong>{activeAssessment.dataCoverage}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={actionBusy}
+                  onClick={() => handleReassessOrder(activeAssessment.orderId)}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Re-assess Risk
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={actionBusy}
+                  onClick={() => handleEvaluateNbie(activeAssessment.orderId)}
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Evaluate NBIE Rescue
+                </Button>
+                <span className="text-[11px] text-[#667397] ml-auto">
+                  Assessed: {formatDateTime(activeAssessment.assessedAt)}
+                </span>
+              </div>
+
+              {/* Four-Pillar Breakdown */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[12px]">
+                <div className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+                  <div className="text-[10.5px] uppercase text-[#667397] font-semibold">Behavioural</div>
+                  <div className="font-mono text-[16px] font-extrabold text-[#222B45] mt-0.5">
+                    {activeAssessment.behaviouralScore > 0
+                      ? `+${activeAssessment.behaviouralScore}`
+                      : activeAssessment.behaviouralScore}
+                  </div>
+                </div>
+                <div className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+                  <div className="text-[10.5px] uppercase text-[#667397] font-semibold">Order Signals</div>
+                  <div className="font-mono text-[16px] font-extrabold text-[#222B45] mt-0.5">
+                    {activeAssessment.orderScore > 0
+                      ? `+${activeAssessment.orderScore}`
+                      : activeAssessment.orderScore}
+                  </div>
+                </div>
+                <div className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+                  <div className="text-[10.5px] uppercase text-[#667397] font-semibold">Calling Outcome</div>
+                  <div className="font-mono text-[16px] font-extrabold text-[#222B45] mt-0.5">
+                    {activeAssessment.callingScore > 0
+                      ? `+${activeAssessment.callingScore}`
+                      : activeAssessment.callingScore}
+                  </div>
+                </div>
+                <div className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
+                  <div className="text-[10.5px] uppercase text-[#667397] font-semibold">Historical / PIN</div>
+                  <div className="font-mono text-[16px] font-extrabold text-[#222B45] mt-0.5">
+                    {activeAssessment.historicalScore > 0
+                      ? `+${activeAssessment.historicalScore}`
+                      : activeAssessment.historicalScore}
+                  </div>
+                </div>
+              </div>
+
+              {/* Exact Deterministic Reason Codes & Point Contributions */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-display font-bold text-[#465478]">
+                    Deterministic Risk Factor Contributions
+                  </span>
+                  <Badge tone="neutral">DETERMINISTIC_RTO_ENGINE</Badge>
+                </div>
+                {Array.isArray(activeAssessment.reasons) && activeAssessment.reasons.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {activeAssessment.reasons.map((r, idx) => {
+                      const pts = Number(r.points || 0);
+                      return (
+                        <div
+                          key={`${r.code}-${idx}`}
+                          className={`rounded-[12px] border px-3 py-2 text-[12px] flex items-start justify-between gap-3 ${
+                            pts > 0
+                              ? 'bg-[#FFF5F6] border-[#FCD6DC] text-[#7F1D1D]'
+                              : pts < 0
+                              ? 'bg-[#EEFCF6] border-[#C9F4E2] text-[#14532D]'
+                              : 'bg-[#F9FAFE] border-[#E7E9F7] text-[#465478]'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-[11px]">{r.code}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/80 border border-current/15 font-semibold">
+                                {r.pillar}
+                              </span>
+                              <span className="font-display font-bold">{r.title}</span>
+                            </div>
+                            <div className="text-[11.5px] opacity-90 mt-0.5">{r.detail}</div>
+                          </div>
+                          <span className="font-mono font-extrabold text-[13px] shrink-0">
+                            {pts > 0 ? `+${pts}` : pts}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-[12px] bg-[#EEFCF6] border border-[#C9F4E2] px-3 py-2 text-[12px] text-[#14532D] flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4" />
+                    No elevated RTO risk factors detected for this order (Score 0 · LOW).
+                  </div>
+                )}
+              </div>
+
+              {/* Courier Telemetry & Customer History */}
+              <div className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3 text-[12px] text-[#465478] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-display font-bold">Customer &amp; Courier Telemetry:</span>{' '}
+                  Orders in Workspace: <strong>{activeAssessment.inputSnapshot?.customerOrderCount ?? 1}</strong> ·
+                  Verified Courier RTO: <strong>{activeAssessment.verifiedCourierRtoCount ?? 0}</strong> · NDR:{' '}
+                  <strong>{activeAssessment.verifiedCourierNdrCount ?? 0}</strong> · Delivered:{' '}
+                  <strong>{activeAssessment.verifiedCourierDeliveredCount ?? 0}</strong>
+                </div>
+                <Badge tone="neutral">COURIER_TELEMETRY</Badge>
+              </div>
+
+              {/* Linked Qwen3-VL Intelligence (when WhatsApp-sourced) */}
+              {activeAssessment.qwenIntelligence && (
+                <div className="rounded-[14px] bg-[#EEF2FF] border border-[#CFD5F2] p-3 text-[12px] text-[#373F6E] space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display font-bold">
+                      Linked Qwen3-VL Conversation Intelligence
+                    </span>
+                    <Badge tone="info">
+                      AI_EXTRACTED · {activeAssessment.qwenIntelligence.modelId}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(activeAssessment.qwenIntelligence.intents || []).map((it, idx) => (
+                      <span
+                        key={`${it.type}-${idx}`}
+                        className="px-2 py-0.5 rounded-md bg-white border border-[#CFD5F2] text-[11px] font-mono"
+                      >
+                        {it.type} ({it.status} · {Math.round((Number(it.confidence) || 0) * 100)}%)
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Live Backend Phase 4 RTO Risk & Phase 5 NBIE Rescue Queue */}
-      <div className="bg-white rounded-[22px] border border-[#E7E9F7] shadow-[0_1px_2px_rgba(34,43,69,0.03),0_12px_30px_-14px_rgba(68,78,128,0.12)] p-5 space-y-4">
+      {/* Persisted NBIE Rescue Interventions Queue */}
+      <div className="bg-white rounded-[22px] border border-[#E7E9F7] shadow-[0_1px_2px_rgba(34,43,69,0.03),0_12px_30px_-14px_rgba(68,78,128,0.12)] p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-[15px] font-display font-bold text-[#222B45]">
-              Live Backend RTO Risk &amp; NBIE Rescue Queue
+              Persisted NBIE Rescue Interventions Queue
             </h3>
             <p className="text-[12px] text-[#667397]">
-              Persisted Phase 4 assessments, historical calibration, and Phase 5 intervention approvals
+              Merchant-approved pre-dispatch interventions only (Calling SANDBOX · DRY_RUN · WhatsApp Sandbox)
             </p>
           </div>
-          <Button variant="outline" size="xs" disabled={liveBusy} onClick={loadLiveIntelligence}>
-            Refresh Live Queue
-          </Button>
+          <Badge tone="neutral">
+            Calibration: {liveCalibration?.status || 'CALIBRATION_PENDING'} ({liveCalibration?.completedSampleSize ?? 0} samples)
+          </Badge>
         </div>
 
-        {(liveRiskAnalytics || liveNbieAnalytics || liveCalibration) && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
-            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
-              <div className="text-[#667397]">Assessed Orders</div>
-              <div className="text-[16px] font-display font-bold text-[#222B45]">
-                {liveRiskAnalytics?.totalAssessments ?? 0}
-              </div>
-              <div className="text-[11px] text-[#667397]">
-                HIGH: {liveRiskAnalytics?.highRiskCount ?? 0} · MED: {liveRiskAnalytics?.mediumRiskCount ?? 0}
-              </div>
-            </div>
-            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
-              <div className="text-[#667397]">Calibration</div>
-              <div className="text-[14px] font-display font-bold text-[#222B45]">
-                {liveCalibration?.status || 'CALIBRATION_PENDING'}
-              </div>
-              <div className="text-[11px] text-[#667397]">
-                Samples: {liveCalibration?.completedSampleSize ?? 0}
-              </div>
-            </div>
-            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
-              <div className="text-[#667397]">Rescue Attempts</div>
-              <div className="text-[16px] font-display font-bold text-[#222B45]">
-                {liveNbieAnalytics?.totalInterventions ?? 0}
-              </div>
-              <div className="text-[11px] text-[#667397]">
-                Confirmed: {liveNbieAnalytics?.customerConfirmedCount ?? 0}
-              </div>
-            </div>
-            <div className="rounded-[12px] bg-[#F9FAFE] border border-[#E7E9F7] p-3">
-              <div className="text-[#667397]">Courier Events</div>
-              <div className="text-[16px] font-display font-bold text-[#222B45]">
-                {liveRiskAnalytics?.courierEventsIngested ?? 0}
-              </div>
-              <div className="text-[11px] text-[#667397]">Normalized logistics feed</div>
-            </div>
-          </div>
-        )}
-
         {liveInterventions.length === 0 ? (
-          <div className="text-[12.5px] text-[#667397] py-2">
-            No live backend NBIE interventions queued yet. Assess an order or evaluate NBIE via API to populate this queue.
-          </div>
+          <EmptyState
+            icon={Sparkles}
+            title="No NBIE rescue interventions yet"
+            description="Click 'Evaluate NBIE Rescue' on any assessed order above to generate an explainable recommendation."
+          />
         ) : (
           <div className="space-y-2">
-            {liveInterventions.map((it) => (
+            {liveInterventions.map((item) => (
               <div
-                key={it.itemId}
-                className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3 flex flex-wrap items-center justify-between gap-2"
+                key={item.itemId}
+                className="rounded-[14px] bg-[#F9FAFE] border border-[#E7E9F7] p-3 flex flex-wrap items-center justify-between gap-3 text-[12px]"
               >
-                <div className="text-[12px]">
-                  <span className="font-mono font-bold text-[#222B45]">{it.orderNumber || it.orderId}</span>
-                  <span className="ml-2 font-semibold text-[#545C9E]">{it.interventionType}</span>
-                  <span className="ml-2 text-[#667397]">
-                    [{it.itemStatus}] · RTO {it.rtoScore ?? '—'} ({it.rtoBand || '—'})
-                  </span>
+                <div className="space-y-0.5">
+                  <div className="font-display font-bold text-[#222B45]">
+                    {item.orderNumber} · {item.interventionType} ·{' '}
+                    <span className="text-[#4C56A8]">{item.status}</span>
+                  </div>
+                  <div className="text-[#667397] text-[11.5px]">
+                    {item.explanation || item.reasonCodes}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Button variant="outline" size="xs" onClick={() => handleLiveInterventionAction(it, 'APPROVE')}>
-                    Approve Action
-                  </Button>
-                  <Button variant="outline" size="xs" onClick={() => handleLiveInterventionAction(it, 'EXECUTE')}>
-                    Execute
-                  </Button>
-                  <Button variant="outline" size="xs" onClick={() => handleLiveInterventionAction(it, 'WHATSAPP')}>
-                    WhatsApp
-                  </Button>
-                  <Button variant="ghost" size="xs" onClick={() => handleLiveInterventionAction(it, 'REJECT')}>
-                    Reject
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {item.status === 'ACTION_APPROVAL_PENDING' && (
+                    <>
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        disabled={actionBusy}
+                        onClick={() => handleLiveInterventionAction(item, 'APPROVE')}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        disabled={actionBusy}
+                        onClick={() => handleLiveInterventionAction(item, 'REJECT')}
+                      >
+                        Reject
+                      </Button>
+                    </>
+                  )}
+                  {item.status === 'ACTION_APPROVED' && (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      disabled={actionBusy}
+                      onClick={() => handleLiveInterventionAction(item, 'EXECUTE')}
+                    >
+                      Execute (Sandbox)
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={actionBusy}
+                    onClick={() => handleLiveInterventionAction(item, 'WHATSAPP')}
+                  >
+                    WhatsApp Sandbox
                   </Button>
                 </div>
               </div>

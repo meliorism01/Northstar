@@ -105,6 +105,7 @@ export async function uploadWhatsAppScreenshots({
   const res = await apiRequest(`/intake/whatsapp/screenshots${qs ? `?${qs}` : ''}`, {
     method: 'POST',
     body: formData,
+    timeoutMs: 300000,
   });
   return res.data;
 }

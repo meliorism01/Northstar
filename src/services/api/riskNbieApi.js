@@ -22,6 +22,15 @@ export async function fetchRiskAnalytics() {
   return res.data;
 }
 
+export async function fetchRiskAssessments({ band = 'ALL', limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (band && band !== 'ALL') params.set('band', band);
+  if (limit) params.set('limit', String(limit));
+  const qs = params.toString();
+  const res = await apiRequest(`/risk/assessments${qs ? `?${qs}` : ''}`, { method: 'GET' });
+  return res.data;
+}
+
 export async function fetchRiskCalibration() {
   const res = await apiRequest('/risk/calibration', { method: 'GET' });
   return res.data;
