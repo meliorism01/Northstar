@@ -88,7 +88,7 @@ class PersistentQwenAiEngine:
                     self._model = Qwen3VLForConditionalGeneration.from_pretrained(
                         self.settings.model_id,
                         quantization_config=bnb_cfg,
-                        device_map="auto",
+                        device_map={"": 0},
                         cache_dir=cache_dir,
                         local_files_only=self.settings.local_files_only,
                         use_kernels=False,
@@ -201,6 +201,7 @@ class PersistentQwenAiEngine:
             gen_kwargs: Dict[str, Any] = {
                 "max_new_tokens": self.settings.max_new_tokens,
                 "do_sample": self.settings.temperature > 0.05,
+                "use_cache": True,
             }
             if self.settings.temperature > 0.05:
                 gen_kwargs["temperature"] = self.settings.temperature

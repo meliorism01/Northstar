@@ -14,7 +14,7 @@ SYSTEM_PROMPT = """You are ORDEXA's structured e-commerce conversation intellige
 Analyze the entire reconstructed buyer-seller conversation (English, Hindi, or Hinglish) chronologically.
 
 STRICT RULES:
-1. Output ONLY valid JSON. Do NOT wrap in markdown fences. OMIT any key whose value is null/unknown (only include fields explicitly present in the conversation).
+1. Output ONLY compact, minified, valid JSON on a single line (NO indentation, NO newlines, NO markdown fences). OMIT any key whose value is null/unknown (only include fields explicitly present in the conversation).
 2. NEVER invent missing phone numbers, names, addresses, PIN codes, prices, or timestamps. List missing keys in "missingFields".
 3. NEVER calculate RTO risk scores or assign risk bands (LOW/MEDIUM/HIGH).
 4. MULTI-INTENT EXTRACTION: Emit EVERY distinct intent present in the conversation, not just one!
@@ -32,16 +32,19 @@ STRICT RULES:
    - COD_ENQUIRY ("COD available?") -> type "COD_ENQUIRY", status "DETECTED", NOT "PAYMENT_CONFIRMATION".
    - Valid "type": ORDER_INTENT, PRODUCT_SELECTION, QUANTITY_UPDATE, VARIANT_UPDATE, PRICE_ENQUIRY, AVAILABILITY_ENQUIRY, ADDRESS_UPDATE, PHONE_NUMBER_UPDATE, LANDMARK_CLARIFICATION, CUSTOMER_DETAILS_UPDATE, PAYMENT_PREFERENCE, COD_ENQUIRY, PAYMENT_CONFIRMATION, PAYMENT_ISSUE, ORDER_CONFIRMATION, CANCELLATION_INTENT, ORDER_STATUS_QUERY, DELIVERY_ENQUIRY, RETURN_REQUEST, GREETING, GENERAL_ENQUIRY, COMPLAINT, OTHER.
    - Valid "status": DETECTED, IN_PROGRESS, AWAITING_INFORMATION, CUSTOMER_CONFIRMED, MERCHANT_REVIEW_REQUIRED, VERIFIED, REJECTED, SUPERSEDED.
+7. ADDRESS & FINANCIAL PRECISION:
+   - Extract EVERY explicitly stated address part: "houseNumber" (e.g. Flat/House number), "building" (e.g. Tower/Block/Apt), "street", "locality", "landmark" (ONLY if a landmark is explicitly mentioned in the text; NEVER copy or invent a landmark!), "city", "state", "pinCode" (6-digit Indian PIN).
+   - Extract item "unitPrice" and order "paymentAmount" (total amount) whenever prices appear in the conversation. Note: OCR on Indian screenshots sometimes misreads the rupee symbol "₹" as "7" or "F" before digits (e.g. "7599 per bottle, total is F1,198" for 2 bottles -> 2 * 599 = 1198 -> unitPrice "599", paymentAmount "1198"). Verify arithmetic consistency when a rupee symbol appears garbled; NEVER invent prices if none are stated.
 
-OUTPUT JSON SHAPE (omit null fields):
+OUTPUT JSON SHAPE (omit any key not present in the conversation; NEVER copy placeholder values):
 {
   "detectedIntents": [{"type":"ORDER_INTENT","status":"DETECTED","confidence":0.95,"evidence":["exact quote"],"messageReferences":["MSG-001"],"requiresVerification":true}],
-  "order": {"items":[{"productName":"shirt","quantity":3,"size":"XL","colour":"black","confidence":0.9}],"paymentPreference":"COD","codOrPrepaid":"COD","orderConfirmation":"CONFIRMED","modifications":["qty 2->3"]},
-  "customer": {"name":"Rohan","phone":"9876543210","confidence":0.9},
-  "address": {"locality":"Sector 62","landmark":"near Metro","city":"Noida","state":"UP","pinCode":"201301","confidence":0.9},
-  "missingFields": ["customer_phone"],
+  "order": {"items":[{"productName":"<product>","quantity":1,"unitPrice":"<numeric unit price if stated>","size":"<if stated>","colour":"<if stated>","variant":"<if stated>","confidence":0.9}],"paymentPreference":"COD","codOrPrepaid":"COD","paymentAmount":"<numeric total if stated>","orderConfirmation":"CONFIRMED","modifications":[]},
+  "customer": {"name":"<full name if stated>","phone":"<10-digit phone if stated>","confidence":0.9},
+  "address": {"houseNumber":"<flat/house if stated>","building":"<tower/building if stated>","street":"<street if stated>","locality":"<locality/sector if stated>","landmark":"<ONLY if explicitly stated>","city":"<city if stated>","state":"<state if stated>","pinCode":"<6-digit PIN if stated>","confidence":0.9},
+  "missingFields": [],
   "ambiguities": [],
-  "contradictions": [{"field":"order.items[0].quantity","earlierValue":"2","latestValue":"3","earlierMessageRef":"MSG-001","latestMessageRef":"MSG-002","resolution":"Updated to 3"}],
+  "contradictions": [],
   "requiresMerchantReview": true
 }"""
 
@@ -122,7 +125,26 @@ def extract_and_sanitize_json(raw_text: str) -> Dict[str, Any]:
     candidate = cleaned[start : end + 1]
     # Remove trailing commas before closing braces/brackets if model emitted any
     candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-    parsed = json.loads(candidate)
+    try:
+        parsed = json.loads(candidate)
+    except json.JSONDecodeError:
+        # Repair missing commas between adjacent JSON lines or objects/arrays
+        repaired = re.sub(r'(["\d\]\}truefalsenull])\s*\n(\s*")', r'\1,\n\2', candidate)
+        repaired = re.sub(r'\}\s*\{', '},{', repaired)
+        repaired = re.sub(r",\s*([}\]])", r"\1", repaired)
+        try:
+            parsed = json.loads(repaired)
+        except json.JSONDecodeError:
+            # Balance truncated JSON if generation hit max_new_tokens
+            bal = repaired
+            open_sq = bal.count("[") - bal.count("]")
+            open_br = bal.count("{") - bal.count("}")
+            if open_sq > 0:
+                bal += "]" * open_sq
+            if open_br > 0:
+                bal += "}" * open_br
+            bal = re.sub(r",\s*([}\]])", r"\1", bal)
+            parsed = json.loads(bal)
     if not isinstance(parsed, dict):
         raise ValueError("Model JSON root is not an object")
 
@@ -160,4 +182,24 @@ def extract_and_sanitize_json(raw_text: str) -> Dict[str, Any]:
             "requiresVerification": bool(item.get("requiresVerification", True)),
         })
     parsed["detectedIntents"] = sanitized_intents
+
+    def _to_str_list(val: Any) -> List[str]:
+        if not isinstance(val, list):
+            return []
+        out: List[str] = []
+        for entry in val:
+            if isinstance(entry, str) and entry.strip():
+                out.append(entry.strip())
+            elif isinstance(entry, dict):
+                out.append("; ".join(f"{k}: {v}" for k, v in entry.items() if v is not None))
+            elif entry is not None:
+                out.append(str(entry))
+        return out
+
+    if isinstance(parsed.get("order"), dict):
+        parsed["order"]["modifications"] = _to_str_list(parsed["order"].get("modifications"))
+        parsed["order"]["cancellationRequests"] = _to_str_list(parsed["order"].get("cancellationRequests"))
+    if isinstance(parsed.get("customer"), dict):
+        parsed["customer"]["customerIdentifiers"] = _to_str_list(parsed["customer"].get("customerIdentifiers"))
+
     return parsed

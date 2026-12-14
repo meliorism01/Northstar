@@ -26,7 +26,7 @@ class AiServiceSettings(BaseSettings):
     max_concurrency: int = 1
     max_new_tokens: int = 640
     temperature: float = 0.05
-    request_timeout_seconds: int = 90
+    request_timeout_seconds: int = 180
     max_context_messages: int = 28
     min_image_pixels: int = 256 * 28 * 28
     max_image_pixels: int = 768 * 28 * 28

@@ -97,6 +97,7 @@ class ExtractedOrderItemDto(BaseModel):
     colour: Optional[str] = None
     variant: Optional[str] = None
     specifications: Optional[str] = None
+    unitPrice: Optional[str] = None
     confidence: float = 0.0
 
 
