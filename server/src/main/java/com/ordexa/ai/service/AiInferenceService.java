@@ -81,9 +81,9 @@ public class AiInferenceService {
                 .orElseThrow();
 
         entity.setProcessingStatus(AiAnalysisStatus.COMPLETED);
-        entity.setModelId(payload.modelId());
-        entity.setQuantizationMode(payload.quantizationMode());
-        entity.setDeviceUsed(payload.deviceUsed());
+        entity.setModelId(truncate(payload.modelId(), 128));
+        entity.setQuantizationMode(truncate(payload.quantizationMode(), 32));
+        entity.setDeviceUsed(truncate(payload.deviceUsed(), 32));
         entity.setLatencyMs(payload.latencyMs());
         entity.setOverallConfidence(BigDecimal.valueOf(Math.max(0.0, Math.min(1.0, payload.overallConfidence())))
                 .setScale(4, RoundingMode.HALF_UP));

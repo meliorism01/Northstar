@@ -19,4 +19,8 @@ public interface WhatsAppConversationScreenshotRepository extends JpaRepository<
             String sha256Checksum);
 
     int countByConversationIdAndMerchantId(UUID conversationId, UUID merchantId);
+
+    List<WhatsAppConversationScreenshot> findByMerchantIdAndSha256Checksum(
+            UUID merchantId,
+            String sha256Checksum);
 }

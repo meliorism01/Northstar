@@ -79,8 +79,20 @@ public final class AiDtos {
             String colour,
             String variant,
             String specifications,
+            String unitPrice,
             double confidence
     ) {
+        public ExtractedOrderItemDto(
+                String productName,
+                String productId,
+                Integer quantity,
+                String size,
+                String colour,
+                String variant,
+                String specifications,
+                double confidence) {
+            this(productName, productId, quantity, size, colour, variant, specifications, null, confidence);
+        }
     }
 
     public record ContradictionRecordDto(

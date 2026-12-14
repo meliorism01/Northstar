@@ -184,19 +184,24 @@ public class WhatsAppScreenshotIntakeService {
                         HttpStatus.CONFLICT);
             }
         } else {
-            String label = (conversationLabel != null && !conversationLabel.isBlank())
-                    ? conversationLabel.trim()
-                    : "WhatsApp Chat — " + now.toLocalDate();
-            conversation = new WhatsAppConversation(
-                    UUID.randomUUID(),
-                    ctx.merchantId(),
-                    job.getId(),
-                    label,
-                    blankToNull(customerHintName),
-                    blankToNull(customerHintPhone),
-                    DraftLifecycleStatus.UPLOADED,
-                    ctx.userId());
-            conversation = conversationRepository.save(conversation);
+            WhatsAppConversation reusableStub = findReusableUnpopulatedStubConversation(ctx.merchantId(), files);
+            if (reusableStub != null) {
+                conversation = reusableStub;
+            } else {
+                String label = (conversationLabel != null && !conversationLabel.isBlank())
+                        ? conversationLabel.trim()
+                        : "WhatsApp Chat — " + now.toLocalDate();
+                conversation = new WhatsAppConversation(
+                        UUID.randomUUID(),
+                        ctx.merchantId(),
+                        job.getId(),
+                        label,
+                        blankToNull(customerHintName),
+                        blankToNull(customerHintPhone),
+                        DraftLifecycleStatus.UPLOADED,
+                        ctx.userId());
+                conversation = conversationRepository.save(conversation);
+            }
         }
 
         int currentSeq = screenshotRepository.countByConversationIdAndMerchantId(conversation.getId(), ctx.merchantId());
@@ -237,7 +242,7 @@ public class WhatsAppScreenshotIntakeService {
             storedNewCount++;
         }
 
-        if (storedNewCount == 0 && duplicateSkipped > 0 && currentSeq == duplicateSkipped) {
+        if (storedNewCount == 0 && duplicateSkipped > 0 && currentSeq == duplicateSkipped && !conversation.isStubExtraction()) {
             throw new OrdexaException(
                     "All uploaded screenshots are exact duplicates of existing images in this conversation",
                     ErrorCode.INVALID_FILE_UPLOAD,
@@ -268,6 +273,27 @@ public class WhatsAppScreenshotIntakeService {
                 clientIp));
 
         return buildConversationDetail(ctx.merchantId(), conversation);
+    }
+
+    private WhatsAppConversation findReusableUnpopulatedStubConversation(UUID merchantId, List<MultipartFile> files) {
+        if (files == null || files.size() != 1) return null;
+        try {
+            ValidatedImage img = validateScreenshotFile(files.get(0));
+            List<WhatsAppConversationScreenshot> priorShots = screenshotRepository
+                    .findByMerchantIdAndSha256Checksum(merchantId, img.sha256Hex());
+            for (WhatsAppConversationScreenshot s : priorShots) {
+                java.util.Optional<WhatsAppConversation> convOpt = conversationRepository
+                        .findByIdAndMerchantId(s.getConversationId(), merchantId);
+                if (convOpt.isPresent()) {
+                    WhatsAppConversation c = convOpt.get();
+                    if (c.isStubExtraction() && c.getProcessingStatus() == DraftLifecycleStatus.REVIEW_REQUIRED) {
+                        return c;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)

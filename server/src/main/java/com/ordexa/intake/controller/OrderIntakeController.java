@@ -24,6 +24,8 @@ import com.ordexa.intake.service.CsvIntakeService;
 import com.ordexa.intake.service.IntakeOverviewService;
 import com.ordexa.intake.service.ManualOrderIntakeService;
 import com.ordexa.intake.service.OrderDraftService;
+import com.ordexa.ai.service.AiProcessingOrchestrator;
+import com.ordexa.intervention.service.InterventionEngineService;
 import com.ordexa.intake.service.WhatsAppScreenshotIntakeService;
 import com.ordexa.intake.service.WhatsAppScreenshotIntakeService.SignedScreenshotBytes;
 import com.ordexa.intake.validation.CanonicalValidationDtos.CanonicalValidationResultDto;
@@ -67,6 +69,8 @@ public class OrderIntakeController {
     private final WhatsAppScreenshotIntakeService whatsappIntakeService;
     private final OrderDraftService orderDraftService;
     private final DraftCanonicalValidationService draftValidationService;
+    private final AiProcessingOrchestrator aiProcessingOrchestrator;
+    private final InterventionEngineService interventionEngineService;
     private final Clock clock;
 
     public OrderIntakeController(
@@ -76,6 +80,8 @@ public class OrderIntakeController {
             WhatsAppScreenshotIntakeService whatsappIntakeService,
             OrderDraftService orderDraftService,
             DraftCanonicalValidationService draftValidationService,
+            AiProcessingOrchestrator aiProcessingOrchestrator,
+            InterventionEngineService interventionEngineService,
             Clock clock) {
         this.overviewService = overviewService;
         this.manualIntakeService = manualIntakeService;
@@ -83,6 +89,8 @@ public class OrderIntakeController {
         this.whatsappIntakeService = whatsappIntakeService;
         this.orderDraftService = orderDraftService;
         this.draftValidationService = draftValidationService;
+        this.aiProcessingOrchestrator = aiProcessingOrchestrator;
+        this.interventionEngineService = interventionEngineService;
         this.clock = clock;
     }
 
@@ -220,6 +228,10 @@ public class OrderIntakeController {
                 customerHintName,
                 customerHintPhone,
                 req.getRemoteAddr());
+        if (res != null && res.conversation() != null && res.conversation().id() != null) {
+            aiProcessingOrchestrator.analyzeAndAutoPopulateDraft(res.conversation().id(), req.getRemoteAddr());
+            res = whatsappIntakeService.getConversation(res.conversation().id());
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(res, clock));
     }
@@ -298,9 +310,9 @@ public class OrderIntakeController {
             @PathVariable UUID id,
             @RequestBody(required = false) DraftDecisionRequest request,
             HttpServletRequest req) {
-        return ResponseEntity.ok(ApiResponse.success(
-                orderDraftService.approveDraft(id, request, req.getRemoteAddr()),
-                clock));
+        DraftApprovalResponseDto approved = orderDraftService.approveDraft(id, request, req.getRemoteAddr());
+        triggerNonBlockingNbieRecommendation(approved, req.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success(approved, clock));
     }
 
     @PostMapping("/whatsapp/drafts/{id}/reject")
@@ -352,9 +364,21 @@ public class OrderIntakeController {
             @PathVariable UUID draftId,
             @RequestBody(required = false) DraftDecisionRequest request,
             HttpServletRequest req) {
-        return ResponseEntity.ok(ApiResponse.success(
-                draftValidationService.approveDraftWithHistory(draftId, request, req.getRemoteAddr()),
-                clock));
+        DraftApprovalResponseDto approved = draftValidationService.approveDraftWithHistory(draftId, request, req.getRemoteAddr());
+        triggerNonBlockingNbieRecommendation(approved, req.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success(approved, clock));
+    }
+
+    private void triggerNonBlockingNbieRecommendation(DraftApprovalResponseDto approved, String clientIp) {
+        if (approved == null || approved.createdOrder() == null || approved.createdOrder().order() == null) {
+            return;
+        }
+        try {
+            interventionEngineService.evaluateForActiveMerchant(
+                    approved.createdOrder().order().id(), false, clientIp);
+        } catch (Exception ignored) {
+            // NBIE evaluation is recommendation-only and must never block canonical order approval
+        }
     }
 
     @PostMapping("/drafts/{draftId}/reject")

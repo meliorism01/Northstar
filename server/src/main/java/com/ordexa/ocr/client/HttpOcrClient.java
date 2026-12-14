@@ -144,6 +144,7 @@ public class HttpOcrClient implements OcrClient {
         if (cachedClient == null || cachedConnectSeconds != connectSec) {
             cachedConnectSeconds = connectSec;
             cachedClient = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
                     .connectTimeout(Duration.ofSeconds(connectSec))
                     .build();
         }

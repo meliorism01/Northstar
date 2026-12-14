@@ -51,7 +51,12 @@ public class ConversationReconstructionService {
         int msgSeq = 1;
 
         for (WhatsAppConversationScreenshot shot : screenshots) {
-            OcrDocument doc = ocrDocumentRepository.findByScreenshotIdAndMerchantId(shot.getId(), merchantId).orElse(null);
+            OcrDocument doc = ocrDocumentRepository.findByScreenshotIdAndMerchantId(shot.getId(), merchantId)
+                    .orElseGet(() -> shot.getSha256Checksum() != null
+                            ? ocrDocumentRepository
+                                    .findByMerchantIdAndSha256Checksum(merchantId, shot.getSha256Checksum())
+                                    .orElse(null)
+                            : null);
             if (doc == null || doc.getOcrResult() == null) {
                 continue;
             }

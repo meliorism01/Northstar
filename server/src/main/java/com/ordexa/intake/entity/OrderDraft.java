@@ -176,7 +176,9 @@ public class OrderDraft {
     public void setStatus(DraftLifecycleStatus status) { this.status = status; }
     public boolean isAiExtracted() { return aiExtracted; }
     public boolean isStubProvider() { return stubProvider; }
+    public void setStubProvider(boolean stubProvider) { this.stubProvider = stubProvider; }
     public String getExtractionProviderInfo() { return extractionProviderInfo; }
+    public void setExtractionProviderInfo(String extractionProviderInfo) { this.extractionProviderInfo = extractionProviderInfo; }
     public Map<String, Object> getCustomerData() { return customerData; }
     public void setCustomerData(Map<String, Object> customerData) {
         this.customerData = customerData != null ? new LinkedHashMap<>(customerData) : new LinkedHashMap<>();

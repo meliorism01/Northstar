@@ -137,6 +137,7 @@ public class HttpQwenAiClient implements QwenAiClient {
         if (cachedClient == null || cachedConnectSec != sec) {
             cachedConnectSec = sec;
             cachedClient = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
                     .connectTimeout(Duration.ofSeconds(sec))
                     .build();
         }

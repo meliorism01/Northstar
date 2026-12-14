@@ -10,7 +10,7 @@ public class AiProperties {
     private boolean enabled = true;
     private String baseUrl = "http://127.0.0.1:8092";
     private int connectTimeoutSeconds = 5;
-    private int requestTimeoutSeconds = 90;
+    private int requestTimeoutSeconds = 150;
     private int maxRetries = 1;
     private long retryBackoffMs = 500L;
     private boolean includeScreenshotImages = false;

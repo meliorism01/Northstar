@@ -17,6 +17,7 @@ public interface OrderDraftRepository extends JpaRepository<OrderDraft, UUID> {
             Pageable pageable);
     Optional<OrderDraft> findByIdAndMerchantId(UUID id, UUID merchantId);
     Optional<OrderDraft> findByConversationIdAndMerchantId(UUID conversationId, UUID merchantId);
+    Optional<OrderDraft> findByApprovedOrderIdAndMerchantId(UUID approvedOrderId, UUID merchantId);
     List<OrderDraft> findTop10ByMerchantIdOrderByCreatedAtDesc(UUID merchantId);
     long countByMerchantIdAndStatus(UUID merchantId, DraftLifecycleStatus status);
 }
