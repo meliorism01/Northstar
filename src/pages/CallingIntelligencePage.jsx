@@ -117,6 +117,7 @@ export function CallingIntelligencePage() {
   const [detailTab, setDetailTab] = useState('transcript');
   const [actionBusy, setActionBusy] = useState(false);
   const [stopOptOut, setStopOptOut] = useState(false);
+  const [simulationPreview, setSimulationPreview] = useState(null);
 
   // Configuration modal
   const [configOpen, setConfigOpen] = useState(false);
@@ -159,6 +160,7 @@ export function CallingIntelligencePage() {
 
   const openSessionDetail = useCallback(async (sessionId) => {
     setSelectedSessionId(sessionId);
+    setSimulationPreview(null);
     setDetailLoading(true);
     try {
       const detail = await fetchCallingSessionDetail(sessionId);
@@ -240,15 +242,10 @@ export function CallingIntelligencePage() {
 
   const handleSimulateOutcome = async (sessionId, outcome) => {
     setActionBusy(true);
+    setSimulationPreview(null);
     try {
-      const updated = await simulateCallingOutcome(sessionId, { outcome });
-      setSessionDetail(updated);
-      addToast({
-        title: `Simulated: ${outcome.replace(/_/g, ' ')}`,
-        message: 'Order status, Customer 360 events, and 4-pillar RTO risk updated.',
-        tone: 'success',
-      });
-      await loadWorkspaceData();
+      const result = await simulateCallingOutcome(sessionId, { outcome });
+      setSimulationPreview({ sessionId, result });
     } catch (err) {
       addToast({ title: 'Simulation failed', message: err?.message || 'Error', tone: 'danger' });
     } finally {
@@ -899,8 +896,11 @@ export function CallingIntelligencePage() {
                 {overview?.activeProvider === 'SANDBOX' && (
                   <div className="pt-3 border-t border-[#E6E9F8] space-y-2">
                     <div className="text-[11px] font-display font-bold uppercase text-[#0E7490]">
-                      Sandbox Outcome Simulator (Development / Testing Only — Zero PSTN Calls)
+                      Sandbox Outcome Preview
                     </div>
+                    <p className="text-[12px] text-[#6E7896]">
+                      Preview a synthetic outcome. This does not contact a customer or change order, calling, or risk records.
+                    </p>
                     <div className="flex flex-wrap gap-1.5">
                       {[
                         { id: 'CONFIRMED', label: 'Simulate Confirmed' },
@@ -922,6 +922,19 @@ export function CallingIntelligencePage() {
                         </Button>
                       ))}
                     </div>
+                    {simulationPreview?.sessionId === sessionDetail.session.sessionId && (
+                      <div role="status" className="rounded-xl border border-[#DFE1F5] bg-white p-3 text-[12px]">
+                        <p className="font-semibold text-[#0E7490]">
+                          Preview · {simulationPreview.result.outcome.replace(/_/g, ' ')}
+                        </p>
+                        <p className="text-[#6E7896]">{simulationPreview.result.summary}</p>
+                        <ul className="mt-2 space-y-1 text-[#545C9E]">
+                          {simulationPreview.result.transcript.map((turn) => (
+                            <li key={turn.role}>{turn.role}: {turn.text}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1068,7 +1081,7 @@ export function CallingIntelligencePage() {
                   onChange={(e) => setConfigForm({ ...configForm, provider: e.target.value })}
                   className={inputClass}
                 >
-                  <option value="SANDBOX">SANDBOX (Safe Simulator)</option>
+                  <option value="SANDBOX">SANDBOX (No External Calls)</option>
                   <option value="VOICE_SERVICE">VOICE_SERVICE (LiveKit + Sarvam AI)</option>
                 </select>
               </Field>

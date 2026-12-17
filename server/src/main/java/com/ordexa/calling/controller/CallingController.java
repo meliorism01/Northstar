@@ -2,6 +2,7 @@ package com.ordexa.calling.controller;
 
 import com.ordexa.calling.dto.CallingDtos.CallQueueItemDto;
 import com.ordexa.calling.dto.CallingDtos.CallSessionDetailDto;
+import com.ordexa.calling.dto.CallingDtos.CallSimulationResultDto;
 import com.ordexa.calling.dto.CallingDtos.CallingConfigurationDto;
 import com.ordexa.calling.dto.CallingDtos.CallingOverviewDto;
 import com.ordexa.calling.dto.CallingDtos.ManualCallActionRequest;
@@ -11,6 +12,7 @@ import com.ordexa.calling.dto.CallingDtos.UpdateCallingConfigurationRequest;
 import com.ordexa.calling.entity.CallOutcome;
 import com.ordexa.calling.entity.CallSessionStatus;
 import com.ordexa.calling.service.CallingWorkflowService;
+import com.ordexa.calling.service.CallingSimulatorService;
 import com.ordexa.common.response.ApiResponse;
 import com.ordexa.common.response.PagedResponse;
 import com.ordexa.risk.RtoRiskAssessmentDto;
@@ -39,10 +41,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class CallingController {
 
     private final CallingWorkflowService callingService;
+    private final CallingSimulatorService simulator;
     private final Clock clock;
 
-    public CallingController(CallingWorkflowService callingService, Clock clock) {
+    public CallingController(CallingWorkflowService callingService, CallingSimulatorService simulator, Clock clock) {
         this.callingService = callingService;
+        this.simulator = simulator;
         this.clock = clock;
     }
 
@@ -123,14 +127,12 @@ public class CallingController {
 
     @PostMapping("/sessions/{sessionId}/simulate-outcome")
     @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
-    @Operation(summary = "Simulate a structured conversational outcome and transcript in Sandbox mode")
-    public ResponseEntity<ApiResponse<CallSessionDetailDto>> simulateOutcome(
+    @Operation(summary = "Preview a sandbox conversational outcome without dispatch or business writes")
+    public ResponseEntity<ApiResponse<CallSimulationResultDto>> simulateOutcome(
             @PathVariable UUID sessionId,
-            @Valid @RequestBody SimulateCallOutcomeRequest request,
-            HttpServletRequest servletRequest) {
-        CallSessionDetailDto updated = callingService.simulateOutcomeForMerchant(
-                sessionId, request, servletRequest.getRemoteAddr());
-        return ResponseEntity.ok(ApiResponse.success("Simulated call outcome processed", updated, clock));
+            @Valid @RequestBody SimulateCallOutcomeRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Sandbox preview created",
+                simulator.preview(sessionId, request), clock));
     }
 
     @PostMapping("/sync-eligible-orders")

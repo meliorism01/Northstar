@@ -18,4 +18,6 @@ public interface CallAttemptRepository extends JpaRepository<CallAttempt, UUID> 
     Optional<CallAttempt> findByIdempotencyKey(String idempotencyKey);
 
     long countByMerchantId(UUID merchantId);
+
+    boolean existsByCallSession_IdAndMerchantIdAndProviderNot(UUID sessionId, UUID merchantId, String provider);
 }

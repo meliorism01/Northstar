@@ -13,7 +13,6 @@ import com.ordexa.calling.dto.CallingDtos.CallingOverviewDto;
 import com.ordexa.calling.dto.CallingDtos.ManualCallActionRequest;
 import com.ordexa.calling.dto.CallingDtos.OrderLineBriefDto;
 import com.ordexa.calling.dto.CallingDtos.ProviderWebhookPayload;
-import com.ordexa.calling.dto.CallingDtos.SimulateCallOutcomeRequest;
 import com.ordexa.calling.dto.CallingDtos.SyncEligibleOrdersResponse;
 import com.ordexa.calling.dto.CallingDtos.TranscriptTurnPayload;
 import com.ordexa.calling.dto.CallingDtos.UpdateCallingConfigurationRequest;
@@ -65,7 +64,6 @@ import com.ordexa.tenant.context.TenantContext;
 import com.ordexa.tenant.context.TenantContextHolder;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -517,80 +515,6 @@ public class CallingWorkflowService {
                 "CALL_SESSION",
                 session.getId().toString(),
                 "Escalated COD verification to human agent for order " + session.getOrder().getOrderNumber(),
-                clientIp));
-
-        return getSessionDetail(session.getId());
-    }
-
-    /**
-     * Simulates a complete conversational outcome in SANDBOX / test environments,
-     * exercising the exact same outcome-processing pipeline as signed webhooks.
-     */
-    @Transactional
-    public CallSessionDetailDto simulateOutcomeForMerchant(
-            UUID sessionId,
-            SimulateCallOutcomeRequest request,
-            String clientIp) {
-        TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
-        CallSession session = sessionRepository.findByIdAndMerchantIdWithDetails(sessionId, ctx.merchantId())
-                .orElseThrow(() -> new ResourceNotFoundException("Call session not found in active merchant workspace"));
-
-        CallingConfiguration cfg = getOrCreateConfigEntity(ctx.merchantId());
-        if (session.getAttemptCount() == 0
-                || (session.getStatus() == CallSessionStatus.QUEUED
-                        || session.getStatus() == CallSessionStatus.RETRY_SCHEDULED)) {
-            dispatchSessionInternal(session, cfg, true, ctx.fullName());
-        }
-
-        CallAttempt latestAttempt = attemptRepository
-                .findFirstByCallSession_IdOrderByAttemptNumberDesc(session.getId())
-                .orElseThrow(() -> new OrdexaException(
-                        "No call attempt available to apply simulated outcome",
-                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
-                        HttpStatus.UNPROCESSABLE_ENTITY));
-
-        String lang = (request.language() != null && !request.language().isBlank())
-                ? request.language().trim()
-                : session.getLanguage();
-        Order order = session.getOrder();
-        Customer customer = session.getCustomer();
-        OffsetDateTime now = OffsetDateTime.now(clock);
-
-        List<TranscriptTurnPayload> turns = buildSimulatedTranscript(
-                order, customer, lang, request.outcome(), request.customerUtterance(), now);
-        String summary = (request.summaryOverride() != null && !request.summaryOverride().isBlank())
-                ? request.summaryOverride().trim()
-                : defaultSummaryForOutcome(order, request.outcome());
-        String intent = defaultIntentForOutcome(request.outcome());
-        int duration = request.durationSeconds() != null
-                ? request.durationSeconds()
-                : defaultDurationForOutcome(request.outcome());
-
-        ProviderWebhookPayload syntheticWebhook = new ProviderWebhookPayload(
-                "sim-" + UUID.randomUUID(),
-                "CALL_COMPLETED",
-                session.getId(),
-                latestAttempt.getId(),
-                latestAttempt.getProviderCallId(),
-                latestAttempt.getRoomName(),
-                request.outcome(),
-                duration,
-                null,
-                summary,
-                intent,
-                request.customerOptOut(),
-                request.outcome() == CallOutcome.CALL_FAILED ? "Simulated SIP carrier failure" : null,
-                turns);
-
-        applyWebhookOutcomeInternal(session, latestAttempt, syntheticWebhook, "SANDBOX_SIMULATOR (" + ctx.fullName() + ")");
-
-        auditLogRepository.save(new AuditLog(
-                ctx.merchantId(),
-                ctx.userId(),
-                "CALL_OUTCOME_SIMULATED",
-                "CALL_SESSION",
-                session.getId().toString(),
-                "Simulated call outcome " + request.outcome() + " for order " + order.getOrderNumber(),
                 clientIp));
 
         return getSessionDetail(session.getId());
@@ -1522,116 +1446,5 @@ public class CallingWorkflowService {
             case CALL_FAILED, INVALID_NUMBER -> CallAttemptStatus.FAILED;
             default -> CallAttemptStatus.COMPLETED;
         };
-    }
-
-    private static int defaultDurationForOutcome(CallOutcome outcome) {
-        return switch (outcome) {
-            case NO_ANSWER, BUSY, INVALID_NUMBER, CALL_FAILED -> 0;
-            case CONFIRMED -> 52;
-            case REJECTED -> 38;
-            case CANCELLATION_REQUESTED -> 44;
-            case HUMAN_ESCALATION -> 61;
-            case UNCERTAIN -> 34;
-        };
-    }
-
-    private static String defaultIntentForOutcome(CallOutcome outcome) {
-        return switch (outcome) {
-            case CONFIRMED -> "Confirmed Order & Delivery Availability";
-            case REJECTED -> "Denied Placing Order";
-            case CANCELLATION_REQUESTED -> "Requested Pre-Dispatch Order Cancellation";
-            case NO_ANSWER -> "No Answer (Inconclusive)";
-            case BUSY -> "Subscriber Busy";
-            case UNCERTAIN -> "Unclear / Ambiguous Response";
-            case INVALID_NUMBER -> "Invalid / Unreachable Number";
-            case HUMAN_ESCALATION -> "Requested Live Support Specialist";
-            case CALL_FAILED -> "Carrier / SIP Transport Error";
-        };
-    }
-
-    private static String defaultSummaryForOutcome(Order order, CallOutcome outcome) {
-        return switch (outcome) {
-            case CONFIRMED -> "Buyer verified order " + order.getOrderNumber() + " (" + order.getTotalAmount()
-                    + " " + order.getCurrency() + " COD), confirmed shipping address, and confirmed availability to pay cash on delivery.";
-            case REJECTED -> "Recipient stated they did not place order " + order.getOrderNumber()
-                    + ". Dispatch should be held for fraud/entry review.";
-            case CANCELLATION_REQUESTED -> "Buyer confirmed placing order " + order.getOrderNumber()
-                    + " but asked to cancel before dispatch. Further calls disabled.";
-            case NO_ANSWER -> "Outbound call rang until timeout without answer. Automatic retry scheduled per merchant policy.";
-            case BUSY -> "Subscriber line returned busy signal. Automatic retry scheduled.";
-            case UNCERTAIN -> "Buyer answered but did not provide a clear yes/no confirmation before call ended.";
-            case INVALID_NUMBER -> "Destination phone number rejected by carrier validation.";
-            case HUMAN_ESCALATION -> "Buyer asked a policy/exchange question requiring a live customer support callback.";
-            case CALL_FAILED -> "Telephony trunk failed to establish outbound call.";
-        };
-    }
-
-    private static List<TranscriptTurnPayload> buildSimulatedTranscript(
-            Order order,
-            Customer customer,
-            String lang,
-            CallOutcome outcome,
-            String customCustomerUtterance,
-            OffsetDateTime now) {
-        if (outcome == CallOutcome.NO_ANSWER || outcome == CallOutcome.BUSY
-                || outcome == CallOutcome.CALL_FAILED || outcome == CallOutcome.INVALID_NUMBER) {
-            return List.of(new TranscriptTurnPayload(
-                    0, "SYSTEM", "Dialed " + CallingDndPolicy.maskPhone(customer.getPhoneNumber()) + " — outcome: " + outcome.name(),
-                    lang, null, now));
-        }
-
-        boolean hindi = lang == null || lang.toLowerCase(Locale.ROOT).startsWith("hi");
-        String greeting = hindi
-                ? "Namaste " + customer.getFullName() + " ji, main Priya bol rahi hoon automated assistant ke roop mein. Yeh call quality ke liye record ki ja rahi hai. Aapne order "
-                        + order.getOrderNumber() + " (" + order.getCurrency() + " " + order.getTotalAmount()
-                        + " Cash on Delivery) place kiya hai, address: " + order.getShippingAddress()
-                        + ". Kya aap yeh order confirm karte hain aur delivery lene ke liye available rahenge?"
-                : "Hello " + customer.getFullName() + ", I am calling as an automated verification assistant (this call may be recorded). You placed COD order "
-                        + order.getOrderNumber() + " for " + order.getCurrency() + " " + order.getTotalAmount()
-                        + " to " + order.getShippingAddress()
-                        + ". Would you like to confirm this order and confirm your availability for delivery?";
-
-        String buyerLine = (customCustomerUtterance != null && !customCustomerUtterance.isBlank())
-                ? customCustomerUtterance.trim()
-                : switch (outcome) {
-                    case CONFIRMED -> hindi
-                            ? "Haan ji, maine hi order kiya hai. Address sahi hai, aap bhej dijiye."
-                            : "Yes, I placed this order and the address is correct. Please ship it.";
-                    case REJECTED -> hindi
-                            ? "Nahi, maine aisa koi order nahi kiya hai."
-                            : "No, I never placed this order.";
-                    case CANCELLATION_REQUESTED -> hindi
-                            ? "Maine galti se order kar diya tha, please isko cancel kar dijiye aur dobara call mat karna."
-                            : "I ordered by mistake, please cancel this order.";
-                    case HUMAN_ESCALATION -> hindi
-                            ? "Mujhe size aur delivery timing ke baare mein aapke customer care agent se baat karni hai."
-                            : "Could you connect me with a customer support agent regarding size and delivery?";
-                    default -> hindi
-                            ? "Abhi main bahar hoon, thoda clear nahi bata sakta."
-                            : "I am currently driving and not sure right now.";
-                };
-
-        String closing = switch (outcome) {
-            case CONFIRMED -> hindi
-                    ? "Bahut dhanyawaad! Main aapka order confirm kar rahi hoon. Aapka din shubh ho."
-                    : "Thank you! Your COD order is now confirmed for dispatch. Have a great day.";
-            case REJECTED -> hindi
-                    ? "Jankari ke liye dhanyawaad. Main is order ko verification review mein mark kar rahi hoon. Namaste."
-                    : "Thank you for letting us know. We have flagged this order so it is not shipped to you.";
-            case CANCELLATION_REQUESTED -> hindi
-                    ? "Theek hai, main aapki cancellation request darj kar rahi hoon. Dhanyawaad."
-                    : "Understood, I have recorded your cancellation request and stopped further calls. Thank you.";
-            case HUMAN_ESCALATION -> hindi
-                    ? "Bilkul, main aapki request hamari support team ko bhej rahi hoon, woh aapse sampark karenge. Dhanyawaad."
-                    : "Certainly, I am escalating this to our support specialist who will reach out shortly. Thank you.";
-            default -> hindi
-                    ? "Koi baat nahi, dhanyawaad."
-                    : "No problem, thank you for your time.";
-        };
-
-        return List.of(
-                new TranscriptTurnPayload(0, "AGENT", greeting, lang, new BigDecimal("0.9900"), now.minusSeconds(25)),
-                new TranscriptTurnPayload(1, "CUSTOMER", buyerLine, lang, new BigDecimal("0.9420"), now.minusSeconds(12)),
-                new TranscriptTurnPayload(2, "AGENT", closing, lang, new BigDecimal("0.9900"), now.minusSeconds(3)));
     }
 }

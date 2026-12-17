@@ -270,10 +270,9 @@ class CallingAgentIntegrationTest {
                 .findByMerchantIdAndOrder_Id(merchantA, UUID.fromString(ordNoAns.path("id").asText()))
                 .orElseThrow().getId();
 
-        mockMvc.perform(post("/api/v1/calling/sessions/" + sessionNoAnsId + "/simulate-outcome")
-                        .header("Authorization", "Bearer " + tokenA)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"outcome\":\"NO_ANSWER\"}"))
+        signedFixtureOutcome(tokenA, sessionNoAnsId, "NO_ANSWER", false);
+        mockMvc.perform(get("/api/v1/calling/sessions/" + sessionNoAnsId)
+                        .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.session.status").value("RETRY_SCHEDULED"))
                 .andExpect(jsonPath("$.data.session.outcome").value("NO_ANSWER"))
@@ -287,10 +286,9 @@ class CallingAgentIntegrationTest {
                 .findByMerchantIdAndOrder_Id(merchantA, UUID.fromString(ordReject.path("id").asText()))
                 .orElseThrow().getId();
 
-        mockMvc.perform(post("/api/v1/calling/sessions/" + sessionRejectId + "/simulate-outcome")
-                        .header("Authorization", "Bearer " + tokenA)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"outcome\":\"REJECTED\"}"))
+        signedFixtureOutcome(tokenA, sessionRejectId, "REJECTED", false);
+        mockMvc.perform(get("/api/v1/calling/sessions/" + sessionRejectId)
+                        .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.session.outcome").value("REJECTED"))
                 .andExpect(jsonPath("$.data.session.doNotCallFurther").value(true))
@@ -304,10 +302,9 @@ class CallingAgentIntegrationTest {
                 .findByMerchantIdAndOrder_Id(merchantA, UUID.fromString(ordCancel.path("id").asText()))
                 .orElseThrow().getId();
 
-        mockMvc.perform(post("/api/v1/calling/sessions/" + sessionCancelId + "/simulate-outcome")
-                        .header("Authorization", "Bearer " + tokenA)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"outcome\":\"CANCELLATION_REQUESTED\",\"customerOptOut\":true}"))
+        signedFixtureOutcome(tokenA, sessionCancelId, "CANCELLATION_REQUESTED", true);
+        mockMvc.perform(get("/api/v1/calling/sessions/" + sessionCancelId)
+                        .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.session.outcome").value("CANCELLATION_REQUESTED"))
                 .andExpect(jsonPath("$.data.session.doNotCallFurther").value(true))
@@ -331,4 +328,28 @@ class CallingAgentIntegrationTest {
                 .andExpect(jsonPath("$.data.unansweredCalls").value(1))
                 .andExpect(jsonPath("$.data.cancellationRequests").value(1));
     }
+
+    // Drive the genuine webhook workflow using isolated H2 fixtures and the local sandbox provider.
+    private void signedFixtureOutcome(String token, UUID sessionId, String outcome, boolean optOut) throws Exception {
+        if (callAttemptRepository.findFirstByCallSession_IdOrderByAttemptNumberDesc(sessionId).isEmpty()) {
+            mockMvc.perform(post("/api/v1/calling/sessions/{id}/retry", sessionId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isOk());
+        }
+        var attempt = callAttemptRepository.findFirstByCallSession_IdOrderByAttemptNumberDesc(sessionId).orElseThrow();
+        String body = objectMapper.writeValueAsString(Map.of("eventId", UUID.randomUUID(),
+                "eventType", "CALL_COMPLETED", "callSessionId", sessionId, "callAttemptId", attempt.getId(),
+                "outcome", outcome, "customerOptOut", optOut));
+        long timestamp = Instant.now(clock).getEpochSecond();
+        mockMvc.perform(post("/api/v1/calling/webhooks/provider")
+                        .header("X-Northstar-Timestamp", Long.toString(timestamp))
+                        .header("X-Northstar-Signature", signatureVerifier.computeSignature(timestamp, body))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applied").value(true));
+    }
+
 }

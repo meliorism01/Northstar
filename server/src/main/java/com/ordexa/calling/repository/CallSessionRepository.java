@@ -21,6 +21,9 @@ public interface CallSessionRepository
 
     Optional<CallSession> findByIdempotencyKey(String idempotencyKey);
 
+    @Query("SELECT cs.language FROM CallSession cs WHERE cs.id = :id AND cs.merchantId = :merchantId")
+    Optional<String> findLanguageByIdAndMerchantId(@Param("id") UUID id, @Param("merchantId") UUID merchantId);
+
     @EntityGraph(attributePaths = {"order", "customer"})
     @Query("SELECT cs FROM CallSession cs WHERE cs.id = :id AND cs.merchantId = :merchantId")
     Optional<CallSession> findByIdAndMerchantIdWithDetails(

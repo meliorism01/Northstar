@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url';
 import { normalizePhone, isIndianMobile } from './lib/phone.js';
 import { isDnd } from './lib/dnd.js';
 import { verifySignature } from './lib/signature.js';
-import { postOutcomeWebhook } from '../profiles/northstar-cod-verify/agent.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROFILE = JSON.parse(
@@ -27,7 +26,6 @@ const HOST = process.env.VOICE_SERVICE_HOST || '0.0.0.0';
 const DISPATCH_MODE = (process.env.CALLING_DISPATCH_MODE || 'DRY_RUN').toUpperCase();
 const WEBHOOK_SECRET =
   process.env.CALLING_WEBHOOK_SECRET || 'northstar-dev-calling-webhook-signing-secret-min-32b';
-const BACKEND_URL = process.env.NORTHSTAR_BACKEND_URL || 'http://127.0.0.1:8080';
 
 // Bounded in-memory idempotency cache (Spring Boot PostgreSQL enforces durable uniqueness)
 const recentDispatches = new Map();
@@ -188,34 +186,6 @@ const server = http.createServer(async (req, res) => {
       };
       rememberDispatch(idempKey, result);
       return sendJson(res, 202, result);
-    }
-
-    if (req.method === 'POST' && url.pathname === '/v1/calls/simulate-callback') {
-      const rawBody = await readBody(req);
-      const tsHeader = req.headers['x-northstar-timestamp'];
-      const sigHeader = req.headers['x-northstar-signature'];
-      if (!verifySignature(WEBHOOK_SECRET, tsHeader, sigHeader, rawBody)) {
-        return sendJson(res, 401, { ok: false, error: 'Invalid HMAC signature' });
-      }
-      const b = JSON.parse(rawBody || '{}');
-      const callbackRes = await postOutcomeWebhook({
-        backendBaseUrl: BACKEND_URL,
-        webhookSecret: WEBHOOK_SECRET,
-        ctx: {
-          callSessionId: b.callSessionId,
-          callAttemptId: b.callAttemptId,
-          providerCallId: b.providerCallId,
-          roomName: b.roomName,
-          callbackWebhookUrl: b.callbackWebhookUrl,
-        },
-        outcome: b.outcome || 'CONFIRMED',
-        summary: b.summary || 'Simulated callback from voice-service',
-        customerIntent: b.customerIntent || b.outcome || 'CONFIRMED',
-        customerOptOut: Boolean(b.customerOptOut),
-        durationSeconds: b.durationSeconds ?? 42,
-        transcriptTurns: b.transcriptTurns || [],
-      });
-      return sendJson(res, 200, { ok: callbackRes.ok, webhookHttpStatus: callbackRes.status });
     }
 
     return sendJson(res, 404, { ok: false, error: 'Not found' });

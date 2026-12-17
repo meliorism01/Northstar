@@ -11,6 +11,8 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -163,11 +165,25 @@ public final class CallingDtos {
 
     public record SimulateCallOutcomeRequest(
             @NotNull CallOutcome outcome,
-            Integer durationSeconds,
-            String language,
-            String customerUtterance,
-            String summaryOverride,
+            @Min(0) @Max(600) Integer durationSeconds,
+            @Pattern(regexp = "[A-Za-z]{2,3}(-[A-Za-z]{2})?") String language,
+            @Size(max = 500) String customerUtterance,
+            @Size(max = 500) String summaryOverride,
             Boolean customerOptOut
+    ) {}
+
+    public enum CallSimulationMode { SANDBOX_PREVIEW }
+
+    public record SimulatedTurnDto(String role, String text) {}
+
+    public record CallSimulationResultDto(
+            CallSimulationMode mode,
+            CallOutcome outcome,
+            String language,
+            int durationSeconds,
+            String summary,
+            boolean customerOptOutRequested,
+            List<SimulatedTurnDto> transcript
     ) {}
 
     public record TranscriptTurnPayload(
