@@ -716,7 +716,8 @@ export function resolveProviderProfile(env = process.env) {
 /**
  * Validates and resolves the active voice runtime mode without silent fallback or model substitution.
  */
-export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = null) {
+export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = null, options = {}) {
+  const { sessionAlreadyReserved = false } = options || {};
   const requestedMode = (env.VOICE_RUNTIME_MODE || 'LOCAL_WEBRTC_FAKE_PROVIDERS').trim().toUpperCase();
   if (requestedMode === VoiceRuntimeMode.TELEPHONY_DISABLED || requestedMode === 'TELEPHONY') {
     throw new ProviderReadinessError(
@@ -896,7 +897,8 @@ export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = n
         { cumulativeSpendingLimitInr: 0, profile },
       );
     }
-    if ((budgetStatus.limits?.maxAuthorizedAttempts ?? 0) > 0 &&
+    if (!sessionAlreadyReserved &&
+        (budgetStatus.limits?.maxAuthorizedAttempts ?? 0) > 0 &&
         (budgetStatus.totalAttemptsUsed ?? 0) >= budgetStatus.limits.maxAuthorizedAttempts) {
       throw new ProviderReadinessError(
         'MAX_AUTHORIZED_ATTEMPTS_REACHED',

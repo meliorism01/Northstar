@@ -366,6 +366,15 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       return currentSpendingLimitInr;
     },
 
+    hasActiveReservation(sessionId, nowSec = Math.floor(Date.now() / 1000)) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return false;
+      expireStaleReservations(nowSec);
+      const row = db.prepare(
+        "SELECT 1 AS ok FROM budget_reservations WHERE session_id = ? AND status = 'ACTIVE'"
+      ).get(sessionId);
+      return Boolean(row?.ok);
+    },
+
     reserveSession(sessionId, requestedReservationInr = limits.defaultSessionReservationInr, nowSec = Math.floor(Date.now() / 1000)) {
       if (typeof sessionId !== 'string' || !sessionId.trim()) {
         return { allowed: false, code: 'INVALID_SESSION_ID' };

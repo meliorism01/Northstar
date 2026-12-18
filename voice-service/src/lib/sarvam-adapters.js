@@ -301,23 +301,29 @@ class SarvamSpeechStream extends stt.SpeechStream {
 
   async run() {
     const wsUrl = buildSarvamSttWsUrl(this.#opts);
-    const ws = this.#wsFactory(wsUrl, {
-      headers: { 'api-subscription-key': this.#opts.apiKey },
-    });
-
-    let speaking = false;
-    let streamClosing = false;
-    let trailingHangoverFrames = 0;
-    const samples50Ms = Math.floor(this.#opts.sampleRate / 20); // 800 @ 16kHz, 400 @ 8kHz
-    const byteStream = new AudioByteStream(this.#opts.sampleRate, 1, samples50Ms);
-    const earlyMessages = [];
-    let earlyCloseCode = null;
-    const bufferEarlyMessage = rawBuf => earlyMessages.push(rawBuf);
-    const bufferEarlyClose = code => { earlyCloseCode = code; };
-    ws.on('message', bufferEarlyMessage);
-    ws.once('close', bufferEarlyClose);
+    let inputExhausted = false;
+    let sessionCycle = 0;
 
     try {
+      while (!inputExhausted && !this.closed && !this.abortSignal.aborted && sessionCycle < 6) {
+        sessionCycle++;
+        const ws = this.#wsFactory(wsUrl, {
+          headers: { 'api-subscription-key': this.#opts.apiKey },
+        });
+
+        let speaking = false;
+        let streamClosing = false;
+        let trailingHangoverFrames = 0;
+        const samples50Ms = Math.floor(this.#opts.sampleRate / 20); // 800 @ 16kHz, 400 @ 8kHz
+        const byteStream = new AudioByteStream(this.#opts.sampleRate, 1, samples50Ms);
+        const earlyMessages = [];
+        let earlyCloseCode = null;
+        const bufferEarlyMessage = rawBuf => earlyMessages.push(rawBuf);
+        const bufferEarlyClose = code => { earlyCloseCode = code; };
+        ws.on('message', bufferEarlyMessage);
+        ws.once('close', bufferEarlyClose);
+
+        try {
       await new Promise((resolve, reject) => {
         const onOpen = () => { cleanup(); resolve(); };
         const onError = err => {
@@ -456,7 +462,24 @@ class SarvamSpeechStream extends stt.SpeechStream {
 
       const sendLoop = (async () => {
         try {
-          for await (const item of this.input) {
+          while (!this.closed && !this.abortSignal.aborted && ws.readyState === WebSocket.OPEN) {
+            const nextItem = await Promise.race([
+              this.input.next(),
+              new Promise(resolveAbort => {
+                if (this.abortSignal.aborted || ws.readyState !== WebSocket.OPEN) {
+                  resolveAbort({ abortedOrClosed: true });
+                  return;
+                }
+                const finish = () => resolveAbort({ abortedOrClosed: true });
+                this.abortSignal.addEventListener('abort', finish, { once: true });
+                ws.once('close', finish);
+              }),
+            ]);
+            if (!nextItem || nextItem.abortedOrClosed || nextItem.done) {
+              if (nextItem?.done) inputExhausted = true;
+              break;
+            }
+            const item = nextItem.value;
             if (this.closed || this.abortSignal.aborted || ws.readyState !== WebSocket.OPEN) break;
 
             if (item === stt.SpeechStream.FLUSH_SENTINEL) {
@@ -465,8 +488,8 @@ class SarvamSpeechStream extends stt.SpeechStream {
                 ws.send(JSON.stringify({
                   audio: {
                     data: pcmBuf.toString('base64'),
-                    sample_rate: String(this.#opts.sampleRate),
-                    encoding: 'pcm_s16le',
+                    sample_rate: this.#opts.sampleRate,
+                    encoding: 'audio/wav',
                   },
                 }));
               }
@@ -504,19 +527,19 @@ class SarvamSpeechStream extends stt.SpeechStream {
               ws.send(JSON.stringify({
                 audio: {
                   data: pcmBuf.toString('base64'),
-                  sample_rate: String(this.#opts.sampleRate),
-                  encoding: 'pcm_s16le',
+                  sample_rate: this.#opts.sampleRate,
+                  encoding: 'audio/wav',
                 },
               }));
             }
           }
         } finally {
           streamClosing = true;
-          if (ws.readyState === WebSocket.OPEN) {
+          if (ws.readyState === WebSocket.OPEN && (inputExhausted || this.closed || this.abortSignal.aborted)) {
             try {
               ws.send(JSON.stringify({
                 type: 'end_of_stream',
-                audio: { data: '', sample_rate: String(this.#opts.sampleRate), encoding: 'pcm_s16le' },
+                audio: { data: '', sample_rate: this.#opts.sampleRate, encoding: 'audio/wav' },
               }));
             } catch { /* ignore */ }
             setTimeout(() => {
@@ -529,12 +552,15 @@ class SarvamSpeechStream extends stt.SpeechStream {
       })();
 
       await Promise.all([sendLoop, recvPromise]);
-    } finally {
-      streamClosing = true;
-      try { this.input.close(); } catch { /* ignore */ }
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-        try { ws.close(); } catch { /* ignore */ }
+        } finally {
+          streamClosing = true;
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            try { ws.close(); } catch { /* ignore */ }
+          }
+        }
       }
+    } finally {
+      try { this.input.close(); } catch { /* ignore */ }
     }
   }
 }

@@ -412,6 +412,10 @@ test('SarvamStreamingSTT (saaras:v4) & SarvamStreamingTTS (bulbul:v4-flash + v3)
     assert.equal(receivedSttHandshakes[0].query.sample_rate, '16000');
     assert.equal(receivedSttHandshakes[0].query.input_audio_codec, 'pcm_s16le');
     assert.equal(receivedSttHandshakes[0].hasApiKeyHeader, true);
+    const firstAudioFrameMsg = receivedSttMessages.find(m => m.audio && m.audio.data);
+    assert.ok(firstAudioFrameMsg, 'Expected base64 PCM audio frame sent to Sarvam STT WS');
+    assert.equal(firstAudioFrameMsg.audio.encoding, 'audio/wav');
+    assert.equal(firstAudioFrameMsg.audio.sample_rate, 16000);
 
     const finalEv = sttEvents.find(e => e.type === stt.SpeechEventType.FINAL_TRANSCRIPT);
     assert.ok(finalEv, 'Expected FINAL_TRANSCRIPT from Sarvam saaras:v4');
@@ -1296,5 +1300,227 @@ test('Phase 3C.2 preflight: quiet legitimate speech (~0.0018 RMS) is never disca
   } finally {
     for (const c of wss.clients) c.terminate();
     await new Promise(r => wss.close(r));
+  }
+});
+
+test('Production gateway -> SQLite reservation (1/1) -> worker entry (no deps.budgetStatus) plays Hindi greeting, settles spend, and blocks unreserved attempt #2', async () => {
+  const { createVoiceLabGatewayHandler } = await import('../src/lib/voice-lab-gateway.js');
+  const { activeRoomCount } = await import('../src/livekit-worker.js');
+
+  const tmp = mkdtempSync(join(tmpdir(), 'ns-post-reserve-'));
+  const ledgerPath = join(tmp, 'live-budget-guard.sqlite');
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise(r => wss.once('listening', r));
+  const baseWsUrl = `ws://127.0.0.1:${wss.address().port}`;
+
+  wss.on('connection', (socket, req) => {
+    const reqUrl = new URL(req.url, 'http://127.0.0.1');
+    if (reqUrl.pathname === '/text-to-speech/ws') {
+      socket.on('message', raw => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === 'text') {
+          const pcm = synthesizeSpeechEnvelopePcm(msg.data.text, 24000, 80);
+          const b64 = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64');
+          socket.send(JSON.stringify({ type: 'audio', data: { audio: b64 } }));
+        }
+        if (msg.type === 'flush') {
+          socket.send(JSON.stringify({ type: 'event', data: { event_type: 'final' } }));
+        }
+      });
+    }
+  });
+
+  let dispatchedMetadata = null;
+  const sharedEnv = {
+    NODE_ENV: 'development',
+    VOICE_LAB_ENABLED: 'true',
+    VOICE_RUNTIME_MODE: 'LIVE_PROVIDER_WEBRTC',
+    VOICE_PROVIDER_PROFILE: 'SARVAM_ONLY',
+    SARVAM_API_KEY: 'sv_live_post_reservation_key_valid',
+    SARVAM_STT_MODEL: 'saaras:v4',
+    SARVAM_TTS_MODEL: 'bulbul:v4-flash',
+    SARVAM_SPEAKER: 'simran_enhi_customer',
+    SARVAM_BASE_WS_URL: baseWsUrl,
+    LIVE_BUDGET_LIMIT_INR: '5',
+    LIVE_BUDGET_MAX_ATTEMPTS: '1',
+    VOICE_BUDGET_LEDGER_PATH: ledgerPath,
+    LIVEKIT_URL: 'ws://127.0.0.1:7880',
+    LIVEKIT_API_KEY: 'APInorthstarlocal',
+    LIVEKIT_API_SECRET: WEBHOOK_SECRET,
+    CALLING_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    CALLING_EVIDENCE_SECRET: EVIDENCE_SECRET,
+    CALLING_PROVIDER_ACCOUNT: 'default',
+  };
+
+  const gateway = createVoiceLabGatewayHandler({
+    secret: WEBHOOK_SECRET,
+    env: sharedEnv,
+    budgetLedgerPath: ledgerPath,
+    sdk: async () => ({
+      RoomServiceClient: class {
+        async listRooms() { return []; }
+        async createRoom() { return {}; }
+        async deleteRoom() { return {}; }
+      },
+      AgentDispatchClient: class {
+        async createDispatch(_room, _agent, opts) {
+          dispatchedMetadata = opts.metadata;
+          return { id: 'AJ_test_live_1' };
+        }
+      },
+      AccessToken: class {
+        addGrant() {}
+        async toJwt() { return 'jwt.test.token'; }
+      },
+    }),
+  });
+
+  try {
+    const roomName = `voice-lab-${randomUUID().slice(0, 12)}`;
+    const callSessionId = randomUUID();
+    const callAttemptId = randomUUID();
+    const orderId = randomUUID();
+    const merchantId = randomUUID();
+    const providerCallId = `lab-caller-${callSessionId.slice(0, 8)}`;
+
+    // Step 1: Gateway reserves Attempt #1 (totalAttemptsUsed becomes 1 == maxAuthorizedAttempts!)
+    const [status, created] = await gateway.handle('POST', '/v1/dev/voice-lab/rooms', {
+      mode: 'LIVE_PROVIDER_WEBRTC',
+      roomName,
+      providerCallId,
+      merchantId,
+      orderId,
+      callSessionId,
+      callAttemptId,
+      lang: 'hi-IN',
+      ttlSeconds: 90,
+    });
+    assert.equal(status, 201);
+    assert.equal(created.mode, 'LIVE_PROVIDER_WEBRTC');
+    assert.ok(dispatchedMetadata, 'Gateway must dispatch signed metadata');
+    assert.equal(gateway.budgetGuard.status().totalAttemptsUsed, 1);
+    assert.equal(gateway.budgetGuard.hasActiveReservation(callSessionId), true);
+
+    // Step 2: Production worker entry runs WITHOUT deps.budgetStatus or deps.readiness!
+    const spokenPrompts = [];
+    const fakeVoiceMod = {
+      Agent: class {
+        constructor(cfg) { Object.assign(this, cfg); }
+      },
+      AgentSession: class {
+        constructor(opts) { this.opts = opts; }
+        on() {}
+        async start() {}
+        async close() {}
+        say(text) {
+          spokenPrompts.push(text);
+          // Drive real SarvamStreamingTTS over WS to prove audible frames are synthesized!
+          const stream = this.opts.tts.stream();
+          stream.pushText(text);
+          stream.flush();
+          stream.endInput();
+          const drain = (async () => {
+            let count = 0;
+            for await (const pkt of stream) {
+              if (pkt !== tts.SynthesizeStream.END_OF_STREAM && pkt?.frame) count++;
+            }
+            assert.ok(count > 0, 'Expected real PCM audio frames from SarvamStreamingTTS');
+          })();
+          return {
+            interrupted: false,
+            async interrupt() {},
+            waitForPlayout: () => drain,
+          };
+        }
+      },
+    };
+
+    const started = await runWorkerEntry({
+      proc: { userData: { vad: {} } },
+      room: {
+        name: roomName,
+        localParticipant: { async publishData() {} },
+        on() {},
+      },
+      job: { metadata: dispatchedMetadata },
+      async connect() {},
+      async waitForParticipant() {},
+      shutdown() {},
+    }, {
+      env: sharedEnv, // Notice: NO deps.budgetStatus and NO deps.readiness!
+      voice: fakeVoiceMod,
+      tool: cfg => cfg,
+      deleteRoom: async () => {},
+      send: async (_url, opts) => {
+        const parsed = JSON.parse(opts.body);
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              eventId: parsed.eventId,
+              callSessionId: parsed.callSessionId,
+              callAttemptId: parsed.callAttemptId,
+              orderId: parsed.orderId,
+              outcome: parsed.outcome,
+              decision: 'REQUIRES_HUMAN_REVIEW',
+              reason: 'UNCERTAIN_OUTCOME_REVIEW',
+              reviewRequired: true,
+              idempotentReplay: false,
+              applied: false,
+            },
+          }),
+        };
+      },
+    });
+
+    assert.equal(spokenPrompts.length, 1, 'Hindi greeting must play immediately on Start Conversation!');
+    assert.match(spokenPrompts[0], /स्वचालित सहायक|automated/i);
+
+    // Complete & settle session cleanly
+    await started.dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
+    await started.completion;
+
+    const settledSnap = gateway.budgetGuard.status();
+    assert.equal(settledSnap.activeSessions, 0, 'Worker cleanup must settle ACTIVE reservation');
+    assert.equal(settledSnap.totalAttemptsUsed, 1);
+    assert.ok(settledSnap.committedSpendInr > 0, 'Settled session must record actual TTS character spend');
+
+    // Step 3: Verify an unreserved second job is strictly rejected AND cleans up ACTIVE_ROOM_ADMISSIONS!
+    const rogueRoom = `voice-lab-${randomUUID().slice(0, 12)}`;
+    const rogueMeta = dispatchMetadata({
+      merchantId,
+      orderId,
+      callSessionId: randomUUID(),
+      callAttemptId: randomUUID(),
+      lang: 'hi-IN',
+      providerAccount: 'default',
+      labSession: true,
+      labRuntimeMode: 'LIVE_PROVIDER_WEBRTC',
+    }, rogueRoom, 'lab-caller-rogue123', WEBHOOK_SECRET);
+
+    let shutdownReason = null;
+    await assert.rejects(
+      () => runWorkerEntry({
+        proc: { userData: { vad: {} } },
+        room: { name: rogueRoom, on() {} },
+        job: { metadata: rogueMeta },
+        async connect() {},
+        async waitForParticipant() {},
+        shutdown(reason) { shutdownReason = reason; },
+      }, {
+        env: sharedEnv,
+        voice: fakeVoiceMod,
+        tool: cfg => cfg,
+      }),
+      err => err instanceof ProviderReadinessError && err.code === 'MAX_AUTHORIZED_ATTEMPTS_REACHED',
+    );
+    assert.equal(shutdownReason, 'readiness_failed');
+    assert.equal(activeRoomCount(), 0, 'Failed readiness check must not leak ACTIVE_ROOM_ADMISSIONS');
+  } finally {
+    gateway.close();
+    for (const c of wss.clients) c.terminate();
+    await new Promise(r => wss.close(r));
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

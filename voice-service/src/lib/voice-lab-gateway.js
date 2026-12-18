@@ -238,6 +238,7 @@ export function createVoiceLabGatewayHandler({
               lang,
               providerAccount: env.CALLING_PROVIDER_ACCOUNT || 'default',
               labSession: true,
+              labRuntimeMode: readiness.mode,
             },
             roomName,
             providerCallId,

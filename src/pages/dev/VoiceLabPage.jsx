@@ -340,6 +340,11 @@ export function VoiceLabPage() {
 
     try {
       setConnectionState('INITIALIZING');
+      // Unlock browser AudioContext & <audio> playback synchronously inside the user's click gesture
+      // BEFORE awaiting network round-trips so Chrome/Edge autoplay policies never mute agent speech.
+      const prewarmedAudioCtx = selectedMode !== 'OFFLINE_DETERMINISTIC'
+        ? await ensureAudioContext()
+        : null;
       const created = await startVoiceLabSession({
         mode: selectedMode,
         language: selectedLang,
@@ -362,7 +367,7 @@ export function VoiceLabPage() {
         return;
       }
 
-      const audioCtx = await ensureAudioContext();
+      const audioCtx = prewarmedAudioCtx || await ensureAudioContext();
       const room = new Room({
         adaptiveStream: false,
         dynacast: false,
@@ -400,7 +405,13 @@ export function VoiceLabPage() {
         if (remoteAudioElRef.current) {
           track.attach(remoteAudioElRef.current);
         }
+        el.muted = false;
+        el.volume = 1.0;
         el.autoplay = true;
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        room.startAudio().catch(() => {});
         el.play?.().catch(() => { setAutoplayBlocked(true); });
 
         const firstRecvEpochMs = Date.now();

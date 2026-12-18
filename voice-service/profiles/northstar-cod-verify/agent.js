@@ -118,16 +118,22 @@ function mapOutcomeToActionType(outcome, args = {}) {
   }
 }
 
+const ALLOWED_LAB_RUNTIME_MODES = new Set(['LOCAL_WEBRTC_FAKE_PROVIDERS', 'LIVE_PROVIDER_WEBRTC']);
+
 export function dispatchMetadata(body, roomName, providerCallId, secret) {
-  const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount, labSession } = body;
+  const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount, labSession, labRuntimeMode } = body;
   const acct = typeof providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(providerAccount.trim())
     ? providerAccount.trim()
     : undefined;
   const isLab = labSession === true && typeof roomName === 'string' && roomName.startsWith('voice-lab-');
+  const validLabMode = isLab && typeof labRuntimeMode === 'string' && ALLOWED_LAB_RUNTIME_MODES.has(labRuntimeMode)
+    ? labRuntimeMode
+    : undefined;
   const context = JSON.stringify({
     callSessionId, callAttemptId, orderId, merchantId, lang, providerCallId, roomName,
     ...(acct ? { providerAccount: acct } : {}),
     ...(isLab ? { labSession: true } : {}),
+    ...(validLabMode ? { labRuntimeMode: validLabMode } : {}),
   });
   const ts = Math.floor(Date.now() / 1000);
   return JSON.stringify({ context, ts, signature: signPayload(secret, ts, 'dispatch:' + context) });
@@ -145,8 +151,10 @@ export function readDispatch(metadata, room, secret, expectedAccount = process.e
     (typeof ctx.providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(ctx.providerAccount));
   const validLabFlag = ctx.labSession === undefined ||
     (ctx.labSession === true && typeof room === 'string' && room.startsWith('voice-lab-'));
+  const validLabRuntimeMode = ctx.labRuntimeMode === undefined ||
+    (ctx.labSession === true && typeof ctx.labRuntimeMode === 'string' && ALLOWED_LAB_RUNTIME_MODES.has(ctx.labRuntimeMode));
   if (!room || ctx.roomName !== room || !ctx.providerCallId || !ctx.callSessionId || !ctx.callAttemptId ||
-      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(PROMPTS, ctx.lang) || !validCtxAcct || !validLabFlag ||
+      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(PROMPTS, ctx.lang) || !validCtxAcct || !validLabFlag || !validLabRuntimeMode ||
       (expectedAcct !== undefined && ctx.providerAccount !== expectedAcct)) {
     throw new Error('Invalid call binding');
   }

@@ -43,11 +43,31 @@ import {
   SarvamStreamingTTS,
 } from './lib/sarvam-adapters.js';
 import { createSessionTelemetry } from './lib/telemetry.js';
-import { createSessionUsageTracker } from './lib/usage-cost.js';
+import {
+  createSessionUsageTracker,
+  INITIAL_CONTROLLED_TEST_LIMITS,
+  openLiveBudgetGuard,
+} from './lib/usage-cost.js';
 
 loadVoiceServiceEnvFile(undefined, process.env, { overrideKeys: VOICE_DOTENV_AUTHORITATIVE_KEYS });
 
+const WORKER_MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const ACTIVE_ROOM_ADMISSIONS = new Set();
+
+function openWorkerBudgetGuard(env) {
+  const ledgerPath = env.VOICE_BUDGET_LEDGER_PATH || resolve(WORKER_MODULE_DIR, '../.data/live-budget-guard.sqlite');
+  return openLiveBudgetGuard(ledgerPath, {
+    maxConcurrentSessions: Number(env.LIVE_BUDGET_MAX_CONCURRENT ?? INITIAL_CONTROLLED_TEST_LIMITS.maxConcurrentSessions),
+    maxAuthorizedAttempts: Number(env.LIVE_BUDGET_MAX_ATTEMPTS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxAuthorizedAttempts),
+    maxSessionDurationSeconds: Number(env.LIVE_BUDGET_MAX_DURATION_SEC ?? INITIAL_CONTROLLED_TEST_LIMITS.maxSessionDurationSeconds),
+    maxProviderRetries: Number(env.LIVE_BUDGET_MAX_RETRIES ?? INITIAL_CONTROLLED_TEST_LIMITS.maxProviderRetries),
+    maxLlmRequests: Number(env.LIVE_BUDGET_MAX_LLM_REQUESTS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxLlmRequests),
+    maxAudioSeconds: Number(env.LIVE_BUDGET_MAX_AUDIO_SEC ?? INITIAL_CONTROLLED_TEST_LIMITS.maxAudioSeconds),
+    maxTtsCharacters: Number(env.LIVE_BUDGET_MAX_TTS_CHARS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxTtsCharacters),
+    defaultSessionReservationInr: Number(env.LIVE_BUDGET_SESSION_RESERVATION_INR ?? INITIAL_CONTROLLED_TEST_LIMITS.defaultSessionReservationInr),
+    cumulativeSpendingLimitInr: Number(env.LIVE_BUDGET_LIMIT_INR ?? 0),
+  });
+}
 
 const SHARED_PHRASE_CACHE = createStaticPhraseAudioCache({
   allowedStaticTexts: STATIC_ALLOWED_PROMPT_TEXTS,
@@ -130,6 +150,8 @@ export function buildSTT(lang, plugins, env = process.env, options = {}) {
     languageCode: lang || 'hi-IN',
     mode: env.SARVAM_STT_MODE || 'codemix',
     sampleRate: Number(env.SARVAM_STT_SAMPLE_RATE || 16000),
+    ...(env.SARVAM_BASE_WS_URL ? { baseWsUrl: env.SARVAM_BASE_WS_URL } : {}),
+    ...(env.SARVAM_BASE_HTTP_URL ? { baseHttpUrl: env.SARVAM_BASE_HTTP_URL } : {}),
     shouldSuppressAudioFrame: options.shouldSuppressAudioFrame || null,
     ...(options.sarvamSttOptions || {}),
   }, options.sarvamSttDeps || {});
@@ -196,6 +218,8 @@ export function buildTTS(lang, plugins, env = process.env, options = {}) {
     targetLanguageCode: lang || 'hi-IN',
     pace: Number(env.SARVAM_TTS_PACE ?? 1.0),
     sampleRate: Number(env.SARVAM_SAMPLE_RATE || 24000),
+    ...(env.SARVAM_BASE_WS_URL ? { baseWsUrl: env.SARVAM_BASE_WS_URL } : {}),
+    ...(env.SARVAM_BASE_HTTP_URL ? { baseHttpUrl: env.SARVAM_BASE_HTTP_URL } : {}),
     onFirstFrame: options.onFirstFrame || null,
     ...(options.sarvamTtsOptions || {}),
   }, options.sarvamTtsDeps || {});
@@ -254,10 +278,34 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   }
 
   const isLabSession = ctx.labSession === true && roomName.startsWith('voice-lab-');
-  const readiness = deps.readiness || resolveVoiceRuntimeReadiness(
-    { ...env, VOICE_RUNTIME_MODE: env.VOICE_RUNTIME_MODE || (deps.createSession ? 'OFFLINE_DETERMINISTIC' : 'LOCAL_WEBRTC_FAKE_PROVIDERS') },
-    deps.budgetStatus || null,
-  );
+  const effectiveRuntimeMode = (isLabSession && ctx.labRuntimeMode)
+    ? ctx.labRuntimeMode
+    : (env.VOICE_RUNTIME_MODE || (deps.createSession ? 'OFFLINE_DETERMINISTIC' : 'LOCAL_WEBRTC_FAKE_PROVIDERS'));
+  const effectiveEnv = { ...env, VOICE_RUNTIME_MODE: effectiveRuntimeMode };
+
+  let readiness;
+  try {
+    if (deps.readiness) {
+      readiness = deps.readiness;
+    } else {
+      let budgetStatus = deps.budgetStatus || null;
+      let sessionAlreadyReserved = Boolean(deps.sessionAlreadyReserved);
+      if (!budgetStatus && effectiveRuntimeMode.toUpperCase() === VoiceRuntimeMode.LIVE_PROVIDER_WEBRTC) {
+        const guard = openWorkerBudgetGuard(effectiveEnv);
+        try {
+          budgetStatus = guard.status();
+          sessionAlreadyReserved = guard.hasActiveReservation(ctx.callSessionId);
+        } finally {
+          guard.close();
+        }
+      }
+      readiness = resolveVoiceRuntimeReadiness(effectiveEnv, budgetStatus, { sessionAlreadyReserved });
+    }
+  } catch (err) {
+    ACTIVE_ROOM_ADMISSIONS.delete(roomName);
+    jobCtx.shutdown?.('readiness_failed');
+    throw err;
+  }
 
   const measurementScope = deps.createSession
     ? 'OFFLINE_DETERMINISTIC_HARNESS'
@@ -316,7 +364,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   const session = deps.createSession
     ? deps.createSession({ ctx, lang, vad })
     : (() => {
-      sttInstance = buildSTT(lang, plugins, env, {
+      sttInstance = buildSTT(lang, plugins, effectiveEnv, {
         vad,
         sttMod: deps.sttMod,
         fakeSttOptions: deps.fakeSttOptions,
@@ -324,8 +372,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         sarvamSttDeps: deps.sarvamSttDeps,
         shouldSuppressAudioFrame,
       });
-      llmInstance = buildLLM(plugins, env, { fakeLlmOptions: deps.fakeLlmOptions });
-      ttsInstance = buildTTS(lang, plugins, env, {
+      llmInstance = buildLLM(plugins, effectiveEnv, { fakeLlmOptions: deps.fakeLlmOptions });
+      ttsInstance = buildTTS(lang, plugins, effectiveEnv, {
         onFirstFrame: ({ atMs }) => { latestTtsFirstFrameAtMs = atMs ?? nowMs(); },
         sarvamTtsOptions: deps.sarvamTtsOptions,
         sarvamTtsDeps: deps.sarvamTtsDeps,
@@ -601,6 +649,19 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       console.warn('[voice] Room cleanup failed');
     } finally {
       ACTIVE_ROOM_ADMISSIONS.delete(roomName);
+    }
+    if (readiness.liveBillable && !deps.budgetStatus && !deps.readiness) {
+      try {
+        const guard = openWorkerBudgetGuard(effectiveEnv);
+        try {
+          const estInr = usageTracker.snapshot()?.cost?.totalEstimatedAttemptInr ?? 0;
+          guard.settleSession(ctx.callSessionId, estInr, 'COMMITTED');
+        } finally {
+          guard.close();
+        }
+      } catch {
+        // Best-effort ledger settlement
+      }
     }
     telemetry.recordSessionCleanup(cleanupStart, nowMs());
     try {
