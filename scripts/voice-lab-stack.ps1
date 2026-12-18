@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('start', 'stop', 'status')]
-    [string]$Action
+    [string]$Action,
+
+    [ValidateSet('LOCAL_WEBRTC_FAKE_PROVIDERS', 'LIVE_PROVIDER_WEBRTC')]
+    [string]$RuntimeMode = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +33,15 @@ function Ensure-VoiceLabSecrets {
             }
         }
     }
+    $voiceEnvPath = Join-Path $root 'voice-service/.env'
+    $voiceSecrets = @{}
+    if (Test-Path $voiceEnvPath) {
+        Get-Content -LiteralPath $voiceEnvPath | ForEach-Object {
+            if ($_ -match '^\s*([A-Z0-9_]+)\s*=\s*(.*)$') {
+                $voiceSecrets[$Matches[1]] = $Matches[2].Trim().Trim('"').Trim("'")
+            }
+        }
+    }
     if (-not (Test-Path $labEnvFile)) {
         $lkKey = 'APInorthstarlocal'
         $lkSecret = New-RandomHexSecret 24
@@ -43,7 +55,13 @@ function Ensure-VoiceLabSecrets {
             "CALLING_EVIDENCE_SECRET=$evSecret",
             "CALLING_VOICE_LAB_ENABLED=true",
             "VOICE_LAB_ENABLED=true",
-            "VOICE_RUNTIME_MODE=LOCAL_WEBRTC_FAKE_PROVIDERS"
+            "VOICE_RUNTIME_MODE=LOCAL_WEBRTC_FAKE_PROVIDERS",
+            "VOICE_PROVIDER_PROFILE=SARVAM_ONLY",
+            "SARVAM_STT_MODEL=saaras:v4",
+            "SARVAM_STT_MODE=codemix",
+            "SARVAM_TTS_MODEL=bulbul:v4-flash",
+            "SARVAM_SPEAKER=simran_enhi_customer",
+            "LIVE_BUDGET_LIMIT_INR=0"
         ) | Set-Content -Path $labEnvFile -Encoding UTF8
     }
     $map = @{}
@@ -51,6 +69,14 @@ function Ensure-VoiceLabSecrets {
         if ($_ -match '^([A-Z0-9_]+)=(.*)$') {
             $map[$Matches[1]] = $Matches[2]
         }
+    }
+    foreach ($kv in $voiceSecrets.GetEnumerator()) {
+        if ($kv.Value -ne '') {
+            $map[$kv.Key] = $kv.Value
+        }
+    }
+    if ($RuntimeMode) {
+        $map['VOICE_RUNTIME_MODE'] = $RuntimeMode
     }
     if ($serverSecrets['CALLING_WEBHOOK_SECRET']) {
         $map['CALLING_WEBHOOK_SECRET'] = $serverSecrets['CALLING_WEBHOOK_SECRET']

@@ -95,7 +95,13 @@ public class CallingIntentPolicy {
             "हाँ ऑर्डर कन्फर्म कर दो", "हाँ जी ऑर्डर कन्फर्म कर दो", "जी हाँ ऑर्डर कन्फर्म कर दो",
             "ऑर्डर भेज दो", "ऑर्डर भेज दीजिए", "मेरा ऑर्डर कन्फर्म कर दो", "मेरा ऑर्डर कन्फर्म कर दीजिए",
             "हाँ मेरा ऑर्डर कन्फर्म कर दो", "ऑर्डर कन्फर्म कर दीजिए", "ऑर्डर कन्फर्म कर दो",
-            "मैं अपना ऑर्डर कन्फर्म करता हूँ", "मैं अपना ऑर्डर कन्फर्म करती हूँ");
+            "मैं अपना ऑर्डर कन्फर्म करता हूँ", "मैं अपना ऑर्डर कन्फर्म करती हूँ",
+            "हाँ order confirm कर दो", "हाँ जी order confirm कर दो", "जी हाँ order confirm कर दो",
+            "हाँ order confirm कर दीजिए", "हाँ जी order confirm कर दीजिए", "जी हाँ order confirm कर दीजिए",
+            "मेरा order confirm कर दो", "मेरा order confirm कर दीजिए",
+            "हाँ मेरा order confirm कर दो", "हाँ मेरा order confirm कर दीजिए",
+            "order confirm कर दो", "order confirm कर दीजिए",
+            "order भेज दो", "order भेज दीजिए", "हाँ order भेज दो", "हाँ जी order भेज दीजिए");
 
     private static final Set<String> CANCEL = Set.of(
             "cancel my order", "please cancel my order", "yes cancel my order",
@@ -103,7 +109,9 @@ public class CallingIntentPolicy {
             "order cancel kar do", "order cancel kar dijiye", "mera order cancel kar do",
             "mera order cancel kar dijiye", "please order cancel kar do", "order radd kar do",
             "ऑर्डर कैंसिल कर दो", "ऑर्डर कैंसिल कर दीजिए", "मेरा ऑर्डर कैंसिल कर दो",
-            "मेरा ऑर्डर कैंसिल कर दीजिए", "कृपया ऑर्डर रद्द कर दीजिए", "ऑर्डर रद्द कर दो");
+            "मेरा ऑर्डर कैंसिल कर दीजिए", "कृपया ऑर्डर रद्द कर दीजिए", "ऑर्डर रद्द कर दो",
+            "order cancel कर दो", "order cancel कर दीजिए", "मेरा order cancel कर दो",
+            "मेरा order cancel कर दीजिए", "order रद्द कर दो", "कृपया order cancel कर दीजिए");
 
     private static final Set<String> REJECT = Set.of(
             "i refuse delivery", "i did not place this order", "i didn't place this order", "i do not want this order",
@@ -117,7 +125,8 @@ public class CallingIntentPolicy {
             "my", "name", "is", "i", "am", "this", "speaking", "and", "the",
             "order", "reference", "ref", "number", "id",
             "mera", "naam", "hai", "main", "mai", "hoon", "hun", "hu", "bol", "raha", "rahi", "aur", "ka",
-            "नमस्ते", "हाँ", "जी", "माफ़", "कीजिए", "मेरा", "नाम", "है", "मैं", "हूँ", "बोल", "रहा", "रही", "और", "का", "ऑर्डर", "नंबर");
+            "नमस्ते", "हाँ", "जी", "माफ़", "कीजिए", "मेरा", "नाम", "है", "मैं", "हूँ", "बोल", "रहा", "रही", "और", "का", "ऑर्डर", "नंबर",
+            "यह", "ये", "रेफरेंस", "आईडी");
 
     private static final Pattern TOKEN_PUNCT = Pattern.compile("^[,.;:!।\"'()\\[\\]]+|[,.;:!।\"'()\\[\\]]+$");
     private static final Pattern NEGATED_CANCEL_EXEMPTION = Pattern.compile(

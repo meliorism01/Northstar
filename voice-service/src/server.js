@@ -1,3 +1,4 @@
+import { loadVoiceServiceEnvFile } from './lib/env-loader.js';
 import { dispatchMetadata } from '../profiles/northstar-cod-verify/agent.js';
 import http from 'node:http';
 import { homedir } from 'node:os';
@@ -9,6 +10,8 @@ import { normalizePhone, isIndianMobile } from './lib/phone.js';
 import { isDnd } from './lib/dnd.js';
 import { signPayload, verifySignature } from './lib/signature.js';
 import { createVoiceLabGatewayHandler } from './lib/voice-lab-gateway.js';
+
+loadVoiceServiceEnvFile();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROFILE = JSON.parse(

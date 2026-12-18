@@ -63,14 +63,16 @@ import org.springframework.stereotype.Service;
 public class VoiceLabService {
 
     static final SyntheticOrderFixture SYNTHETIC_FIXTURE = new SyntheticOrderFixture(
-            "Aarav Patel",
-            "ORD-LAB-1001",
-            "Northstar Apparel Lab",
-            "2x Cotton Kurta",
-            2,
+            "Rohan Verma",
+            "ORD-472951",
+            "Kaveri Crafts",
+            "Handwoven Cotton Kurta Set",
+            1,
             "1499.00",
             "INR",
-            "COD");
+            "COD",
+            "Unconfirmed",
+            "SYNTHETIC_IN_MEMORY_ONLY_ZERO_DB_WRITES");
 
     private static final Map<String, String> GREETING_BY_LANG = Map.of(
             "en-IN", "Hello, I am Northstar's automated assistant. This call may be recorded. Please share your full name followed by your order reference. Never share OTPs or payment details.",
@@ -150,7 +152,7 @@ public class VoiceLabService {
             ObjectMapper objectMapper,
             Environment environment,
             Clock clock,
-            @Value("${ordexa.calling.voice-lab.session-ttl-seconds:120}") int sessionTtlSeconds) {
+            @Value("${ordexa.calling.voice-lab.session-ttl-seconds:90}") int sessionTtlSeconds) {
         this.callingProperties = callingProperties;
         this.signatureVerifier = signatureVerifier;
         this.intentPolicy = intentPolicy;
@@ -358,9 +360,19 @@ public class VoiceLabService {
             }
 
             String lower = request.customerUtterance().toLowerCase(Locale.ROOT);
-            if (lower.contains("when will") || lower.contains("kab aayega") || lower.contains("कब आएगा")) {
+            if (lower.contains("when will") || lower.contains("delivery") || lower.contains("kab") || lower.contains("कब")) {
                 activeSession.turns.add(new Turn(
                         activeSession.turns.size(), "AGENT", DELIVERY_QA_BY_LANG.get(nextLang), nextLang, null, now));
+                return toStatusDto(activeSession);
+            }
+            if (lower.contains("how much") || lower.contains("amount") || lower.contains("kitne")
+                    || lower.contains("कितने") || lower.contains("what item") || lower.contains("kya order")) {
+                String itemAnswer = "en-IN".equals(nextLang)
+                        ? String.format("This cash-on-delivery order from %s is for %s, with %s %s payable on delivery and no extra discount changes available on this call. Would you like to confirm this order?",
+                                SYNTHETIC_FIXTURE.merchantName(), SYNTHETIC_FIXTURE.itemSummary(), SYNTHETIC_FIXTURE.currency(), SYNTHETIC_FIXTURE.totalAmount())
+                        : String.format("%s का यह कैश-ऑन-डिलीवरी ऑर्डर %s के लिए है, जिसमें डिलीवरी पर %s %s देय हैं और इस कॉल पर कोई अतिरिक्त छूट उपलब्ध नहीं है। क्या आप इस ऑर्डर को कन्फर्म करना चाहते हैं?",
+                                SYNTHETIC_FIXTURE.merchantName(), SYNTHETIC_FIXTURE.itemSummary(), SYNTHETIC_FIXTURE.currency(), SYNTHETIC_FIXTURE.totalAmount());
+                activeSession.turns.add(new Turn(activeSession.turns.size(), "AGENT", itemAnswer, nextLang, null, now));
                 return toStatusDto(activeSession);
             }
 

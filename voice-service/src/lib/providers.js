@@ -12,6 +12,16 @@
 import { randomUUID } from 'node:crypto';
 import { APIError, DEFAULT_API_CONNECT_OPTIONS, initializeLogger, llm, log, stt, tts } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
+import { classifySecretValue } from './env-loader.js';
+import {
+  DEFAULT_BULBUL_V3_SPEAKER,
+  DEFAULT_BULBUL_V4_SPEAKER,
+  DEFAULT_SARVAM_STT_MODEL,
+  DEFAULT_SARVAM_TTS_MODEL,
+  SarvamConfigurationError,
+  validateSarvamSttConfig,
+  validateSarvamTtsConfig,
+} from './sarvam-adapters.js';
 
 export function ensureLiveKitLogger(level = 'warn') {
   try {
@@ -28,6 +38,11 @@ export const VoiceRuntimeMode = Object.freeze({
   LOCAL_WEBRTC_FAKE_PROVIDERS: 'LOCAL_WEBRTC_FAKE_PROVIDERS',
   LIVE_PROVIDER_WEBRTC: 'LIVE_PROVIDER_WEBRTC',
   TELEPHONY_DISABLED: 'TELEPHONY_DISABLED',
+});
+
+export const VoiceProviderProfile = Object.freeze({
+  SARVAM_ONLY: 'SARVAM_ONLY',
+  SARVAM_OPENAI_HYBRID: 'SARVAM_OPENAI_HYBRID',
 });
 
 export class ProviderReadinessError extends Error {
@@ -52,68 +67,90 @@ export const PROVIDER_COMPATIBILITY_MATRIX = Object.freeze([
     status: 'IMPLEMENTED_AND_VERIFIED',
   }),
   Object.freeze({
-    stage: 'TurnDetection',
-    provider: 'livekit-turn-detector',
-    package: '@livekit/agents-plugin-livekit@1.2.6',
-    model: 'lk_end_of_utterance_multilingual',
+    stage: 'STT (Primary)',
+    provider: 'sarvam',
+    package: 'sarvam-adapters.js (Official WS v4)',
+    model: 'saaras:v4',
     streaming: true,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Multilingual semantic EOU (~500 MB HF weights disabled offline by default)',
-    billingUnit: 'Local CPU ONNX (disabled offline due to 15.73 GiB RAM constraint)',
-    status: 'IMPLEMENTED_BUT_UNVERIFIED',
+    hindiHinglishCodeSwitch: 'Native Indic + Indian-English + Hinglish (`mode: codemix`, 8 kHz & 16 kHz PCM16)',
+    billingUnit: 'Audio minutes — INR 0.49 / min (billed per second)',
+    status: 'IMPLEMENTED_READY_FOR_HUMAN_TEST',
   }),
   Object.freeze({
-    stage: 'STT',
+    stage: 'STT (Compat)',
     provider: 'sarvam',
-    package: '@livekit/agents-plugin-sarvam@1.2.6',
+    package: 'sarvam-adapters.js (Official WS v3)',
     model: 'saaras:v3',
     streaming: true,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Native Indic + Indian-English + Hinglish (`mode: codemix`, 22 languages)',
-    billingUnit: 'Audio seconds (INR 30 / hour = INR 0.008333 / sec)',
-    status: 'IMPLEMENTED_BUT_UNVERIFIED',
+    hindiHinglishCodeSwitch: 'Explicit compatibility mode (`SARVAM_STT_MODEL=saaras:v3`, `mode: codemix`)',
+    billingUnit: 'Audio minutes — INR 0.49 / min (billed per second)',
+    status: 'IMPLEMENTED_COMPATIBILITY_OPTION',
   }),
   Object.freeze({
-    stage: 'STT',
+    stage: 'STT (Alt)',
     provider: 'openai',
     package: '@livekit/agents-plugin-openai@1.2.6',
     model: 'gpt-4o-mini-transcribe / gpt-4o-transcribe',
     streaming: false,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Requires `stt.StreamAdapter` + Silero VAD; weaker Hinglish Romanization control than Saaras v3',
+    hindiHinglishCodeSwitch: 'Requires `stt.StreamAdapter` + Silero VAD',
     billingUnit: 'Audio minutes ($0.003–$0.006 / min)',
     status: 'IMPLEMENTED_BUT_UNVERIFIED',
   }),
   Object.freeze({
-    stage: 'LLM',
-    provider: 'northstar-fast-path + openai',
-    package: 'intent-recognizer.js + @livekit/agents-plugin-openai@1.2.6',
-    model: 'deterministic-tier1 + gpt-4o-mini',
+    stage: 'Intent (Primary)',
+    provider: 'northstar-deterministic',
+    package: 'intent-recognizer.js (SARVAM_ONLY profile)',
+    model: 'deterministic-tier1 (LLM disabled)',
     streaming: true,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Tier-1 handles >90% routine EN/HI/Hinglish turns (<1 ms); Tier-2 tool-only fallback (`maxCompletionTokens: 90`)',
+    hindiHinglishCodeSwitch: 'Deterministic EN/HI/Hinglish/Devanagari grammar; bounded clarify or human review on unknown speech',
+    billingUnit: 'Zero LLM API cost (OPENAI_API_KEY not required)',
+    status: 'IMPLEMENTED_AND_VERIFIED',
+  }),
+  Object.freeze({
+    stage: 'LLM (Optional)',
+    provider: 'openai',
+    package: '@livekit/agents-plugin-openai@1.2.6',
+    model: 'gpt-4o-mini',
+    streaming: true,
+    telephony8kHz: true,
+    hindiHinglishCodeSwitch: 'Optional Tier-2 tool-only fallback (`VOICE_PROVIDER_PROFILE=SARVAM_OPENAI_HYBRID`)',
     billingUnit: 'Input/output tokens ($0.15 / 1M in, $0.60 / 1M out)',
     status: 'IMPLEMENTED_BUT_UNVERIFIED',
   }),
   Object.freeze({
-    stage: 'TTS',
+    stage: 'TTS (Primary)',
     provider: 'sarvam',
-    package: '@livekit/agents-plugin-sarvam@1.2.6',
+    package: 'sarvam-adapters.js (Official WS v4-flash)',
+    model: 'bulbul:v4-flash',
+    streaming: true,
+    telephony8kHz: true,
+    hindiHinglishCodeSwitch: 'Low-latency `enhi` bilingual support personas (`simran_enhi_customer`, `ishita_enhi_customer`), linear16 WS',
+    billingUnit: 'Characters — INR 2.00 / 1,000 chars',
+    status: 'IMPLEMENTED_READY_FOR_HUMAN_TEST',
+  }),
+  Object.freeze({
+    stage: 'TTS (Compat)',
+    provider: 'sarvam',
+    package: 'sarvam-adapters.js (Official WS v3)',
     model: 'bulbul:v3',
     streaming: true,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Native Indian voices (`priya`, `neha`, `shubh`), natural Hindi/English & INR pronunciation, 8 kHz & 24 kHz',
-    billingUnit: 'Characters (INR 15 / 10,000 chars)',
-    status: 'IMPLEMENTED_BUT_UNVERIFIED',
+    hindiHinglishCodeSwitch: 'Explicit compatibility mode (`SARVAM_TTS_MODEL=bulbul:v3`, `priya` / `shubh`)',
+    billingUnit: 'Characters — INR 3.00 / 1,000 chars',
+    status: 'IMPLEMENTED_COMPATIBILITY_OPTION',
   }),
   Object.freeze({
-    stage: 'TTS',
+    stage: 'TTS (Alt)',
     provider: 'elevenlabs',
     package: '@livekit/agents-plugin-elevenlabs@1.2.6',
     model: 'eleven_turbo_v2_5',
     streaming: true,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Multilingual (`pcm_8000` / `pcm_24000`), higher per-character USD cost than Bulbul v3',
+    hindiHinglishCodeSwitch: 'Multilingual (`pcm_8000` / `pcm_24000`)',
     billingUnit: 'Characters (~$0.08 / 1,000 chars)',
     status: 'IMPLEMENTED_BUT_UNVERIFIED',
   }),
@@ -646,8 +683,38 @@ export class DeterministicStreamingTTS extends tts.TTS {
   }
 }
 
+export function resolveProviderProfile(env = process.env) {
+  const rawProfile = (env.VOICE_PROVIDER_PROFILE || '').trim().toUpperCase();
+  if (rawProfile && ![VoiceProviderProfile.SARVAM_ONLY, VoiceProviderProfile.SARVAM_OPENAI_HYBRID].includes(rawProfile)) {
+    throw new ProviderReadinessError(
+      'UNSUPPORTED_PROVIDER_PROFILE',
+      `Unsupported VOICE_PROVIDER_PROFILE "${rawProfile}". Supported: SARVAM_ONLY, SARVAM_OPENAI_HYBRID`,
+      { rawProfile },
+    );
+  }
+  if (rawProfile === VoiceProviderProfile.SARVAM_OPENAI_HYBRID) {
+    return { profile: VoiceProviderProfile.SARVAM_OPENAI_HYBRID, llmEnabled: true };
+  }
+  if (rawProfile === VoiceProviderProfile.SARVAM_ONLY) {
+    if (env.CALLING_LLM_ENABLED === 'true') {
+      throw new ProviderReadinessError(
+        'CONFLICTING_LLM_PROFILE',
+        'VOICE_PROVIDER_PROFILE=SARVAM_ONLY explicitly disables contextual LLM; set VOICE_PROVIDER_PROFILE=SARVAM_OPENAI_HYBRID to enable LLM.',
+      );
+    }
+    return { profile: VoiceProviderProfile.SARVAM_ONLY, llmEnabled: false };
+  }
+  // Default live profile in Phase 3C.1 is SARVAM_ONLY unless LLM is explicitly enabled
+  const llmExplicit = env.CALLING_LLM_ENABLED === 'true' ||
+    (env.LLM_PROVIDER && env.LLM_PROVIDER.trim().toLowerCase() === 'openai');
+  return {
+    profile: llmExplicit ? VoiceProviderProfile.SARVAM_OPENAI_HYBRID : VoiceProviderProfile.SARVAM_ONLY,
+    llmEnabled: Boolean(llmExplicit),
+  };
+}
+
 /**
- * Validates and resolves the active voice runtime mode without silent fallback.
+ * Validates and resolves the active voice runtime mode without silent fallback or model substitution.
  */
 export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = null) {
   const requestedMode = (env.VOICE_RUNTIME_MODE || 'LOCAL_WEBRTC_FAKE_PROVIDERS').trim().toUpperCase();
@@ -659,44 +726,161 @@ export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = n
     );
   }
   if (requestedMode === VoiceRuntimeMode.OFFLINE_DETERMINISTIC) {
+    const offlineLlmEnabled = env.CALLING_LLM_ENABLED !== 'false';
     return Object.freeze({
       mode: VoiceRuntimeMode.OFFLINE_DETERMINISTIC,
+      providerProfile: 'OFFLINE_DETERMINISTIC',
+      llmEnabled: offlineLlmEnabled,
       sttModelKey: 'fake:deterministic',
-      llmModelKey: 'fake:deterministic',
+      llmModelKey: offlineLlmEnabled ? 'fake:deterministic' : 'none:disabled',
       ttsModelKey: 'fake:deterministic',
+      selectedModels: Object.freeze({
+        profile: 'OFFLINE_DETERMINISTIC',
+        sttProvider: 'northstar-offline',
+        sttModel: 'fake:deterministic',
+        sttMode: 'deterministic',
+        sttSampleRate: 16000,
+        ttsProvider: 'northstar-offline',
+        ttsModel: 'fake:deterministic',
+        ttsSpeaker: 'none',
+        ttsSampleRate: 24000,
+        llmEnabled: offlineLlmEnabled,
+        llmModel: offlineLlmEnabled ? 'fake:deterministic' : 'none:disabled',
+      }),
       simulatedProviders: true,
       liveBillable: false,
     });
   }
   if (requestedMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS || requestedMode === 'FAKE') {
+    const fakeLlmEnabled = env.CALLING_LLM_ENABLED !== 'false';
     return Object.freeze({
       mode: VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS,
+      providerProfile: fakeLlmEnabled ? 'FAKE_HYBRID' : 'FAKE_NO_LLM',
+      llmEnabled: fakeLlmEnabled,
       sttModelKey: 'fake:deterministic',
-      llmModelKey: 'fake:deterministic',
+      llmModelKey: fakeLlmEnabled ? 'fake:deterministic' : 'none:disabled',
       ttsModelKey: 'fake:deterministic',
+      selectedModels: Object.freeze({
+        profile: fakeLlmEnabled ? 'FAKE_HYBRID' : 'FAKE_NO_LLM',
+        sttProvider: 'northstar-fake',
+        sttModel: 'fake:deterministic',
+        sttMode: 'energy-queued',
+        sttSampleRate: 24000,
+        ttsProvider: 'northstar-fake',
+        ttsModel: 'fake:deterministic',
+        ttsSpeaker: 'synthetic-harmonic',
+        ttsSampleRate: Number(env.FAKE_TTS_SAMPLE_RATE || 24000),
+        llmEnabled: fakeLlmEnabled,
+        llmModel: fakeLlmEnabled ? 'fake:deterministic' : 'none:disabled',
+      }),
       simulatedProviders: true,
       liveBillable: false,
     });
   }
   if (requestedMode === VoiceRuntimeMode.LIVE_PROVIDER_WEBRTC || requestedMode === 'LIVE') {
-    const sttProvider = (env.STT_PROVIDER || 'sarvam').toLowerCase();
-    const ttsProvider = (env.TTS_PROVIDER || 'sarvam').toLowerCase();
+    const { profile, llmEnabled } = resolveProviderProfile(env);
+    const sttProvider = (env.STT_PROVIDER || 'sarvam').trim().toLowerCase();
+    const ttsProvider = (env.TTS_PROVIDER || 'sarvam').trim().toLowerCase();
+
+    if (!['sarvam', 'openai'].includes(sttProvider)) {
+      throw new ProviderReadinessError('UNSUPPORTED_STT_PROVIDER', `Unsupported STT_PROVIDER "${sttProvider}"`, { sttProvider });
+    }
+    if (!['sarvam', 'elevenlabs'].includes(ttsProvider)) {
+      throw new ProviderReadinessError('UNSUPPORTED_TTS_PROVIDER', `Unsupported TTS_PROVIDER "${ttsProvider}"`, { ttsProvider });
+    }
+    if (profile === VoiceProviderProfile.SARVAM_ONLY && (sttProvider !== 'sarvam' || ttsProvider !== 'sarvam')) {
+      throw new ProviderReadinessError(
+        'INCOMPATIBLE_PROVIDER_PROFILE',
+        'SARVAM_ONLY profile requires STT_PROVIDER=sarvam and TTS_PROVIDER=sarvam.',
+        { profile, sttProvider, ttsProvider },
+      );
+    }
+
+    // Validate model & speaker compatibility BEFORE checking keys/budget so invalid model configs fail immediately without silent substitution
+    let sttModel = env.OPENAI_STT_MODEL || 'gpt-4o-mini-transcribe';
+    let sttMode = 'transcribe';
+    let sttSampleRate = Number(env.SARVAM_STT_SAMPLE_RATE || 16000);
+    if (sttProvider === 'sarvam') {
+      try {
+        const sttCfg = validateSarvamSttConfig({
+          apiKey: 'validation-only',
+          model: env.SARVAM_STT_MODEL || DEFAULT_SARVAM_STT_MODEL,
+          mode: env.SARVAM_STT_MODE || 'codemix',
+          sampleRate: sttSampleRate,
+        });
+        sttModel = sttCfg.model;
+        sttMode = sttCfg.mode;
+        sttSampleRate = sttCfg.sampleRate;
+      } catch (err) {
+        if (err instanceof SarvamConfigurationError) {
+          throw new ProviderReadinessError(err.code, err.message, err.details);
+        }
+        throw err;
+      }
+    } else if (!['gpt-4o-mini-transcribe', 'gpt-4o-transcribe'].includes(sttModel)) {
+      throw new ProviderReadinessError('UNSUPPORTED_STT_MODEL', `Unsupported OpenAI STT model "${sttModel}"`, { sttModel });
+    }
+
+    let ttsModel = env.ELEVENLABS_MODEL || 'eleven_turbo_v2_5';
+    let ttsSpeaker = env.ELEVENLABS_VOICE_ID || 'voice';
+    let ttsSampleRate = Number(env.SARVAM_SAMPLE_RATE || 24000);
+    if (ttsProvider === 'sarvam') {
+      const requestedTtsModel = env.SARVAM_TTS_MODEL || DEFAULT_SARVAM_TTS_MODEL;
+      const defaultSpk = requestedTtsModel === 'bulbul:v3' ? DEFAULT_BULBUL_V3_SPEAKER : DEFAULT_BULBUL_V4_SPEAKER;
+      try {
+        const ttsCfg = validateSarvamTtsConfig({
+          apiKey: 'validation-only',
+          model: requestedTtsModel,
+          speaker: env.SARVAM_SPEAKER || defaultSpk,
+          sampleRate: ttsSampleRate,
+        });
+        ttsModel = ttsCfg.model;
+        ttsSpeaker = ttsCfg.speaker;
+        ttsSampleRate = ttsCfg.sampleRate;
+      } catch (err) {
+        if (err instanceof SarvamConfigurationError) {
+          throw new ProviderReadinessError(err.code, err.message, err.details);
+        }
+        throw err;
+      }
+    }
+
+    const llmModel = llmEnabled ? (env.OPENAI_MODEL || 'gpt-4o-mini') : 'none:disabled';
+    if (llmEnabled && !['gpt-4o-mini', 'gpt-4o'].includes(llmModel)) {
+      throw new ProviderReadinessError('UNSUPPORTED_LLM_MODEL', `Unsupported OPENAI_MODEL "${llmModel}"`, { llmModel });
+    }
+
     const missingKeys = [];
-    if (sttProvider === 'sarvam' && !env.SARVAM_API_KEY) missingKeys.push('SARVAM_API_KEY');
-    if (sttProvider === 'openai' && !env.OPENAI_API_KEY) missingKeys.push('OPENAI_API_KEY');
-    if (!env.OPENAI_API_KEY) missingKeys.push('OPENAI_API_KEY');
-    if (ttsProvider === 'sarvam' && !env.SARVAM_API_KEY && !missingKeys.includes('SARVAM_API_KEY')) {
-      missingKeys.push('SARVAM_API_KEY');
+    const placeholderKeys = [];
+    const checkKey = (name, minLength = 1) => {
+      const res = classifySecretValue(env[name], { minLength });
+      if (!res.present) missingKeys.push(name);
+      else if (res.placeholderDetected || !res.valid) placeholderKeys.push(name);
+    };
+
+    if (sttProvider === 'sarvam' || ttsProvider === 'sarvam') {
+      checkKey('SARVAM_API_KEY', 1);
     }
-    if (ttsProvider === 'elevenlabs' && (!env.ELEVENLABS_API_KEY || !env.ELEVENLABS_VOICE_ID)) {
-      if (!env.ELEVENLABS_API_KEY) missingKeys.push('ELEVENLABS_API_KEY');
-      if (!env.ELEVENLABS_VOICE_ID) missingKeys.push('ELEVENLABS_VOICE_ID');
+    if (sttProvider === 'openai' || llmEnabled) {
+      checkKey('OPENAI_API_KEY', 1);
     }
+    if (ttsProvider === 'elevenlabs') {
+      checkKey('ELEVENLABS_API_KEY', 1);
+      checkKey('ELEVENLABS_VOICE_ID', 1);
+    }
+
     if (missingKeys.length > 0) {
       throw new ProviderReadinessError(
         'MISSING_PROVIDER_CREDENTIALS',
-        `LIVE_PROVIDER_WEBRTC cannot start; missing required credentials: ${missingKeys.join(', ')}`,
-        { missingKeys },
+        `LIVE_PROVIDER_WEBRTC (${profile}) cannot start; missing required credentials: ${missingKeys.join(', ')}`,
+        { missingKeys, profile },
+      );
+    }
+    if (placeholderKeys.length > 0) {
+      throw new ProviderReadinessError(
+        'INVALID_PROVIDER_CREDENTIALS',
+        `LIVE_PROVIDER_WEBRTC (${profile}) rejected placeholder or malformed credentials: ${placeholderKeys.join(', ')}`,
+        { placeholderKeys, profile },
       );
     }
     if (!budgetStatus || budgetStatus.emergencyShutdown) {
@@ -709,18 +893,38 @@ export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = n
       throw new ProviderReadinessError(
         'LIVE_SPEND_NOT_AUTHORIZED',
         'LIVE_PROVIDER_WEBRTC requires an explicit authorized spending allowance (currently INR 0.00). Refusing silent fallback to fake mode.',
-        { cumulativeSpendingLimitInr: 0 },
+        { cumulativeSpendingLimitInr: 0, profile },
       );
     }
+    if ((budgetStatus.limits?.maxAuthorizedAttempts ?? 0) > 0 &&
+        (budgetStatus.totalAttemptsUsed ?? 0) >= budgetStatus.limits.maxAuthorizedAttempts) {
+      throw new ProviderReadinessError(
+        'MAX_AUTHORIZED_ATTEMPTS_REACHED',
+        `All authorized live test attempts (${budgetStatus.limits.maxAuthorizedAttempts}) have been used.`,
+        { maxAuthorizedAttempts: budgetStatus.limits.maxAuthorizedAttempts },
+      );
+    }
+
     return Object.freeze({
       mode: VoiceRuntimeMode.LIVE_PROVIDER_WEBRTC,
-      sttModelKey: sttProvider === 'openai'
-        ? `openai:${env.OPENAI_STT_MODEL || 'gpt-4o-mini-transcribe'}`
-        : 'sarvam:saaras:v3',
-      llmModelKey: `openai:${env.OPENAI_MODEL || 'gpt-4o-mini'}`,
-      ttsModelKey: ttsProvider === 'elevenlabs'
-        ? `elevenlabs:${env.ELEVENLABS_MODEL || 'eleven_turbo_v2_5'}`
-        : 'sarvam:bulbul:v3',
+      providerProfile: profile,
+      llmEnabled,
+      sttModelKey: sttProvider === 'openai' ? `openai:${sttModel}` : `sarvam:${sttModel}`,
+      llmModelKey: llmEnabled ? `openai:${llmModel}` : 'none:disabled',
+      ttsModelKey: ttsProvider === 'elevenlabs' ? `elevenlabs:${ttsModel}` : `sarvam:${ttsModel}`,
+      selectedModels: Object.freeze({
+        profile,
+        sttProvider,
+        sttModel,
+        sttMode,
+        sttSampleRate,
+        ttsProvider,
+        ttsModel,
+        ttsSpeaker,
+        ttsSampleRate,
+        llmEnabled,
+        llmModel,
+      }),
       simulatedProviders: false,
       liveBillable: true,
     });

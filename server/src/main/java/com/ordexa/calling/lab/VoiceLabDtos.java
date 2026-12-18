@@ -30,8 +30,23 @@ public final class VoiceLabDtos {
             int totalItemUnits,
             String totalAmount,
             String currency,
-            String paymentMethod
-    ) {}
+            String paymentMethod,
+            String deliveryDate,
+            String isolationScope
+    ) {
+        public SyntheticOrderFixture(
+                String buyerName,
+                String orderReference,
+                String merchantName,
+                String itemSummary,
+                int totalItemUnits,
+                String totalAmount,
+                String currency,
+                String paymentMethod) {
+            this(buyerName, orderReference, merchantName, itemSummary, totalItemUnits,
+                    totalAmount, currency, paymentMethod, "Unconfirmed", "SYNTHETIC_IN_MEMORY_ONLY_ZERO_DB_WRITES");
+        }
+    }
 
     public record StartLabSessionRequest(
             @NotNull LabMode mode,

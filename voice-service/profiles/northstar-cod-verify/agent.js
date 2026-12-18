@@ -13,6 +13,7 @@ import {
   ActionType,
   detectLanguagePreference,
   IntentLabel,
+  isLikelyAgentEcho,
   isOpposingClaim,
   normalizeUtterance,
   recognizeFastPathIntent,
@@ -348,9 +349,12 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     maxQuestions = 3,
     maxTotalTurns = 16,
     retainCustomerLanguage = false,
+    llmEnabled = true,
+    echoGuardWindowMs = 800,
   } = options;
 
   const sessionCtx = createConversationContext(ctx, nowMs);
+  sessionCtx.counters.echoIgnored = 0;
   const turns = [];
   const startWallMs = Date.now();
   let listening = false;
@@ -358,6 +362,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
   let queuedPrompt = { kind: 'GREETING_IDENTITY', reason: 'INITIAL_GREETING' };
   let pendingFastPath = null;
   let activeAgentSpeech = null;
+  let recentAgentPlayback = { text: '', endedAtMs: -Infinity, speaking: false };
 
   function commitAgentTurn(kind, text, lang) {
     append('AGENT', text, lang);
@@ -585,6 +590,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       activeAgentSpeech = currentSpeechSpec;
       sessionCtx.interruptionState.agentSpeaking = true;
       sessionCtx.interruptionState.interrupted = false;
+      recentAgentPlayback = { text, endedAtMs: -Infinity, speaking: true };
 
       let playoutCompleted = true;
       try {
@@ -592,6 +598,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         if (res === false) playoutCompleted = false;
       } finally {
         sessionCtx.interruptionState.agentSpeaking = false;
+        recentAgentPlayback = { text, endedAtMs: nowMs(), speaking: false };
         if (activeAgentSpeech === currentSpeechSpec) {
           activeAgentSpeech = null;
         }
@@ -631,6 +638,14 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
           (eventAtMs - sessionCtx.turnDedup.lastAcceptedAtMs) <= duplicateWindowMs) {
         sessionCtx.counters.duplicateOrFragmentIgnored++;
         return 'DUPLICATE_IGNORED';
+      }
+
+      // Prevent the agent's own TTS prompt bleeding into the caller microphone from triggering customer speech
+      if (typeof text === 'string' && recentAgentPlayback.text &&
+          (recentAgentPlayback.speaking || (eventAtMs - recentAgentPlayback.endedAtMs) <= echoGuardWindowMs) &&
+          isLikelyAgentEcho(text, recentAgentPlayback.text)) {
+        sessionCtx.counters.echoIgnored++;
+        return 'ECHO_IGNORED';
       }
 
       if (!listening || typeof text !== 'string' || !text.trim() || text.length > 500) {
@@ -783,6 +798,33 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         return 'CLASSIFY';
       }
 
+      // Explicit Sarvam-only / LLM-disabled profile: never invoke an LLM or convert unknown speech into confirmation.
+      // Use bounded clarification first, then route safely to UNCERTAIN (human review).
+      if (!llmEnabled) {
+        sessionCtx.counters.fastPathDecisions++;
+        sessionCtx.latestCustomerIntent = {
+          label: preliminary.label,
+          source: 'DETERMINISTIC_NO_LLM',
+          confidence: validConf ?? null,
+          turnEpoch,
+        };
+        if (sessionCtx.clarificationAttempts < maxClarifications && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.clarificationAttempts++;
+          transitionState(sessionCtx, ConversationState.CLARIFICATION, 'UNCERTAIN_NO_LLM_CLARIFY', nowMs);
+          sessionCtx.currentObjective = DialogueObjective.RESOLVE_CLARIFICATION;
+          queuedPrompt = { kind: 'CLARIFY_INTENT', reason: 'UNCERTAIN_NO_LLM' };
+          pendingFastPath = null;
+          return 'CLARIFY_INTENT';
+        }
+        pendingFastPath = {
+          outcome: 'UNCERTAIN',
+          args: {},
+          recognitionSource: 'SYSTEM',
+          expectedEpoch: turnEpoch,
+        };
+        return 'CLASSIFY';
+      }
+
       sessionCtx.counters.llmInvocations++;
       pendingFastPath = null;
       return 'CLASSIFY';
@@ -891,7 +933,7 @@ export function verificationAgent(
   tool,
   dialogue,
   speak,
-  { classifyTimeoutMs = 0, onClassifyArm, fastPath = false } = {}
+  { classifyTimeoutMs = 0, onClassifyArm, fastPath = false, llmEnabled = true } = {}
 ) {
   class VerificationAgent extends voice.Agent {
     async onUserTurnCompleted(_chatCtx, message) {
@@ -903,7 +945,7 @@ export function verificationAgent(
         receivedAtMs: message.receivedAtMs,
       });
       if (stage === 'CLOSED' || stage === 'INTERIM_IGNORED' ||
-          stage === 'DUPLICATE_IGNORED' || stage === 'FRAGMENT_IGNORED') {
+          stage === 'DUPLICATE_IGNORED' || stage === 'FRAGMENT_IGNORED' || stage === 'ECHO_IGNORED') {
         throw new voice.StopResponse();
       }
       if (stage === 'VOICEMAIL' || VOICEMAIL_PATTERNS.some(pattern => pattern.test(text))) {
@@ -913,7 +955,7 @@ export function verificationAgent(
       } else if (stage === 'UNCERTAIN') {
         await dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
       } else {
-        if (fastPath) {
+        if (fastPath || !llmEnabled) {
           const decision = dialogue.consumeFastPathDecision?.();
           if (decision) {
             await dialogue.propose(decision.outcome, decision.args, {
@@ -922,6 +964,13 @@ export function verificationAgent(
             });
             throw new voice.StopResponse();
           }
+        }
+        if (!llmEnabled) {
+          await dialogue.propose('UNCERTAIN', {}, {
+            recognitionSource: 'SYSTEM',
+            expectedEpoch: dialogue.currentEpoch?.(),
+          });
+          throw new voice.StopResponse();
         }
         const armedEpoch = dialogue.currentEpoch?.();
         dialogue.telemetry?.markLlmRequested?.(armedEpoch);
@@ -940,6 +989,7 @@ export function verificationAgent(
     }
 
     async llmNode(chatCtx, toolCtx, settings) {
+      if (!llmEnabled) return null;
       const epoch = dialogue.currentEpoch?.();
       return proposalStream(
         await super.llmNode(chatCtx, toolCtx, settings),

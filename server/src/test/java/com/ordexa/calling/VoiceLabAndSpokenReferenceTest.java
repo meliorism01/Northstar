@@ -215,6 +215,31 @@ class VoiceLabAndSpokenReferenceTest {
             assertEquals(RECIPIENT_UNVERIFIED, d.reason());
         }
 
+        // Sarvam saaras:v4 `mode: codemix` mixed Devanagari + English confirmations and cancellations
+        for (String codemixConfirm : List.of(
+                "हाँ, order confirm कर दो।",
+                "हाँ जी, order confirm कर दीजिए।",
+                "मेरा order confirm कर दो।",
+                "order भेज दो।")) {
+            List<Turn> cmTurns = List.of(
+                    new Turn(0, "AGENT", greetingEn, "en-IN", null, start.plusSeconds(1)),
+                    new Turn(1, "CUSTOMER", "मेरा नाम Rohan Verma है और ऑर्डर रेफरेंस ORD-472951 है", "en-IN", null, start.plusSeconds(4)),
+                    new Turn(2, "AGENT", codEn, "en-IN", null, start.plusSeconds(7)),
+                    new Turn(3, "CUSTOMER", codemixConfirm, "en-IN", null, start.plusSeconds(10)));
+            OutcomeDecision cmDecision = policy.evaluate(
+                    sampleProposal(cmTurns, Intent.CONFIRMED, start.plusSeconds(12)),
+                    "Rohan Verma", "ORD-472951", "en-IN", start, true);
+            assertEquals(AUTHORIZED, cmDecision.decision(), "Expected AUTHORIZED for codemix: " + codemixConfirm);
+        }
+        List<Turn> cmCancelTurns = List.of(
+                new Turn(0, "AGENT", greetingEn, "en-IN", null, start.plusSeconds(1)),
+                new Turn(1, "CUSTOMER", "Rohan Verma ORD-472951", "en-IN", null, start.plusSeconds(4)),
+                new Turn(2, "AGENT", codEn, "en-IN", null, start.plusSeconds(7)),
+                new Turn(3, "CUSTOMER", "मेरा order cancel कर दो।", "en-IN", null, start.plusSeconds(10)));
+        assertEquals(CANCELLATION_NEEDS_ASSURANCE, policy.evaluate(
+                sampleProposal(cmCancelTurns, Intent.CANCELLATION_REQUESTED, start.plusSeconds(12)),
+                "Rohan Verma", "ORD-472951", "en-IN", start, true).reason());
+
         List<Turn> leakedByAgent = List.of(
                 new Turn(0, "AGENT", greetingEn + " ORD 1001", "en-IN", null, start.plusSeconds(1)),
                 new Turn(1, "CUSTOMER", "Aarav Patel ORD-1001", "en-IN", new BigDecimal("0.98"), start.plusSeconds(4)));
@@ -365,14 +390,20 @@ class VoiceLabAndSpokenReferenceTest {
             // Partial ID prompts clarification, then spoken ID verifies, Q&A answers, cancel routes to review
             LabSessionStatusDto idRetry = controller.submitOfflineTurn(
                     offlineStart.sessionId(),
-                    new OfflineTurnRequest("Only Aarav", null)).getBody().data();
+                    new OfflineTurnRequest("Only Rohan", null)).getBody().data();
             assertFalse(idRetry.recipientVerified());
             assertEquals("ACTIVE", idRetry.status());
 
             LabSessionStatusDto afterId = controller.submitOfflineTurn(
                     offlineStart.sessionId(),
-                    new OfflineTurnRequest("Aarav Patel O R D dash L A B dash one zero zero one", "en-IN")).getBody().data();
+                    new OfflineTurnRequest("Rohan Verma O R D dash four seven two nine five one", "en-IN")).getBody().data();
             assertTrue(afterId.recipientVerified());
+            assertEquals("Unconfirmed", afterId.syntheticFixture().deliveryDate());
+
+            LabSessionStatusDto afterAmountQ = controller.submitOfflineTurn(
+                    offlineStart.sessionId(),
+                    new OfflineTurnRequest("How much is the total amount?", "en-IN")).getBody().data();
+            assertEquals("ACTIVE", afterAmountQ.status());
 
             LabSessionStatusDto afterQ = controller.submitOfflineTurn(
                     offlineStart.sessionId(),
@@ -411,7 +442,8 @@ class VoiceLabAndSpokenReferenceTest {
             // Hindi address-change & callback offline flows
             StartLabSessionResponse hiAddr = controller.startSession(
                     new StartLabSessionRequest(LabMode.OFFLINE_DETERMINISTIC, "hi-IN", null)).getBody().data();
-            controller.submitOfflineTurn(hiAddr.sessionId(), new OfflineTurnRequest("Aarav Patel ORD-LAB-1001", "hi-IN"));
+            controller.submitOfflineTurn(hiAddr.sessionId(), new OfflineTurnRequest("Rohan Verma ORD-472951", "hi-IN"));
+            controller.submitOfflineTurn(hiAddr.sessionId(), new OfflineTurnRequest("यह ऑर्डर कितने का है?", "hi-IN"));
             controller.submitOfflineTurn(hiAddr.sessionId(), new OfflineTurnRequest("मेरा ऑर्डर कब आएगा?", "hi-IN"));
             LabSessionStatusDto addrDone = controller.submitOfflineTurn(
                     hiAddr.sessionId(), new OfflineTurnRequest("मुझे पता बदलना है", "hi-IN")).getBody().data();
@@ -419,7 +451,7 @@ class VoiceLabAndSpokenReferenceTest {
 
             StartLabSessionResponse hiCb = controller.startSession(
                     new StartLabSessionRequest(LabMode.OFFLINE_DETERMINISTIC, "hi-IN", null)).getBody().data();
-            controller.submitOfflineTurn(hiCb.sessionId(), new OfflineTurnRequest("Aarav Patel ORD-LAB-1001", "hi-IN"));
+            controller.submitOfflineTurn(hiCb.sessionId(), new OfflineTurnRequest("Rohan Verma ORD-472951", "hi-IN"));
             LabSessionStatusDto cbDone = controller.submitOfflineTurn(
                     hiCb.sessionId(), new OfflineTurnRequest("अभी नहीं शाम को कॉल करना", "hi-IN")).getBody().data();
             assertEquals(CALLBACK_PREFERENCE, cbDone.finalDecision().reason());
@@ -431,7 +463,7 @@ class VoiceLabAndSpokenReferenceTest {
                     "Cancel mat karna.")) {
                 StartLabSessionResponse s = controller.startSession(
                         new StartLabSessionRequest(LabMode.OFFLINE_DETERMINISTIC, "en-IN", null)).getBody().data();
-                controller.submitOfflineTurn(s.sessionId(), new OfflineTurnRequest("Aarav Patel ORD-LAB-1001", "  "));
+                controller.submitOfflineTurn(s.sessionId(), new OfflineTurnRequest("Rohan Verma ORD-472951", "  "));
                 controller.submitOfflineTurn(s.sessionId(), new OfflineTurnRequest("Order kab aayega?", "en-IN"));
                 LabSessionStatusDto clarified = controller.submitOfflineTurn(
                         s.sessionId(), new OfflineTurnRequest(negCancel, "en-IN")).getBody().data();
@@ -444,14 +476,14 @@ class VoiceLabAndSpokenReferenceTest {
             for (String cbUtterance : List.of("Please call back tomorrow", "Call me later", "Abhi nahi shaam ko phone karna")) {
                 StartLabSessionResponse s = controller.startSession(
                         new StartLabSessionRequest(LabMode.OFFLINE_DETERMINISTIC, "en-IN", null)).getBody().data();
-                controller.submitOfflineTurn(s.sessionId(), new OfflineTurnRequest("Aarav Patel ORD-LAB-1001", "en-IN"));
+                controller.submitOfflineTurn(s.sessionId(), new OfflineTurnRequest("Rohan Verma ORD-472951", "en-IN"));
                 assertEquals(CALLBACK_PREFERENCE, controller.submitOfflineTurn(
                         s.sessionId(), new OfflineTurnRequest(cbUtterance, "en-IN")).getBody().data().finalDecision().reason());
             }
 
             StartLabSessionResponse pataSession = controller.startSession(
                     new StartLabSessionRequest(LabMode.OFFLINE_DETERMINISTIC, "en-IN", null)).getBody().data();
-            controller.submitOfflineTurn(pataSession.sessionId(), new OfflineTurnRequest("Aarav Patel ORD-LAB-1001", "en-IN"));
+            controller.submitOfflineTurn(pataSession.sessionId(), new OfflineTurnRequest("Rohan Verma ORD-472951", "en-IN"));
             assertEquals(ADDRESS_REVIEW, controller.submitOfflineTurn(
                     pataSession.sessionId(), new OfflineTurnRequest("Mera pata change karna hai", "en-IN")).getBody().data().finalDecision().reason());
             controller.stopSession(UUID.randomUUID()); // non-matching session ID no-op
@@ -488,7 +520,7 @@ class VoiceLabAndSpokenReferenceTest {
 
             OffsetDateTime t0 = OffsetDateTime.now(clock);
             String greetingEn = "Hello, I am Northstar's automated assistant. This call may be recorded. Please share your full name followed by your order reference. Never share OTPs or payment details.";
-            String codEn = "Thank you. Your cash-on-delivery order from Northstar Apparel Lab for 2x Cotton Kurta totals INR 1499.00. Would you like to confirm this order for cash on delivery?";
+            String codEn = "Thank you. Your cash-on-delivery order from Kaveri Crafts for Handwoven Cotton Kurta Set totals INR 1499.00. Would you like to confirm this order for cash on delivery?";
             UUID activeOrderId = extractActiveOrderId(labService);
             long epochSec = clock.instant().getEpochSecond();
 
@@ -529,7 +561,7 @@ class VoiceLabAndSpokenReferenceTest {
                     "VOICE_SERVICE", "default", "LIVE", webrtcSession.participantIdentity(), webrtcSession.roomName(),
                     t0.plusSeconds(3), List.of(
                             new Turn(0, "AGENT", greetingEn, "en-IN", null, t0.plusSeconds(1)),
-                            new Turn(1, "CUSTOMER", "Aarav Patel ORD-LAB-1001", "en-IN", new BigDecimal("0.99"), t0.plusSeconds(2))));
+                            new Turn(1, "CUSTOMER", "Rohan Verma ORD-472951", "en-IN", new BigDecimal("0.99"), t0.plusSeconds(2))));
             String ctxJson = mapper.writeValueAsString(ctxReq);
 
             RecipientContextResponse unattestedCtx = webhookController.verifyRecipientContext(
@@ -546,7 +578,7 @@ class VoiceLabAndSpokenReferenceTest {
                     WebhookSignatureVerifier.computeSignatureWithSecret(EV_SECRET, epochSec, ctxJson),
                     ctxJson).getBody().data();
             assertTrue(attestedCtx.verified());
-            assertEquals("2x Cotton Kurta", attestedCtx.orderContext().itemSummary());
+            assertEquals("Handwoven Cotton Kurta Set", attestedCtx.orderContext().itemSummary());
 
             OutcomeProposal labProposal = new OutcomeProposal(
                     "evt-lab-confirm-1", "CALL_COMPLETED", webrtcSession.sessionId(), webrtcSession.callAttemptId(),
@@ -554,7 +586,7 @@ class VoiceLabAndSpokenReferenceTest {
                     null, null, null, null, null,
                     List.of(
                             new Turn(0, "AGENT", greetingEn, "en-IN", null, t0.plusSeconds(1)),
-                            new Turn(1, "CUSTOMER", "Aarav Patel ORD-LAB-1001", "en-IN", new BigDecimal("0.99"), t0.plusSeconds(2)),
+                            new Turn(1, "CUSTOMER", "Rohan Verma ORD-472951", "en-IN", new BigDecimal("0.99"), t0.plusSeconds(2)),
                             new Turn(2, "AGENT", codEn, "en-IN", null, t0.plusSeconds(5)),
                             new Turn(3, "CUSTOMER", "Yes, confirm my order.", "en-IN", new BigDecimal("0.99"), t0.plusSeconds(7))),
                     2, merchantId, activeOrderId, "VOICE_SERVICE", "default", "LIVE", t0.plusSeconds(8), null);

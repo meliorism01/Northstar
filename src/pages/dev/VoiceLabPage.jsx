@@ -51,16 +51,28 @@ const MODE_OPTIONS = [
   },
 ];
 
+const SESSION_DIAG_STORAGE_KEY = 'northstar.voiceLab.lastDiagnostics.v1';
+
 const QUICK_UTTERANCES = [
-  { label: 'Verify Identity (Compact)', text: 'Aarav Patel ORD-LAB-1001', lang: 'en-IN' },
-  { label: 'Verify Identity (Spoken Digits)', text: 'My name is Aarav Patel order reference O R D dash L A B dash one zero zero one', lang: 'en-IN' },
-  { label: 'Ask Delivery Timing (Hinglish)', text: 'Pehle batao order kab aayega?', lang: 'hi-IN' },
-  { label: 'Ask Order Amount', text: 'How much do I have to pay for this order?', lang: 'en-IN' },
+  { label: 'Verify Identity (Compact)', text: 'Rohan Verma ORD-472951', lang: 'en-IN' },
+  { label: 'Verify Identity (Spoken Digits)', text: 'My name is Rohan Verma order reference O R D dash four seven two nine five one', lang: 'en-IN' },
+  { label: 'Ask Product Amount (Hinglish)', text: 'Pehle batao order kitne ka hai?', lang: 'hi-IN' },
+  { label: 'Ask Delivery Timing (Hinglish)', text: 'Order kab tak aayega?', lang: 'hi-IN' },
   { label: 'Negate Cancellation', text: 'Nahi, cancel mat karna.', lang: 'hi-IN' },
-  { label: 'Confirm Order (Hindi)', text: 'Haan, order confirm kar do.', lang: 'hi-IN' },
+  { label: 'Confirm Order (Hinglish)', text: 'Haan, order confirm kar do.', lang: 'hi-IN' },
   { label: 'Confirm Order (English)', text: 'Yes, confirm my order.', lang: 'en-IN' },
   { label: 'Request Callback (Evening)', text: 'Abhi nahi, shaam ko phone karna.', lang: 'hi-IN' },
-  { label: 'Wrong Recipient', text: 'Main Aarav nahi hoon, wrong number.', lang: 'hi-IN' },
+  { label: 'Wrong Recipient', text: 'Main Rohan nahi hoon, wrong number.', lang: 'hi-IN' },
+];
+
+const HUMAN_TEST_SCRIPT_STEPS = [
+  '1. Automated disclosure: Listen as the agent identifies itself as Northstar’s automated assistant without revealing order details.',
+  '2. Recipient verification: Say "Mera naam Rohan Verma hai, order reference O R D four seven two nine five one."',
+  '3. Product amount question: Ask "Pehle batao yeh order kitne ka hai?" — agent states Kaveri Crafts, Handwoven Cotton Kurta Set, INR 1499.00.',
+  '4. Delivery timing question: Ask "Aur order kab tak aayega?" — agent states exact delivery date cannot be promised on the call.',
+  '5. Mid-speech interruption (barge-in): Speak while the agent is mid-sentence — playback cancels within <200 ms and listens.',
+  '6. Hinglish confirmation: Say "Haan, order confirm kar do." (or "Yes, confirm my order.").',
+  '7. Truthful closing & cleanup: Listen to the confirmed closing response and verify automatic room/session cleanup.',
 ];
 
 function isDevLabAllowedInFrontend() {
@@ -107,9 +119,18 @@ export function VoiceLabPage() {
   const [activeSession, setActiveSession] = useState(null);
   const [workerState, setWorkerState] = useState(null);
   const [backendSessionDto, setBackendSessionDto] = useState(null);
-  const [utteranceText, setUtteranceText] = useState('Aarav Patel ORD-LAB-1001');
+  const [utteranceText, setUtteranceText] = useState('Rohan Verma ORD-472951');
   const [inputEnergy, setInputEnergy] = useState(0);
   const [outputEnergy, setOutputEnergy] = useState(0);
+  const [micTrackSettings, setMicTrackSettings] = useState(null);
+  const [restoredDiagnostics, setRestoredDiagnostics] = useState(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_DIAG_STORAGE_KEY) : null;
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
   const [webrtcStats, setWebrtcStats] = useState({
     packetsReceived: 0,
     bytesReceived: 0,
@@ -395,18 +416,41 @@ export function VoiceLabPage() {
       let outboundMediaTrack = null;
       if (inputSource === 'microphone') {
         try {
+          const baseAudioConstraints = {
+            echoCancellation: { ideal: true },
+            noiseSuppression: { ideal: true },
+            autoGainControl: { ideal: true },
+            channelCount: { ideal: 1 },
+            sampleRate: { ideal: 16000 },
+          };
           const micStream = await navigator.mediaDevices.getUserMedia({
             audio: selectedMicId && selectedMicId !== 'default'
-              ? { deviceId: { exact: selectedMicId }, echoCancellation: true, noiseSuppression: true }
-              : { echoCancellation: true, noiseSuppression: true },
+              ? { deviceId: { exact: selectedMicId }, ...baseAudioConstraints }
+              : baseAudioConstraints,
           });
           setMicPermission('granted');
           outboundMediaTrack = micStream.getAudioTracks()[0];
+          const s = outboundMediaTrack.getSettings?.() || {};
+          setMicTrackSettings({
+            sampleRate: s.sampleRate || null,
+            channelCount: s.channelCount || 1,
+            echoCancellation: s.echoCancellation ?? true,
+            noiseSuppression: s.noiseSuppression ?? true,
+            autoGainControl: s.autoGainControl ?? true,
+          });
         } catch {
           setMicPermission('denied');
           throw new Error('Microphone capture failed or permission denied.');
         }
       } else {
+        setMicTrackSettings({
+          sampleRate: 24000,
+          channelCount: 1,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          synthetic: true,
+        });
         const dest = audioCtx.createMediaStreamDestination();
         synthDestRef.current = dest;
         // Keep a silent bias node attached so the WebRTC RTP stream stays live continuously
@@ -592,13 +636,23 @@ export function VoiceLabPage() {
     selectedMode,
     connectionState,
     micPermission,
+    micTrackSettings,
     audioEnabled,
     activeSession,
     webrtcStats,
     workerState,
     backendSessionDto,
     gatewayReadiness: envStatus?.gatewayReadiness || null,
-  }), [selectedMode, connectionState, micPermission, audioEnabled, activeSession, webrtcStats, workerState, backendSessionDto, envStatus]);
+  }), [selectedMode, connectionState, micPermission, micTrackSettings, audioEnabled, activeSession, webrtcStats, workerState, backendSessionDto, envStatus]);
+
+  useEffect(() => {
+    if (!frontendAllowed || typeof window === 'undefined') return;
+    if (activeSession || workerState || backendSessionDto) {
+      try {
+        window.sessionStorage.setItem(SESSION_DIAG_STORAGE_KEY, JSON.stringify(sanitizedDiagnostics));
+      } catch { /* ignore storage quota */ }
+    }
+  }, [frontendAllowed, activeSession, workerState, backendSessionDto, sanitizedDiagnostics]);
 
   useEffect(() => {
     if (frontendAllowed && typeof window !== 'undefined') {
@@ -647,10 +701,28 @@ export function VoiceLabPage() {
   const recognizedIntent = workerState?.recognizedIntent || 'NONE';
   const routingSource = workerState?.routingSource || (selectedMode === 'OFFLINE_DETERMINISTIC' ? 'SPRING_INTENT_POLICY' : 'IDLE');
   const interruptionCount = workerState?.interruptionCount ?? 0;
+  const recipientVerifDisplay = workerState?.recipientVerificationStatus ||
+    (backendSessionDto?.recipientVerified ? 'BACKEND_VERIFIED' : 'UNVERIFIED');
+  const terminationReasonDisplay = workerState?.terminationReason ||
+    (backendSessionDto?.status === 'COMPLETED' ? 'OFFLINE_COMPLETED' : 'NONE');
+  const selectedModels = workerState?.selectedModels || envStatus?.gatewayReadiness?.configuredLiveModels || null;
+  const fixture = envStatus?.syntheticFixture || activeSession?.syntheticFixture || {
+    buyerName: 'Rohan Verma',
+    merchantName: 'Kaveri Crafts',
+    itemSummary: 'Handwoven Cotton Kurta Set',
+    totalAmount: '1499.00',
+    currency: 'INR',
+    paymentMethod: 'COD',
+    orderReference: 'ORD-472951',
+    deliveryDate: 'Unconfirmed',
+    isolationScope: 'SYNTHETIC_IN_MEMORY_ONLY_ZERO_DB_WRITES',
+  };
   const usage = workerState?.usage || null;
   const telemetry = workerState?.telemetry || null;
   const compatibilityMatrix = envStatus?.gatewayReadiness?.compatibilityMatrix || [];
   const budgetStatus = envStatus?.gatewayReadiness?.budgetStatus || null;
+  const exposureEstimate = envStatus?.gatewayReadiness?.exposureEstimate || null;
+  const credentialVars = envStatus?.gatewayReadiness?.credentialReadiness?.variables || [];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 p-6">
@@ -668,7 +740,7 @@ export function VoiceLabPage() {
             </div>
             <h1 className="text-xl font-bold text-slate-900 mt-1">NORTHSTAR WebRTC & Conversational Voice Laboratory</h1>
             <p className="text-xs text-slate-500">
-              Exercises the production Phase 3A/3B worker, Silero VAD, and Spring Boot authorization contract on synthetic data (`Aarav Patel` · `ORD-LAB-1001`).
+              Exercises the production Phase 3A–3C.1 worker, Silero VAD, Sarvam v4 streaming profile, and Spring Boot authorization contract on isolated synthetic data (`{fixture.buyerName}` · `{fixture.orderReference}`).
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -699,6 +771,42 @@ export function VoiceLabPage() {
             <span>{errorBanner}</span>
           </div>
         )}
+
+        {/* Authorized Tester Synthetic Fixture & Guided 9-Step Human Microphone Script */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-white border border-indigo-200 rounded-xl p-4 shadow-sm text-xs space-y-2" data-testid="synthetic-fixture-card">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-indigo-900 uppercase tracking-wider">Authorized Tester Synthetic Order Fixture</span>
+              <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-100 text-emerald-800">
+                {fixture.isolationScope || 'ZERO_DB_WRITES'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+              <div><span className="text-slate-500 block text-[10px] font-sans">Customer</span><strong>{fixture.buyerName}</strong></div>
+              <div><span className="text-slate-500 block text-[10px] font-sans">Order Ref (Never Spoken by Agent)</span><strong className="text-indigo-700">{fixture.orderReference}</strong></div>
+              <div><span className="text-slate-500 block text-[10px] font-sans">Merchant</span><strong>{fixture.merchantName}</strong></div>
+              <div><span className="text-slate-500 block text-[10px] font-sans">Product</span><strong>{fixture.itemSummary}</strong></div>
+              <div><span className="text-slate-500 block text-[10px] font-sans">Amount & Mode</span><strong>{fixture.currency} {fixture.totalAmount} ({fixture.paymentMethod})</strong></div>
+              <div><span className="text-slate-500 block text-[10px] font-sans">Delivery Date</span><strong>{fixture.deliveryDate || 'Unconfirmed'}</strong></div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm text-xs space-y-1.5" data-testid="human-test-script">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-900 uppercase tracking-wider">Guided Human Microphone Test Script</span>
+              {restoredDiagnostics && !activeSession && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600" data-testid="restored-diagnostics-badge">
+                  Last run preserved ({restoredDiagnostics.workerState?.terminationReason || restoredDiagnostics.connectionState})
+                </span>
+              )}
+            </div>
+            <ul className="space-y-0.5 text-[11px] text-slate-600 list-disc list-inside">
+              {HUMAN_TEST_SCRIPT_STEPS.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Mode Selection & Controls */}
@@ -874,15 +982,25 @@ export function VoiceLabPage() {
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block text-[10px] uppercase">Interruptions</span>
-                <span className="font-mono font-bold" data-testid="interruption-count">{interruptionCount}</span>
+                <span className="text-slate-500 block text-[10px] uppercase">Recipient Check</span>
+                <span className="font-mono font-bold text-slate-800" data-testid="recipient-verification-status">
+                  {recipientVerifDisplay}
+                </span>
               </div>
               <div>
-                <span className="text-slate-500 block text-[10px] uppercase">Backend Decision</span>
+                <span className="text-slate-500 block text-[10px] uppercase">Backend Decision (Lab Only)</span>
                 <span className="font-mono font-bold text-amber-700" data-testid="backend-decision">
                   {workerState?.finalOutcome?.workerResult ||
                     backendSessionDto?.finalDecision?.decision ||
                     'PENDING'}
+                </span>
+              </div>
+              <div className="col-span-2 border-t border-slate-200 pt-1.5 flex flex-wrap justify-between gap-2 text-[11px]">
+                <span className="font-mono" data-testid="selected-models">
+                  Models: <strong>{selectedModels ? `${selectedModels.sttModel} (${selectedModels.sttMode}) · ${selectedModels.ttsModel} (${selectedModels.ttsSpeaker}) · LLM:${selectedModels.llmEnabled ? selectedModels.llmModel : 'DISABLED'}` : 'default'}</strong>
+                </span>
+                <span className="font-mono text-slate-600" data-testid="termination-reason">
+                  Term: <strong>{terminationReasonDisplay}</strong> · Interrupts: <strong data-testid="interruption-count">{interruptionCount}</strong>
                 </span>
               </div>
             </div>
@@ -972,6 +1090,7 @@ export function VoiceLabPage() {
               <div className="font-sans font-bold text-slate-700 mb-1 flex items-center gap-1">
                 <Activity className="w-3.5 h-3.5 text-emerald-600" /> Worker vs Browser Latency (ms)
               </div>
+              <div>ttsFirstFrameP50/P95: <strong>{telemetry?.ttsFirstFrameMs?.p50 ?? '—'} / {telemetry?.ttsFirstFrameMs?.p95 ?? '—'}</strong></div>
               <div>workerAudibleP50/P95: <strong>{telemetry?.audibleResponseLatencyMs?.p50 ?? '—'} / {telemetry?.audibleResponseLatencyMs?.p95 ?? '—'}</strong></div>
               <div>browserPlayoutP50/P95: <strong>{telemetry?.browserPlaybackLatencyMs?.p50 ?? '—'} / {telemetry?.browserPlaybackLatencyMs?.p95 ?? '—'}</strong> ({telemetry?.browserPlaybackLatencyMs?.mode || 'IDLE'})</div>
               <div>bargeInStopP50: <strong>{telemetry?.interruptionStopLatencyMs?.p50 ?? '—'}</strong> · phraseCacheHits: <strong>{telemetry?.staticPhraseCacheHits ?? 0}</strong></div>
@@ -987,10 +1106,31 @@ export function VoiceLabPage() {
               <div>ttsChars(billable/cached): <strong>{usage?.ttsBillableCharacters ?? 0}/{usage?.ttsCachedCharacters ?? 0}</strong></div>
               <div>livekitSec: <strong>{usage?.livekitParticipantSeconds ?? 0}</strong> · retries: <strong>{usage?.providerRetries?.total ?? 0}</strong></div>
               <div>attemptCost: <strong data-testid="estimated-cost-inr">INR {usage?.cost?.totalEstimatedAttemptInr ?? 0}</strong> (verifiedOrder: INR {usage?.cost?.estimatedCostPerVerifiedOrderInr ?? 0})</div>
-              <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200">
-                Live Spend Limit: <strong>INR {budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0}</strong> · Active Live: <strong>{budgetStatus?.activeSessions ?? 0}</strong>
+              <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200 space-y-0.5">
+                <div>
+                  Spend Cap: <strong>INR {budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0}</strong> · Reserved: <strong>INR {budgetStatus?.reservedAllowanceInr ?? 0}</strong> · Max 1-Call Exposure: <strong>INR {exposureEstimate?.conservativeMaxAttemptExposureInr ?? '3.14'}</strong>
+                </div>
+                <div className="text-[10px] font-sans text-slate-500">
+                  Note: Application estimates do not enforce an absolute provider-side invoice cap.
+                </div>
               </div>
             </div>
+
+            {credentialVars.length > 0 && (
+              <div className="text-xs">
+                <div className="font-bold text-slate-700 mb-1">Credential Readiness (Names Only)</div>
+                <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 font-mono text-[10px]">
+                  {credentialVars.map((cv) => (
+                    <div key={cv.name} className="px-2 py-1 flex items-center justify-between">
+                      <span>{cv.name}</span>
+                      <span className={cv.valid ? 'text-emerald-700 font-bold' : 'text-slate-500'}>
+                        {cv.valid ? 'VALID' : cv.placeholderDetected ? 'PLACEHOLDER' : 'MISSING'} ({cv.requirement.replace(/_/g, ' ')})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="text-xs">
               <div className="font-bold text-slate-700 mb-1 flex items-center gap-1">

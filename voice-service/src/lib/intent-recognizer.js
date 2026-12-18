@@ -72,6 +72,13 @@ const EXACT_CONFIRM = new Set([
   'ऑर्डर भेज दो', 'ऑर्डर भेज दीजिए', 'मेरा ऑर्डर कन्फर्म कर दो', 'मेरा ऑर्डर कन्फर्म कर दीजिए',
   'हाँ मेरा ऑर्डर कन्फर्म कर दो', 'ऑर्डर कन्फर्म कर दीजिए', 'ऑर्डर कन्फर्म कर दो',
   'मैं अपना ऑर्डर कन्फर्म करता हूँ', 'मैं अपना ऑर्डर कन्फर्म करती हूँ',
+  // Sarvam saaras:v4 `mode: codemix` mixed Devanagari + English script forms
+  'हाँ order confirm कर दो', 'हाँ जी order confirm कर दो', 'जी हाँ order confirm कर दो',
+  'हाँ order confirm कर दीजिए', 'हाँ जी order confirm कर दीजिए', 'जी हाँ order confirm कर दीजिए',
+  'मेरा order confirm कर दो', 'मेरा order confirm कर दीजिए',
+  'हाँ मेरा order confirm कर दो', 'हाँ मेरा order confirm कर दीजिए',
+  'order confirm कर दो', 'order confirm कर दीजिए',
+  'order भेज दो', 'order भेज दीजिए', 'हाँ order भेज दो', 'हाँ जी order भेज दीजिए',
 ]);
 
 const EXACT_CANCEL = new Set([
@@ -81,6 +88,8 @@ const EXACT_CANCEL = new Set([
   'mera order cancel kar dijiye', 'please order cancel kar do', 'order radd kar do',
   'ऑर्डर कैंसिल कर दो', 'ऑर्डर कैंसिल कर दीजिए', 'मेरा ऑर्डर कैंसिल कर दो',
   'मेरा ऑर्डर कैंसिल कर दीजिए', 'कृपया ऑर्डर रद्द कर दीजिए', 'ऑर्डर रद्द कर दो',
+  'order cancel कर दो', 'order cancel कर दीजिए', 'मेरा order cancel कर दो',
+  'मेरा order cancel कर दीजिए', 'order रद्द कर दो', 'कृपया order cancel कर दीजिए',
 ]);
 
 const EXACT_REJECT = new Set([
@@ -99,6 +108,7 @@ const BARE_OR_REPEAT = new Set([
 
 const FILLER_NOISE = new Set([
   'uh', 'um', 'umm', 'hmm', 'hm', 'er', 'ah', 'हम्म', 'अं', 'ऊँ',
+  'ek minute', 'one second', 'one moment', 'just a second', 'एक मिनट',
 ]);
 
 const IDENTITY_FRAMING = new Set([
@@ -107,6 +117,7 @@ const IDENTITY_FRAMING = new Set([
   'order', 'reference', 'ref', 'number', 'id',
   'mera', 'naam', 'hai', 'main', 'mai', 'hoon', 'hun', 'hu', 'bol', 'raha', 'rahi', 'aur', 'ka',
   'नमस्ते', 'हाँ', 'जी', 'माफ़', 'कीजिए', 'मेरा', 'नाम', 'है', 'मैं', 'हूँ', 'बोल', 'रहा', 'रही', 'और', 'का', 'ऑर्डर', 'नंबर',
+  'यह', 'ये', 'रेफरेंस', 'आईडी',
 ]);
 
 const OPT_OUT_PATTERN = /\b(stop\s+calling|do\s+not\s+call|don'?t\s+call\s+(?:me\s+)?again|remove\s+my\s+number|never\s+call|put\s+me\s+on\s+dnd|dobara\s+(?:phone|call)\s+mat|phir\s+kabhi\s+call\s+mat|mujhe\s+(?:phone|call)\s+mat\s+kar(?:na|o|iye))\b|(दोबारा\s+(?:फ़ोन|फोन|कॉल)\s+मत|मुझे\s+(?:फ़ोन|फोन|कॉल)\s+मत\s+कर)/iu;
@@ -346,6 +357,36 @@ export function recognizeFastPathIntent(raw, contextSnapshot = {}) {
   }
 
   return { label: IntentLabel.NEEDS_LLM, source: 'LLM_FALLBACK' };
+}
+
+/**
+ * Detects acoustic speaker-bleed echo where STT transcribes the agent's own active or just-spoken
+ * TTS prompt (>= 5 words with >= 80% token overlap against the agent prompt, excluding valid buyer
+ * confirmation/cancellation/rejection phrases).
+ */
+export function isLikelyAgentEcho(utterance, recentAgentText) {
+  if (typeof utterance !== 'string' || typeof recentAgentText !== 'string') return false;
+  const normU = normalizeUtterance(utterance);
+  const normA = normalizeUtterance(recentAgentText);
+  if (!normU || !normA) return false;
+  const dePrefixed = stripConstructiveSelfCorrectionPrefix(normU);
+  if (EXACT_CONFIRM.has(normU) || EXACT_CONFIRM.has(dePrefixed) ||
+      EXACT_CANCEL.has(normU) || EXACT_CANCEL.has(dePrefixed) ||
+      EXACT_REJECT.has(normU) || EXACT_REJECT.has(dePrefixed)) {
+    return false;
+  }
+  const cleanTokens = s => s
+    .split(/\s+/)
+    .map(w => w.replace(/^[,.;:!?।"'()[\]-]+|[,.;:!?।"'()[\]-]+$/gu, ''))
+    .filter(Boolean);
+  const uTokens = cleanTokens(normU);
+  if (uTokens.length < 5) return false;
+  const agentTokenSet = new Set(cleanTokens(normA));
+  let hits = 0;
+  for (const tok of uTokens) {
+    if (agentTokenSet.has(tok)) hits++;
+  }
+  return (hits / uTokens.length) >= 0.8;
 }
 
 /**

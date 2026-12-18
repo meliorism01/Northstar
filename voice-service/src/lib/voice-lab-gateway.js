@@ -10,13 +10,26 @@
  */
 import { resolve } from 'node:path';
 import { dispatchMetadata } from '../../profiles/northstar-cod-verify/agent.js';
+import { inspectCredentialReadiness } from './env-loader.js';
 import {
   PROVIDER_COMPATIBILITY_MATRIX,
   ProviderReadinessError,
+  resolveProviderProfile,
   resolveVoiceRuntimeReadiness,
   VoiceRuntimeMode,
 } from './providers.js';
-import { DEFAULT_PRICING_CONFIG, openLiveBudgetGuard } from './usage-cost.js';
+import {
+  DEFAULT_BULBUL_V3_SPEAKER,
+  DEFAULT_BULBUL_V4_SPEAKER,
+  DEFAULT_SARVAM_STT_MODEL,
+  DEFAULT_SARVAM_TTS_MODEL,
+} from './sarvam-adapters.js';
+import {
+  computeConservativeMaxExposure,
+  DEFAULT_PRICING_CONFIG,
+  INITIAL_CONTROLLED_TEST_LIMITS,
+  openLiveBudgetGuard,
+} from './usage-cost.js';
 
 const LAB_ROOM_PATTERN = /^voice-lab-[a-z0-9-]{8,64}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -41,11 +54,14 @@ export function createVoiceLabGatewayHandler({
     resolve(process.cwd(), '.data/live-budget-guard.sqlite');
 
   const budgetGuard = openLiveBudgetGuard(resolvedBudgetPath, {
-    maxConcurrentSessions: Number(env.LIVE_BUDGET_MAX_CONCURRENT ?? 1),
-    maxSessionDurationSeconds: Number(env.LIVE_BUDGET_MAX_DURATION_SEC ?? 120),
-    maxProviderRetries: Number(env.LIVE_BUDGET_MAX_RETRIES ?? 2),
-    maxLlmRequests: Number(env.LIVE_BUDGET_MAX_LLM_REQUESTS ?? 3),
-    maxAudioSeconds: Number(env.LIVE_BUDGET_MAX_AUDIO_SEC ?? 90),
+    maxConcurrentSessions: Number(env.LIVE_BUDGET_MAX_CONCURRENT ?? INITIAL_CONTROLLED_TEST_LIMITS.maxConcurrentSessions),
+    maxAuthorizedAttempts: Number(env.LIVE_BUDGET_MAX_ATTEMPTS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxAuthorizedAttempts),
+    maxSessionDurationSeconds: Number(env.LIVE_BUDGET_MAX_DURATION_SEC ?? INITIAL_CONTROLLED_TEST_LIMITS.maxSessionDurationSeconds),
+    maxProviderRetries: Number(env.LIVE_BUDGET_MAX_RETRIES ?? INITIAL_CONTROLLED_TEST_LIMITS.maxProviderRetries),
+    maxLlmRequests: Number(env.LIVE_BUDGET_MAX_LLM_REQUESTS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxLlmRequests),
+    maxAudioSeconds: Number(env.LIVE_BUDGET_MAX_AUDIO_SEC ?? INITIAL_CONTROLLED_TEST_LIMITS.maxAudioSeconds),
+    maxTtsCharacters: Number(env.LIVE_BUDGET_MAX_TTS_CHARS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxTtsCharacters),
+    defaultSessionReservationInr: Number(env.LIVE_BUDGET_SESSION_RESERVATION_INR ?? INITIAL_CONTROLLED_TEST_LIMITS.defaultSessionReservationInr),
     // Explicitly 0.00 INR by default — no paid inference authorized
     cumulativeSpendingLimitInr: Number(env.LIVE_BUDGET_LIMIT_INR ?? 0),
   });
@@ -84,7 +100,23 @@ export function createVoiceLabGatewayHandler({
       if (method === 'GET' && pathname === '/v1/dev/voice-lab/readiness') {
         const lk = await probeLiveKitServer();
         const budget = budgetGuard.status();
+        const credentialReadiness = inspectCredentialReadiness(env);
         let liveReadiness = { ready: false, code: 'UNCHECKED' };
+        let configuredLiveModels = null;
+        try {
+          const prof = resolveProviderProfile(env);
+          const sttModel = env.SARVAM_STT_MODEL || DEFAULT_SARVAM_STT_MODEL;
+          const ttsModel = env.SARVAM_TTS_MODEL || DEFAULT_SARVAM_TTS_MODEL;
+          configuredLiveModels = {
+            profile: prof.profile,
+            sttModel,
+            sttMode: env.SARVAM_STT_MODE || 'codemix',
+            ttsModel,
+            ttsSpeaker: env.SARVAM_SPEAKER || (ttsModel === 'bulbul:v3' ? DEFAULT_BULBUL_V3_SPEAKER : DEFAULT_BULBUL_V4_SPEAKER),
+            llmEnabled: prof.llmEnabled,
+            llmModel: prof.llmEnabled ? (env.OPENAI_MODEL || 'gpt-4o-mini') : 'none:disabled',
+          };
+        } catch { /* reported in liveReadiness */ }
         try {
           resolveVoiceRuntimeReadiness({ ...env, VOICE_RUNTIME_MODE: 'LIVE_PROVIDER_WEBRTC' }, budget);
           liveReadiness = { ready: true, code: 'READY' };
@@ -95,6 +127,11 @@ export function createVoiceLabGatewayHandler({
             message: err.message,
           };
         }
+        const exposureEstimate = computeConservativeMaxExposure(budget.limits, {
+          sttModelKey: configuredLiveModels ? `sarvam:${configuredLiveModels.sttModel}` : 'sarvam:saaras:v4',
+          llmModelKey: configuredLiveModels?.llmEnabled ? `openai:${configuredLiveModels.llmModel}` : 'none:disabled',
+          ttsModelKey: configuredLiveModels ? `sarvam:${configuredLiveModels.ttsModel}` : 'sarvam:bulbul:v4-flash',
+        });
         return [200, {
           ok: true,
           voiceLabEnabled: true,
@@ -105,13 +142,21 @@ export function createVoiceLabGatewayHandler({
             status: lk.reason,
           },
           activeWorkerDefaultMode: env.VOICE_RUNTIME_MODE || VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS,
+          configuredLiveModels,
+          credentialReadiness,
           liveProviderReadiness: liveReadiness,
           compatibilityMatrix: PROVIDER_COMPATIBILITY_MATRIX,
           pricingSnapshot: {
             snapshotDate: DEFAULT_PRICING_CONFIG.snapshotDate,
             usdToInr: DEFAULT_PRICING_CONFIG.usdToInr,
             routineVerificationSuccessRate: DEFAULT_PRICING_CONFIG.routineVerificationSuccessRate,
+            rates: {
+              sarvamSttPerMinInr: 0.49,
+              bulbulV4FlashPer1kCharsInr: 2.0,
+              bulbulV3Per1kCharsInr: 3.0,
+            },
           },
+          exposureEstimate,
           budgetStatus: budget,
         }];
       }
@@ -212,6 +257,8 @@ export function createVoiceLabGatewayHandler({
           return [201, {
             ok: true,
             mode: readiness.mode,
+            providerProfile: readiness.providerProfile,
+            selectedModels: readiness.selectedModels,
             simulatedProviders: readiness.simulatedProviders,
             wsUrl,
             roomName,

@@ -3,15 +3,20 @@
  * and persistent SQLite-backed live-test budget reservation & emergency shutdown controls.
  *
  * IMPORTANT:
- * - Estimated costs are tagged `ESTIMATED_UNRECONCILED` and kept distinct from reconciled provider invoices.
- * - Default live cumulative spending limit is 0.00 INR (`LIVE_SPEND_NOT_AUTHORIZED` by default).
- * - No historic spending approval transfers to this implementation.
+ * - Official Sarvam Pay-As-You-Go rates verified against https://www.sarvam.ai/api-pricing (2026-12-19):
+ *   - Streaming STT (`saaras:v4`, `saaras:v3`): INR 0.49 / minute (billed per second = INR 0.00816667 / sec)
+ *   - Bulbul v4 Flash (`bulbul:v4-flash`): INR 2.00 / 1,000 characters (= INR 0.0020 / char)
+ *   - Bulbul v3 (`bulbul:v3` compatibility): INR 3.00 / 1,000 characters (= INR 0.0030 / char)
+ * - Application-level reservations and estimates (`ESTIMATED_UNRECONCILED`) are distinct from actual
+ *   provider invoice billing (`RECONCILED_AT_PROVIDER_DASHBOARD`) and cannot guarantee an absolute
+ *   server-side provider billing cap if a network stream remains open mid-utterance.
+ * - Default live cumulative spending limit is strictly 0.00 INR (`LIVE_SPEND_NOT_AUTHORIZED`).
  */
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const PRICING_SNAPSHOT_DATE = '2026-12-18';
+export const PRICING_SNAPSHOT_DATE = '2026-12-19';
 
 export const DEFAULT_PRICING_CONFIG = Object.freeze({
   snapshotDate: PRICING_SNAPSHOT_DATE,
@@ -19,21 +24,44 @@ export const DEFAULT_PRICING_CONFIG = Object.freeze({
   routineVerificationSuccessRate: 0.72,
   stt: Object.freeze({
     'fake:deterministic': { unit: 'per_second_inr', rateInr: 0, source: 'Local deterministic fake STT' },
-    // Sarvam Saaras v3 API published rate: INR 30 / hour = INR 0.50 / min = INR 0.008333 / sec
-    'sarvam:saaras:v3': { unit: 'per_second_inr', rateInr: 30 / 3600, source: 'Sarvam AI Saaras v3 (INR 30/hr)' },
+    // Official Sarvam Pay-As-You-Go Streaming STT: INR 0.49 / minute (billed per second)
+    'sarvam:saaras:v4': {
+      unit: 'per_second_inr',
+      rateInr: 0.49 / 60,
+      ratePerMinuteInr: 0.49,
+      source: 'Sarvam AI Saaras v4 Streaming STT Pay-as-you-go (INR 0.49/min)',
+    },
+    'sarvam:saaras:v3': {
+      unit: 'per_second_inr',
+      rateInr: 0.49 / 60,
+      ratePerMinuteInr: 0.49,
+      source: 'Sarvam AI Saaras v3 Streaming STT Pay-as-you-go (INR 0.49/min)',
+    },
     // OpenAI gpt-4o-mini-transcribe: $0.003 / min; gpt-4o-transcribe: $0.006 / min
     'openai:gpt-4o-mini-transcribe': { unit: 'per_second_usd', rateUsd: 0.003 / 60, source: 'OpenAI gpt-4o-mini-transcribe ($0.003/min)' },
     'openai:gpt-4o-transcribe': { unit: 'per_second_usd', rateUsd: 0.006 / 60, source: 'OpenAI gpt-4o-transcribe ($0.006/min)' },
   }),
   llm: Object.freeze({
     'fake:deterministic': { inputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Local deterministic fake LLM' },
+    'none:disabled': { inputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Contextual LLM explicitly disabled (Sarvam-only profile)' },
     // OpenAI gpt-4o-mini: $0.15 / 1M input tokens, $0.60 / 1M output tokens
     'openai:gpt-4o-mini': { inputPer1MUsd: 0.15, outputPer1MUsd: 0.60, source: 'OpenAI gpt-4o-mini ($0.15/$0.60 per 1M tokens)' },
   }),
   tts: Object.freeze({
     'fake:deterministic': { unit: 'per_char_inr', rateInr: 0, source: 'Local deterministic fake TTS' },
-    // Sarvam Bulbul v3 API published rate: INR 15 / 10,000 characters = INR 0.0015 / char
-    'sarvam:bulbul:v3': { unit: 'per_char_inr', rateInr: 15 / 10_000, source: 'Sarvam AI Bulbul v3 (INR 15/10k chars)' },
+    // Official Sarvam Pay-As-You-Go TTS: Bulbul v4 Flash = INR 2.00 / 1,000 chars; Bulbul v3 = INR 3.00 / 1,000 chars
+    'sarvam:bulbul:v4-flash': {
+      unit: 'per_char_inr',
+      rateInr: 2.0 / 1000,
+      ratePer1kCharsInr: 2.0,
+      source: 'Sarvam AI Bulbul v4 Flash Pay-as-you-go (INR 2.00/1k chars)',
+    },
+    'sarvam:bulbul:v3': {
+      unit: 'per_char_inr',
+      rateInr: 3.0 / 1000,
+      ratePer1kCharsInr: 3.0,
+      source: 'Sarvam AI Bulbul v3 Pay-as-you-go (INR 3.00/1k chars)',
+    },
     // ElevenLabs Flash/Turbo v2.5 (~$0.05–$0.10 / 1,000 chars depending on tier; modeled at $0.08 / 1k chars)
     'elevenlabs:eleven_turbo_v2_5': { unit: 'per_char_usd', rateUsd: 0.08 / 1000, source: 'ElevenLabs Turbo/Flash v2.5 ($0.08/1k chars)' },
   }),
@@ -44,15 +72,34 @@ export const DEFAULT_PRICING_CONFIG = Object.freeze({
   }),
 });
 
+/**
+ * Controlled initial human microphone test configuration (Phase 3C.1):
+ * 1 concurrent session, 1 authorized attempt, max 90s duration, 0 automatic inference retries,
+ * 0 LLM requests (LLM disabled), 75s STT audio cap, 1,200 billable TTS character cap,
+ * local LiveKit, telephony disabled, and LIVE_BUDGET_LIMIT_INR = 0 until explicitly authorized.
+ */
+export const INITIAL_CONTROLLED_TEST_LIMITS = Object.freeze({
+  maxConcurrentSessions: 1,
+  maxAuthorizedAttempts: 1,
+  maxSessionDurationSeconds: 90,
+  maxProviderRetries: 0,
+  maxLlmRequests: 0,
+  maxAudioSeconds: 75,
+  maxTtsCharacters: 1200,
+  defaultSessionReservationInr: 3.25,
+  proposedPlanningAllowanceInr: 5.0,
+  cumulativeSpendingLimitInr: 0,
+});
+
 function round6(val) {
   return Number(Math.max(0, Number(val || 0)).toFixed(6));
 }
 
-export function computeUsageCostEstimate(usage, pricing = DEFAULT_PRICING_CONFIG) {
+export function computeUsageCostEstimate(usage = {}, pricing = DEFAULT_PRICING_CONFIG) {
   const usdToInr = pricing.usdToInr || 85.5;
-  const sttSpec = pricing.stt[usage.sttModelKey] || pricing.stt['sarvam:saaras:v3'];
-  const llmSpec = pricing.llm[usage.llmModelKey] || pricing.llm['openai:gpt-4o-mini'];
-  const ttsSpec = pricing.tts[usage.ttsModelKey] || pricing.tts['sarvam:bulbul:v3'];
+  const sttSpec = pricing.stt[usage.sttModelKey] || pricing.stt['sarvam:saaras:v4'];
+  const llmSpec = pricing.llm[usage.llmModelKey] || pricing.llm['none:disabled'];
+  const ttsSpec = pricing.tts[usage.ttsModelKey] || pricing.tts['sarvam:bulbul:v4-flash'];
   const lkSpec = pricing.transport[usage.livekitTransportKey] || pricing.transport['local:livekit-sfu'];
   const telSpec = pricing.transport[usage.telephonyTransportKey];
 
@@ -83,6 +130,7 @@ export function computeUsageCostEstimate(usage, pricing = DEFAULT_PRICING_CONFIG
 
   return Object.freeze({
     billingStatus: 'ESTIMATED_UNRECONCILED',
+    billingCapDisclaimer: 'Application-level estimate only; does not enforce an absolute provider-side invoice cap.',
     pricingSnapshotDate: pricing.snapshotDate || PRICING_SNAPSHOT_DATE,
     usdToInr,
     assumedVerificationRate: successRate,
@@ -96,6 +144,53 @@ export function computeUsageCostEstimate(usage, pricing = DEFAULT_PRICING_CONFIG
     totalEstimatedAttemptInr: round6(totalAttemptInr),
     totalEstimatedAttemptUsd: round6(totalAttemptUsd),
     estimatedCostPerVerifiedOrderInr: round6(costPerVerifiedOrderInr),
+  });
+}
+
+/**
+ * Computes conservative worst-case single-attempt exposure using the configured duration/STT/TTS bounds.
+ */
+export function computeConservativeMaxExposure(
+  limits = INITIAL_CONTROLLED_TEST_LIMITS,
+  {
+    sttModelKey = 'sarvam:saaras:v4',
+    llmModelKey = 'none:disabled',
+    ttsModelKey = 'sarvam:bulbul:v4-flash',
+    livekitTransportKey = 'local:livekit-sfu',
+  } = {},
+  pricing = DEFAULT_PRICING_CONFIG,
+) {
+  // Conservatively bound STT exposure by full maxSessionDurationSeconds (e.g. 90s continuous stream)
+  const worstCaseSttSec = Math.max(limits.maxAudioSeconds || 75, limits.maxSessionDurationSeconds || 90);
+  const worstCaseTtsChars = limits.maxTtsCharacters || 1200;
+  const maxLlmReq = limits.maxLlmRequests || 0;
+  const worstCaseCost = computeUsageCostEstimate({
+    sttModelKey,
+    llmModelKey,
+    ttsModelKey,
+    livekitTransportKey,
+    telephonyTransportKey: null,
+    sttAudioSeconds: worstCaseSttSec,
+    llmInputTokens: maxLlmReq * 450,
+    llmOutputTokens: maxLlmReq * 90,
+    ttsBillableCharacters: worstCaseTtsChars,
+    livekitParticipantSeconds: limits.maxSessionDurationSeconds || 90,
+    telephonySeconds: 0,
+  }, pricing);
+
+  const bufferedReservationInr = round6(Math.ceil(worstCaseCost.totalEstimatedAttemptInr * 1.05 * 20) / 20);
+  return Object.freeze({
+    sttModelKey,
+    llmModelKey,
+    ttsModelKey,
+    worstCaseSttSeconds: worstCaseSttSec,
+    worstCaseTtsCharacters: worstCaseTtsChars,
+    worstCaseBreakdownInr: worstCaseCost.breakdownInr,
+    conservativeMaxAttemptExposureInr: worstCaseCost.totalEstimatedAttemptInr,
+    recommendedReservationInr: bufferedReservationInr,
+    proposedInitialPlanningAllowanceInr: INITIAL_CONTROLLED_TEST_LIMITS.proposedPlanningAllowanceInr,
+    withinFiveInrTarget: worstCaseCost.totalEstimatedAttemptInr <= 5.0,
+    billingCapDisclaimer: worstCaseCost.billingCapDisclaimer,
   });
 }
 
@@ -215,13 +310,15 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
 
   const limits = Object.freeze({
     maxConcurrentSessions: Math.max(1, Number(rawLimits.maxConcurrentSessions ?? 1)),
-    maxSessionDurationSeconds: Math.max(15, Number(rawLimits.maxSessionDurationSeconds ?? 120)),
-    maxProviderRetries: Math.max(0, Number(rawLimits.maxProviderRetries ?? 2)),
-    maxLlmRequests: Math.max(0, Number(rawLimits.maxLlmRequests ?? 3)),
-    maxAudioSeconds: Math.max(5, Number(rawLimits.maxAudioSeconds ?? 90)),
-    // Strictly 0.00 INR unless explicitly configured by an authorized operator outside Phase 3B
+    maxAuthorizedAttempts: Math.max(0, Number(rawLimits.maxAuthorizedAttempts ?? 0)),
+    maxSessionDurationSeconds: Math.max(15, Number(rawLimits.maxSessionDurationSeconds ?? 90)),
+    maxProviderRetries: Math.max(0, Number(rawLimits.maxProviderRetries ?? 0)),
+    maxLlmRequests: Math.max(0, Number(rawLimits.maxLlmRequests ?? 0)),
+    maxAudioSeconds: Math.max(5, Number(rawLimits.maxAudioSeconds ?? 75)),
+    maxTtsCharacters: Math.max(50, Number(rawLimits.maxTtsCharacters ?? 1200)),
+    // Strictly 0.00 INR unless explicitly configured by an authorized operator
     cumulativeSpendingLimitInr: Math.max(0, Number(rawLimits.cumulativeSpendingLimitInr ?? 0)),
-    defaultSessionReservationInr: Math.max(0.25, Number(rawLimits.defaultSessionReservationInr ?? 2.5)),
+    defaultSessionReservationInr: Math.max(0.25, Number(rawLimits.defaultSessionReservationInr ?? 3.25)),
   });
 
   function expireStaleReservations(nowSec = Math.floor(Date.now() / 1000)) {
@@ -241,15 +338,21 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       "SELECT COUNT(*) AS cnt, COALESCE(SUM(reserved_inr), 0) AS reserved FROM budget_reservations WHERE status = 'ACTIVE'"
     ).get();
     const spentRow = db.prepare(
-      "SELECT COALESCE(SUM(actual_inr), 0) AS spent FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
+      "SELECT COUNT(*) AS settled_cnt, COALESCE(SUM(actual_inr), 0) AS spent FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
     ).get();
+    const totalAttempts = Number(activeRow?.cnt || 0) + Number(spentRow?.settled_cnt || 0);
     return {
       emergencyShutdown: Boolean(ctl?.emergency_shutdown),
       shutdownReason: ctl?.shutdown_reason || null,
       activeSessions: Number(activeRow?.cnt || 0),
+      totalAttemptsUsed: totalAttempts,
+      reservedAllowanceInr: round6(activeRow?.reserved || 0),
       reservedInr: round6(activeRow?.reserved || 0),
+      estimatedConsumedInr: round6(spentRow?.spent || 0),
       committedSpendInr: round6(spentRow?.spent || 0),
       cumulativeExposureInr: round6(Number(activeRow?.reserved || 0) + Number(spentRow?.spent || 0)),
+      actualProviderBillingStatus: 'UNRECONCILED_CHECK_PROVIDER_CONSOLE',
+      billingCapDisclaimer: 'Application-level accounting tracks reserved and estimated usage only; it does not enforce an absolute provider-side invoice cap.',
       limits,
     };
   }
@@ -280,6 +383,10 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
             ? { allowed: true, idempotent: true, reservedInr: existing.reserved_inr }
             : { allowed: false, code: 'SESSION_ALREADY_CLOSED' };
         }
+        if (limits.maxAuthorizedAttempts > 0 && snap.totalAttemptsUsed >= limits.maxAuthorizedAttempts) {
+          db.exec('COMMIT');
+          return { allowed: false, code: 'MAX_AUTHORIZED_ATTEMPTS_REACHED', status: snap };
+        }
         if (snap.activeSessions >= limits.maxConcurrentSessions) {
           db.exec('COMMIT');
           return { allowed: false, code: 'CONCURRENT_SESSION_LIMIT', status: snap };
@@ -308,6 +415,9 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       }
       if ((usageSnapshot.sttAudioSeconds || 0) > limits.maxAudioSeconds) {
         return { ok: false, code: 'MAX_AUDIO_USAGE_EXCEEDED' };
+      }
+      if ((usageSnapshot.ttsBillableCharacters || 0) > limits.maxTtsCharacters) {
+        return { ok: false, code: 'MAX_TTS_CHARACTERS_EXCEEDED' };
       }
       if ((usageSnapshot.providerRetries?.total || 0) > limits.maxProviderRetries) {
         return { ok: false, code: 'MAX_PROVIDER_RETRIES_EXCEEDED' };

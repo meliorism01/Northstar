@@ -12,7 +12,9 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_API_CONNECT_OPTIONS } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
+import { loadVoiceServiceEnvFile } from './lib/env-loader.js';
 import {
   closing,
   createDialogue,
@@ -27,11 +29,22 @@ import {
   DeterministicFallbackLLM,
   DeterministicStreamingSTT,
   DeterministicStreamingTTS,
+  resolveProviderProfile,
   resolveVoiceRuntimeReadiness,
   VoiceRuntimeMode,
 } from './lib/providers.js';
+import {
+  DEFAULT_BULBUL_V3_SPEAKER,
+  DEFAULT_BULBUL_V4_SPEAKER,
+  DEFAULT_SARVAM_STT_MODEL,
+  DEFAULT_SARVAM_TTS_MODEL,
+  SarvamStreamingSTT,
+  SarvamStreamingTTS,
+} from './lib/sarvam-adapters.js';
 import { createSessionTelemetry } from './lib/telemetry.js';
 import { createSessionUsageTracker } from './lib/usage-cost.js';
+
+loadVoiceServiceEnvFile();
 
 const ACTIVE_ROOM_ADMISSIONS = new Set();
 
@@ -85,7 +98,13 @@ export function buildSTT(lang, plugins, env = process.env, options = {}) {
       ...(options.fakeSttOptions || {}),
     });
   }
-  const provider = explicitProvider || (lang === 'en-IN' ? 'openai' : 'sarvam');
+  const { profile } = resolveProviderProfile(env);
+  const useLegacyPluginDouble = !env.VOICE_PROVIDER_PROFILE && !env.SARVAM_API_KEY && Boolean(plugins?.sarvam?.STT || plugins?.openai?.STT);
+  const provider = explicitProvider || (
+    useLegacyPluginDouble
+      ? (lang === 'en-IN' ? 'openai' : 'sarvam')
+      : (profile === 'SARVAM_ONLY' ? 'sarvam' : (lang === 'en-IN' ? 'openai' : 'sarvam'))
+  );
   if (provider === 'openai') {
     const baseStt = new plugins.openai.STT({
       model: env.OPENAI_STT_MODEL || 'gpt-4o-transcribe',
@@ -97,18 +116,36 @@ export function buildSTT(lang, plugins, env = process.env, options = {}) {
     }
     return baseStt;
   }
-  return new plugins.sarvam.STT({
-    model: 'saaras:v3',
+  if (useLegacyPluginDouble && plugins?.sarvam?.STT) {
+    return new plugins.sarvam.STT({
+      model: env.SARVAM_STT_MODEL || DEFAULT_SARVAM_STT_MODEL,
+      languageCode: lang || 'hi-IN',
+      mode: env.SARVAM_STT_MODE || 'codemix',
+    });
+  }
+  return new SarvamStreamingSTT({
+    apiKey: env.SARVAM_API_KEY,
+    model: env.SARVAM_STT_MODEL || DEFAULT_SARVAM_STT_MODEL,
     languageCode: lang || 'hi-IN',
     mode: env.SARVAM_STT_MODE || 'codemix',
-  });
+    sampleRate: Number(env.SARVAM_STT_SAMPLE_RATE || 16000),
+    shouldSuppressAudioFrame: options.shouldSuppressAudioFrame || null,
+    ...(options.sarvamSttOptions || {}),
+  }, options.sarvamSttDeps || {});
 }
 
 export function buildLLM(plugins, env = process.env, options = {}) {
   const runtimeMode = (env.VOICE_RUNTIME_MODE || 'LIVE_PROVIDER_WEBRTC').toUpperCase();
-  const provider = (env.LLM_PROVIDER || (runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS ? 'fake' : 'openai')).toLowerCase();
-  if (provider === 'fake' || runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS) {
+  const explicitProvider = env.LLM_PROVIDER ? env.LLM_PROVIDER.toLowerCase() : null;
+  if (explicitProvider === 'fake' || runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS) {
+    if (env.CALLING_LLM_ENABLED === 'false' || explicitProvider === 'disabled') {
+      return undefined;
+    }
     return new DeterministicFallbackLLM(options.fakeLlmOptions || {});
+  }
+  const { llmEnabled } = resolveProviderProfile(env);
+  if (!llmEnabled || explicitProvider === 'disabled' || explicitProvider === 'none') {
+    return undefined;
   }
   const instance = new plugins.openai.LLM({
     model: env.OPENAI_MODEL || 'gpt-4o-mini',
@@ -140,13 +177,27 @@ export function buildTTS(lang, plugins, env = process.env, options = {}) {
       encoding: 'pcm_8000',
     });
   }
-  return new plugins.sarvam.TTS({
-    model: 'bulbul:v3',
-    speaker: env.SARVAM_SPEAKER || 'priya',
+  const ttsModel = env.SARVAM_TTS_MODEL || DEFAULT_SARVAM_TTS_MODEL;
+  const defaultSpeaker = ttsModel === 'bulbul:v3' ? DEFAULT_BULBUL_V3_SPEAKER : DEFAULT_BULBUL_V4_SPEAKER;
+  if (!env.VOICE_PROVIDER_PROFILE && !env.SARVAM_API_KEY && plugins?.sarvam?.TTS) {
+    return new plugins.sarvam.TTS({
+      model: ttsModel,
+      speaker: env.SARVAM_SPEAKER || defaultSpeaker,
+      targetLanguageCode: lang || 'hi-IN',
+      pace: 1.0,
+      sampleRate: Number(env.SARVAM_SAMPLE_RATE || 24000),
+    });
+  }
+  return new SarvamStreamingTTS({
+    apiKey: env.SARVAM_API_KEY,
+    model: ttsModel,
+    speaker: env.SARVAM_SPEAKER || defaultSpeaker,
     targetLanguageCode: lang || 'hi-IN',
-    pace: 1.0,
-    sampleRate: Number(env.SARVAM_SAMPLE_RATE || 8000),
-  });
+    pace: Number(env.SARVAM_TTS_PACE ?? 1.0),
+    sampleRate: Number(env.SARVAM_SAMPLE_RATE || 24000),
+    onFirstFrame: options.onFirstFrame || null,
+    ...(options.sarvamTtsOptions || {}),
+  }, options.sarvamTtsDeps || {});
 }
 
 export function activeRoomCount() {
@@ -168,9 +219,13 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   const backendBaseUrl = env.NORTHSTAR_BACKEND_URL || 'http://127.0.0.1:8080';
   const webhookSecret = env.CALLING_WEBHOOK_SECRET || '';
   const evidenceSecret = env.CALLING_EVIDENCE_SECRET || '';
-  const sessionDeadlineMs = deps.sessionDeadlineMs ?? 150_000;
+  const sessionDeadlineMs = deps.sessionDeadlineMs ?? (Number(env.LIVE_BUDGET_MAX_DURATION_SEC ?? 90) * 1000);
   const classifyTimeoutMs = deps.classifyTimeoutMs ?? 12_000;
   const closingTimeoutMs = deps.closingTimeoutMs ?? 8_000;
+  const maxAudioSeconds = Number(env.LIVE_BUDGET_MAX_AUDIO_SEC ?? 75);
+  const maxTtsCharacters = Number(env.LIVE_BUDGET_MAX_TTS_CHARS ?? 1200);
+  const maxProviderRetries = Number(env.LIVE_BUDGET_MAX_RETRIES ?? 0);
+  const bargeInRmsThreshold = Number(env.CALLING_BARGE_IN_RMS_THRESHOLD ?? 0.028);
   const phraseCache = deps.phraseCache || (env.CALLING_PHRASE_CACHE === 'false' ? null : SHARED_PHRASE_CACHE);
   const send = deps.send || fetch;
   const wait = deps.wait;
@@ -228,6 +283,27 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let sttInstance = null;
   let llmInstance = null;
   let ttsInstance = null;
+  let activeSpeech = null;
+  let lastTtsEndedAtMs = -Infinity;
+  let consecutiveBargeInFrames = 0;
+  let terminationReason = 'IN_PROGRESS';
+
+  // Acoustic self-echo guard: while agent TTS is actively playing (or within a 180 ms room-reverb tail),
+  // suppress weak speaker bleed (< bargeInRmsThreshold) unless >= 2 sustained voiced frames arrive.
+  const shouldSuppressAudioFrame = rms => {
+    const agentAudibleOrTail = Boolean(activeSpeech && !activeSpeech.done) ||
+      ((nowMs() - lastTtsEndedAtMs) <= 180);
+    if (!agentAudibleOrTail) {
+      consecutiveBargeInFrames = 0;
+      return false;
+    }
+    if (rms >= bargeInRmsThreshold) {
+      consecutiveBargeInFrames++;
+      return consecutiveBargeInFrames < 2;
+    }
+    consecutiveBargeInFrames = 0;
+    return true;
+  };
 
   const session = deps.createSession
     ? deps.createSession({ ctx, lang, vad })
@@ -236,20 +312,34 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         vad,
         sttMod: deps.sttMod,
         fakeSttOptions: deps.fakeSttOptions,
+        sarvamSttOptions: deps.sarvamSttOptions,
+        sarvamSttDeps: deps.sarvamSttDeps,
+        shouldSuppressAudioFrame,
       });
       llmInstance = buildLLM(plugins, env, { fakeLlmOptions: deps.fakeLlmOptions });
       ttsInstance = buildTTS(lang, plugins, env, {
         onFirstFrame: ({ atMs }) => { latestTtsFirstFrameAtMs = atMs ?? nowMs(); },
+        sarvamTtsOptions: deps.sarvamTtsOptions,
+        sarvamTtsDeps: deps.sarvamTtsDeps,
       });
       const useSemanticTurn = env.CALLING_SEMANTIC_TURN_DETECTOR === 'true' && plugins?.livekit?.turnDetector?.MultilingualModel;
+      const minEndpointSec = Number(env.CALLING_ENDPOINT_MIN_SEC ?? (readiness.simulatedProviders ? 0.15 : 0.45));
+      const maxEndpointSec = Number(env.CALLING_ENDPOINT_MAX_SEC ?? (readiness.simulatedProviders ? 0.6 : 1.1));
+      const retryConn = { ...DEFAULT_API_CONNECT_OPTIONS, maxRetry: readiness.simulatedProviders ? 1 : maxProviderRetries };
       return new voiceMod.AgentSession({
         vad,
         stt: sttInstance,
         llm: llmInstance,
         tts: ttsInstance,
+        connOptions: {
+          sttConnOptions: retryConn,
+          llmConnOptions: retryConn,
+          ttsConnOptions: retryConn,
+          maxUnrecoverableErrors: 2,
+        },
         turnDetection: useSemanticTurn ? new plugins.livekit.turnDetector.MultilingualModel() : 'vad',
         turnHandling: {
-          endpointing: { minDelay: 0.15, maxDelay: 0.6 },
+          endpointing: { minDelay: minEndpointSec, maxDelay: maxEndpointSec },
         },
         preemptiveGeneration: false,
         aecWarmupDuration: Number(env.CALLING_AEC_WARMUP_MS ?? 0),
@@ -257,7 +347,6 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       });
     })();
 
-  let activeSpeech = null;
   let speechSeq = 0;
   let lastSpeechEndedAtMs = null;
   let participantConnected = true;
@@ -278,6 +367,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         eventKind,
         timestampMs: Date.now(),
         runtimeMode: readiness.mode,
+        providerProfile: readiness.providerProfile,
+        selectedModels: readiness.selectedModels,
         simulatedProviders: readiness.simulatedProviders,
         providerStatus: {
           stt: readiness.sttModelKey,
@@ -293,6 +384,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         routingSource: snap.latestCustomerIntent?.source || null,
         interruptionCount: snap.interruptionState?.interruptionCount || 0,
         recipientVerificationStatus: snap.recipientVerification?.status || 'UNVERIFIED',
+        recipientVerified: snap.recipientVerification?.status === 'BACKEND_VERIFIED',
+        terminationReason,
         finalOutcome: snap.finalAuthorizedOutcome || null,
         transcriptTurns: dialogue.labTranscriptTurns(),
         telemetry: dialogue.telemetryReport(),
@@ -409,7 +502,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     try {
       await handle.waitForPlayout();
       tracker.done = true;
-      const playoutCompletedAtMs = nowMs();
+      lastTtsEndedAtMs = nowMs();
+      const playoutCompletedAtMs = lastTtsEndedAtMs;
       if (firstAudioFrameAtMs === null) {
         firstAudioFrameAtMs = latestTtsFirstFrameAtMs ?? ttsRequestedAtMs;
         playoutStartedAtMs = firstAudioFrameAtMs;
@@ -420,6 +514,13 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         audioSeconds: durationSec,
         cached: fromCache,
       });
+      if (readiness.liveBillable && meta.kind !== 'CLOSING') {
+        const curSnap = usageTracker.snapshot();
+        if (curSnap.ttsBillableCharacters > maxTtsCharacters || curSnap.sttAudioSeconds > maxAudioSeconds) {
+          terminationReason = 'USAGE_CAP_EXCEEDED';
+          setImmediate(() => { void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' }); });
+        }
+      }
       telemetry.recordSpeechPlayout({
         speechId,
         turnEpoch: meta.turnEpoch ?? null,
@@ -491,6 +592,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     (result, outcome, actionType) => {
       clearTimeout(sessionDeadline);
       clearTimeout(classifyDeadline);
+      if (terminationReason === 'IN_PROGRESS') {
+        terminationReason = `OUTCOME_${outcome}_${result}`;
+      }
       // Schedule outside current tool execution so terminal closing playback never deadlocks tool resolution.
       setImmediate(async () => {
         try {
@@ -524,6 +628,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       verifyRecipient,
       telemetry,
       nowMs,
+      llmEnabled: readiness.llmEnabled !== false,
       retainCustomerLanguage: env.CALLING_RETAIN_LANGUAGE !== 'false',
       ...(deps.maxIdentityRetries !== undefined ? { maxIdentityRetries: deps.maxIdentityRetries } : {}),
       ...(deps.maxClarifications !== undefined ? { maxClarifications: deps.maxClarifications } : {}),
@@ -536,6 +641,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     jobCtx.room.on('participantDisconnected', participant => {
       if (!participant || participant.identity === ctx.providerCallId) {
         participantConnected = false;
+        terminationReason = 'CALLER_DISCONNECTED';
         void (async () => {
           await interruptActiveSpeech(nowMs());
           const snap = dialogue.snapshot();
@@ -585,6 +691,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
           } else if (msg?.type === 'REQUEST_STATE') {
             void publishLabState('STATE_SYNC');
           } else if (msg?.type === 'STOP_SESSION') {
+            terminationReason = 'OPERATOR_STOPPED';
             void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
           }
         } catch {
@@ -620,6 +727,10 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       const m = evt?.metrics || evt;
       if (m?.type === 'stt_metrics' && typeof m.audioDurationMs === 'number') {
         usageTracker.addSttAudioSeconds(m.audioDurationMs / 1000);
+        if (readiness.liveBillable && usageTracker.snapshot().sttAudioSeconds > maxAudioSeconds) {
+          terminationReason = 'USAGE_CAP_EXCEEDED';
+          void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
+        }
       } else if (m?.type === 'llm_metrics') {
         usageTracker.addLlmUsage({
           inputTokens: m.promptTokens || 0,
@@ -642,6 +753,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   const baseAgent = verificationAgent(voiceMod, toolFn, dialogue, speak, {
     classifyTimeoutMs,
     fastPath: env.CALLING_FAST_PATH_ENABLED !== 'false',
+    llmEnabled: readiness.llmEnabled !== false,
     onClassifyArm: timer => {
       clearTimeout(classifyDeadline);
       classifyDeadline = timer;
@@ -665,20 +777,33 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   };
 
   try {
+    const sttRate = sttInstance?.sampleRate || Number(env.SARVAM_STT_SAMPLE_RATE || 16000);
+    const ttsRate = ttsInstance?.sampleRate || Number(env.SARVAM_SAMPLE_RATE || 24000);
     await session.start({
       agent: baseAgent,
       room: jobCtx.room,
       record: false,
-      inputOptions: { participantIdentity: ctx.providerCallId, textEnabled: false },
-      outputOptions: { transcriptionEnabled: false },
+      inputOptions: {
+        participantIdentity: ctx.providerCallId,
+        textEnabled: false,
+        audioSampleRate: sttRate,
+        audioNumChannels: 1,
+      },
+      outputOptions: {
+        transcriptionEnabled: false,
+        audioSampleRate: ttsRate,
+        audioNumChannels: 1,
+      },
     });
   } catch (err) {
+    terminationReason = 'SESSION_START_FAILED';
     dialogue.notifyDisconnected();
     await cleanupResources();
     throw err;
   }
 
   sessionDeadline = setTimeout(() => {
+    terminationReason = 'SESSION_DEADLINE_EXCEEDED';
     void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'WATCHDOG' });
   }, sessionDeadlineMs);
 
@@ -714,9 +839,10 @@ export async function createLiveKitAgentDefinition(loadModules = null) {
   const { cli, defineAgent, llm, ServerOptions, stt, voice } = agentsMod;
   const definition = defineAgent({
     prewarm: async proc => {
+      const isLiveMode = (process.env.VOICE_RUNTIME_MODE || '').toUpperCase() === 'LIVE_PROVIDER_WEBRTC';
       proc.userData.vad = await silero.VAD.load({
         sampleRate: 8000,
-        minSilenceDuration: 0.35,
+        minSilenceDuration: Number(process.env.CALLING_VAD_MIN_SILENCE_SEC ?? (isLiveMode ? 0.45 : 0.35)),
         activationThreshold: 0.55,
       });
     },

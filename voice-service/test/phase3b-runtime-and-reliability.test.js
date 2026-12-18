@@ -145,11 +145,11 @@ test('non-sensitive static phrase cache isolates frames, tracks hits, and strict
 });
 
 test('usage accounting, INR 1 economic estimation, and persistent SQLite live-budget guard enforce all limits and survive restart', () => {
-  // Economic estimate for a routine 38-second Sarvam Saaras v3 + Bulbul v3 + fast-path call
+  // Economic estimate for a routine 38-second Sarvam Saaras v4 (INR 0.49/min) + Bulbul v4 Flash (INR 2.00/1k chars) + fast-path call
   const fastPathCallCost = computeUsageCostEstimate({
-    sttModelKey: 'sarvam:saaras:v3',
-    llmModelKey: 'openai:gpt-4o-mini',
-    ttsModelKey: 'sarvam:bulbul:v3',
+    sttModelKey: 'sarvam:saaras:v4',
+    llmModelKey: 'none:disabled',
+    ttsModelKey: 'sarvam:bulbul:v4-flash',
     livekitTransportKey: 'local:livekit-sfu',
     telephonyTransportKey: 'pstn:india-sip',
     sttAudioSeconds: 14,
@@ -161,9 +161,22 @@ test('usage accounting, INR 1 economic estimation, and persistent SQLite live-bu
   }, DEFAULT_PRICING_CONFIG);
 
   assert.equal(fastPathCallCost.billingStatus, 'ESTIMATED_UNRECONCILED');
-  assert.ok(fastPathCallCost.totalEstimatedAttemptInr > 0.5 && fastPathCallCost.totalEstimatedAttemptInr < 1.0,
-    `Expected ~INR 0.80 routine attempt cost, got ${fastPathCallCost.totalEstimatedAttemptInr}`);
+  assert.ok(fastPathCallCost.totalEstimatedAttemptInr > 0.7 && fastPathCallCost.totalEstimatedAttemptInr < 1.0,
+    `Expected ~INR 0.896 routine v4-flash attempt cost, got ${fastPathCallCost.totalEstimatedAttemptInr}`);
   assert.ok(fastPathCallCost.estimatedCostPerVerifiedOrderInr > fastPathCallCost.totalEstimatedAttemptInr);
+
+  // Compatibility Bulbul v3 pricing check (INR 3.00 / 1,000 chars vs v4-flash INR 2.00 / 1,000 chars)
+  const v3CallCost = computeUsageCostEstimate({
+    sttModelKey: 'sarvam:saaras:v3',
+    llmModelKey: 'none:disabled',
+    ttsModelKey: 'sarvam:bulbul:v3',
+    livekitTransportKey: 'local:livekit-sfu',
+    sttAudioSeconds: 60,
+    ttsBillableCharacters: 1000,
+    livekitParticipantSeconds: 60,
+  }, DEFAULT_PRICING_CONFIG);
+  assert.equal(v3CallCost.breakdownInr.sttInr, 0.49);
+  assert.equal(v3CallCost.breakdownInr.ttsInr, 3.0);
 
   const tracker = createSessionUsageTracker({
     sttModelKey: 'sarvam:saaras:v3',
@@ -235,7 +248,7 @@ test('usage accounting, INR 1 economic estimation, and persistent SQLite live-bu
     assert.equal(reopened.reserveSession('sess-live-5', 0.5, 1028).code, 'EMERGENCY_SHUTDOWN_ACTIVE');
     reopened.close();
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 });
   }
 });
 
@@ -356,7 +369,7 @@ test('Voice Lab gateway enforces dev-only enablement, HMAC auth, TELEPHONY_DISAB
 
     await new Promise(r => enabledGw.close(r));
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 });
   }
 });
 
@@ -379,7 +392,7 @@ test('real @livekit/agents base-class fake providers, worker locks, 16-turn boun
     const release2 = acquireWorkerProcessLock(lockFile, 9999, () => false);
     release2();
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 });
   }
 
   // 2. Real DeterministicStreamingSTT + Silero VAD + DeterministicStreamingTTS + DeterministicFallbackLLM base-class verification
@@ -678,7 +691,7 @@ test('real @livekit/agents base-class fake providers, worker locks, 16-turn boun
     let prewarmedOpenAiLlm = false;
     const prodLlm = buildLLM(
       { openai: { LLM: class { constructor(o) { this.opts = o; } prewarm() { prewarmedOpenAiLlm = true; } } } },
-      { VOICE_RUNTIME_MODE: 'LIVE_PROVIDER_WEBRTC' },
+      { VOICE_RUNTIME_MODE: 'LIVE_PROVIDER_WEBRTC', VOICE_PROVIDER_PROFILE: 'SARVAM_OPENAI_HYBRID' },
     );
     assert.ok(prodLlm);
     assert.equal(prewarmedOpenAiLlm, true);
@@ -829,6 +842,8 @@ test('edge branches across phrase cache, USD cost models, budget expiry, gateway
     const bg = openLiveBudgetGuard(join(tmp, 'edge-budget.sqlite'), {
       cumulativeSpendingLimitInr: 10,
       maxSessionDurationSeconds: 20,
+      maxAuthorizedAttempts: 5,
+      maxLlmRequests: 4,
     });
     assert.equal(bg.reserveSession('').code, 'INVALID_SESSION_ID');
     assert.equal(bg.checkMidSessionBounds(null).ok, true);
@@ -912,6 +927,7 @@ test('edge branches across phrase cache, USD cost models, budget expiry, gateway
     assert.equal(emStop.json.budgetStatus.emergencyShutdown, true);
     // Live mode now blocked by emergency shutdown
     assert.equal((await signedGw(p1, 'POST', '/v1/dev/voice-lab/rooms', { ...validReq, mode: 'LIVE_PROVIDER_WEBRTC' })).json.error, 'EMERGENCY_SHUTDOWN_ACTIVE');
+    gwMissingLk.closeAllConnections?.();
     await new Promise(r => gwMissingLk.close(r));
 
     // Gateway dispatch failure rollback test (with LK keys set)
@@ -940,9 +956,10 @@ test('edge branches across phrase cache, USD cost models, budget expiry, gateway
     const dispFailRes = await signedGw(gwFailDisp.address().port, 'POST', '/v1/dev/voice-lab/rooms', { ...validReq, mode: 'LIVE_PROVIDER_WEBRTC' });
     assert.equal(dispFailRes.status, 503);
     assert.equal(dispFailRes.json.error, 'LIVEKIT_DISPATCH_FAILED');
+    gwFailDisp.closeAllConnections?.();
     await new Promise(r => gwFailDisp.close(r));
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* Windows SQLite WAL handle release */ }
   }
 
   // 4. Provider branches: batch _recognize, fallbackTranscript, STT error event, TTS streaming SynthesizeStream, LLM tool branches, readiness modes

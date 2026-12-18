@@ -63,6 +63,7 @@ class LivePostgresMultiTenantIntegrationTest {
         registry.add("spring.datasource.password", () -> PG_PASS);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
         registry.add("ordexa.security.jwt.secret", () -> "live-postgresql-integration-test-jwt-secret-key-min-32-bytes");
+        registry.add("ordexa.calling.scheduler-enabled", () -> false);
     }
 
     @BeforeAll
