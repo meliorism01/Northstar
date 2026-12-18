@@ -1,8 +1,9 @@
 # NORTHSTAR — Engineering Handover
 
-**Date:** 18 December 2026 (Asia/Kolkata)  
-**Active Branch:** `feat/calling-conversational-intelligence`  
-**Latest Verified Phase 3A Code Checkpoint:** `92d498a5a85a0fcbc5abd04246159107db2351cc`  
+**Date:** 19 December 2026 (Asia/Kolkata)  
+**Active Branch:** `feat/calling-real-voice-runtime`  
+**Latest Verified Phase 3B Code Checkpoint:** `1f09c3a778b7ffe4b9a11e68743b5f03a372a496`  
+**Phase 3A Verified Baseline:** `92d498a5a85a0fcbc5abd04246159107db2351cc` (handover `0b8c4d2`, `feat/calling-conversational-intelligence`)  
 **Phase 2D Verified Baseline:** `455fa878945122251cdc21f935b673f8975d80d5` (handover `644f8e7`, `feat/calling-unified-cod-enrollment`)  
 **Phase 2C Verified Baseline:** `46b9fc6769655b3b6d92148320525e4ade7344ad` (handover `ae8e165f88bde26bdb9bc1328bc73c998be3d480`, `feat/calling-durable-dispatch-v2`)  
 **Preserved Phase 2C Draft Branch:** `953d6ee` (`feat/calling-durable-dispatch`, preserved untouched)  
@@ -14,14 +15,12 @@
 
 ## 1. Current Architecture
 
-- **Authoritative Core (`server/`):** Java 21, Spring Boot 3.4.3, Spring Security (stateless workspace JWT + RBAC), Hibernate 6.6 (`ddl-auto=validate`), Flyway (`V1`–`V13`), PostgreSQL 18.7. Spring Boot is the sole business decision-maker for canonical order ingestion, unified COD calling enrollment (`CallingEnrollmentService`), durable dispatch outbox state (`call_dispatches`), post-verification order context (`POST /api/v1/calling/webhooks/context`), Phase 2B/3A outcome authorization (`CallingOutcomeAuthorization` + `CallingIntentPolicy`), deterministic 4-pillar RTO scoring, and NBIE rescue recommendations.
-- **Conversational Voice Subsystem (`voice-service/`):**
-  - Node 24 HTTP dispatch & status gateway (`src/server.js`, port `3104`, currently `DRY_RUN` with `liveCallsEnabled: false`) backed by a durable local SQLite WAL ledger (`src/lib/dispatch-ledger.js`, `synchronous=FULL`) scoped by `(account, tenant, request_key)` and `UNIQUE (account, attempt)`.
-  - Explicit 13-state dialogue engine (`src/lib/dialogue-state.js`), Tier-1 deterministic English/Hindi/Hinglish/Devanagari contextual fast-path + selective Tier-2 LLM fallback (`src/lib/intent-recognizer.js`), correlated monotonic performance telemetry (`src/lib/telemetry.js`), verification agent profile (`profiles/northstar-cod-verify/agent.js`), and LiveKit worker runtime (`src/livekit-worker.js`).
-  - Zero customer/order PII in LiveKit job metadata: only after recipient verification (`buyer full name + undisclosed order reference >= 6 chars`) does the worker retrieve sanitized order context via dual-signed `POST /api/v1/calling/webhooks/context` to answer customer questions and request explicit COD confirmation.
-- **Unified COD Enrollment & Durable Dispatch (`CallingEnrollmentService`, `DispatchOutbox`, `DispatchCoordinator`, `DispatchWorker`):**
-  - Atomic in-transaction enrollment across all 10 canonical order ingestion entrypoints into `call_sessions` and 9-state `call_dispatches` (`V13__calling_dispatch_outbox.sql`, `checksum = -2107061353`) with 30s PostgreSQL leases, `lease_token` fencing, and bounded `STATUS` reconciliation.
-- **Frontend (`src/`):** React 18.3, Vite 6.4, Tailwind CSS, Zustand (`http://127.0.0.1:5173`, proxying `/api` to `http://127.0.0.1:8080`).
+- **Authoritative Core (`server/`):** Java 21, Spring Boot 3.4.3, Spring Security (stateless workspace JWT + RBAC), Hibernate 6.6 (`ddl-auto=validate`), Flyway (`V1`–`V13`), PostgreSQL 18.7. Spring Boot remains the sole business decision-maker for canonical order ingestion, unified COD calling enrollment (`CallingEnrollmentService`), durable dispatch outbox state (`call_dispatches`), post-verification order context (`POST /api/v1/calling/webhooks/context`), Phase 2B/3A/3B outcome authorization (`CallingOutcomeAuthorization` + `CallingIntentPolicy` + `SpokenReferenceNormalizer`), isolated developer Voice Lab coordination (`VoiceLabController` / `VoiceLabService`, disabled by default), deterministic 4-pillar RTO scoring, and NBIE rescue recommendations.
+- **Real-Time WebRTC & Conversational Voice Subsystem (`voice-service/`):**
+  - Node `v24.19.0` HTTP dispatch & status gateway (`src/server.js`, port `3104`, running in `DRY_RUN` with `liveCallsEnabled: false`) backed by durable local SQLite WAL ledgers (`src/lib/dispatch-ledger.js` and `src/lib/usage-cost.js` live-budget guard initialized at `INR 0.00`).
+  - Real LiveKit WebRTC runtime (`@livekit/agents@1.2.6`, `@livekit/rtc-node@0.13.25`, `@livekit/agents-plugin-silero@1.2.6` local 8 kHz ONNX VAD, `@livekit/agents-plugin-sarvam@1.2.6`, `@livekit/agents-plugin-openai@1.2.6`, `@livekit/agents-plugin-elevenlabs@1.2.6`) paired with native loopback `livekit-server.exe` (`v1.14.1`, managed via `scripts/voice-lab-stack.ps1`).
+  - Explicit 13-state dialogue engine (`src/lib/dialogue-state.js`), spoken alphanumeric/Hindi/Devanagari reference normalizer (`src/lib/spoken-reference.js`), allowlist-enforced static phrase audio cache (`src/lib/phrase-cache.js`), Tier-1 deterministic contextual fast-path + selective Tier-2 LLM fallback (`src/lib/intent-recognizer.js`), real `@livekit/agents` base-class fake streaming adapters (`src/lib/providers.js`), correlated worker + browser WebRTC telemetry (`src/lib/telemetry.js`), verification profile (`profiles/northstar-cod-verify/agent.js`), and LiveKit worker (`src/livekit-worker.js`).
+- **Frontend (`src/`):** React 18.3, Vite 6.4, Tailwind CSS, Zustand, `livekit-client@2.18.2` (`http://127.0.0.1:5173`, including isolated developer laboratory `/dev/voice-lab` gated by dev build + backend `CALLING_VOICE_LAB_ENABLED` + `ADMIN` RBAC).
 - **Intelligence Microservices:**
   - `ocr-service` (port `8091`): FastAPI + PaddleOCR CPU (`PP-OCRv5` EN + Devanagari) — running and verified locally.
   - `ai-service` (port `8092`): FastAPI + `Qwen/Qwen3-VL-2B-Instruct` — outside the voice loop; offline on this workstation due to CPU FP32 RAM limits.
@@ -37,25 +36,26 @@
 | **Phase 2A — Simulator Isolation** | Complete (`eb1bcfe`) | Read-only `CallingSimulatorService` (`39/39` branches, 100%), zero external dispatch, zero canonical mutations, Node `/v1/calls/simulate-callback` retired (`404`). |
 | **Phase 2B — Outcome Authorization** | Complete (`ea5049b`) | `CallingOutcomeAuthorization` + `CallingIntentPolicy`, `150/150` multilingual synthetic TSV rows, recipient verification, negation/conditional blocks, human-review gates. |
 | **Phase 2C — Durable Calling Dispatch** | Complete (`46b9fc6`) | 9-state `call_dispatches` outbox (`V13` checksum `-2107061353`), `94.29%` branch / `100%` line coverage across dispatch/claim/recovery classes, Node 24 SQLite WAL ledger (`100%` ledger coverage). |
-| **Phase 2D — Unified COD Enrollment** | Complete (`455fa87`) | `CallingEnrollmentService` (`96.88%` branch / `100.00%` line), all 10 canonical order intake entrypoints unified atomically, `WooCommerceOrderAdapter` `processing`/`on-hold`/`date_paid_gmt` fixed. |
-| **Phase 3A — Conversational Intelligence & Voice Dialogue Engine** | Complete (`92d498a5a85a0fcbc5abd04246159107db2351cc`) | `393/393` executed Java tests (`1` Docker skip; `22/22` native PostgreSQL `:5433` tests including cross-process Node worker <-> Spring Boot <-> PostgreSQL E2E), `175/175` multilingual synthetic TSV cases (`150` Phase 2B + `25` multi-turn Phase 3A), `34/34` Node 24 tests (`dialogue-state.js` `96.88%`, `agent.js` `93.26%`, `telemetry.js` `92.00%`, `intent-recognizer.js` `91.74%`), `CallingOutcomeAuthorization` `99.49%` branch / `100%` line, `CallingIntentPolicy` `92.67%` branch / `100%` line, Vite build, and Edge smoke + Calling UI checks passing. |
+| **Phase 2D — Unified COD Enrollment** | Complete (`455fa87`) | `CallingEnrollmentService` (`96.88%` branch / `100.00%` line), all 10 canonical order intake entrypoints unified atomically. |
+| **Phase 3A — Conversational Intelligence** | Complete (`92d498a`) | 13-state dialogue engine, Tier-1 fast-path + Tier-2 fallback, `175/175` multilingual synthetic TSV cases, provider-free conversation & interruption harness. |
+| **Phase 3B — Real Voice Runtime, Provider Readiness & WebRTC Voice Lab** | Complete (`1f09c3a778b7ffe4b9a11e68743b5f03a372a496`) | Resolved all 8 LiveKit SDK/CLI blockers on Windows without Docker; provisioned native `livekit-server.exe` `v1.14.1` + `@livekit/agents@1.2.6` + `@livekit/rtc-node@0.13.25` + Silero ONNX VAD; verified bidirectional WebRTC RTP audio + mid-speech barge-in (`347` pkts / `78,211` B in unit E2E; `286` pkts / `65,988` B in `/dev/voice-lab` UI E2E); `395/395` executed Java tests (`VoiceLabController` `100%`, `VoiceLabService` `94.44%`, `SpokenReferenceNormalizer` `91.27%` branch); `41/41` Node 24 tests (`97.50%` line / `86.46%` branch; `livekit-worker.js` `95.05%` line / `78.69%` branch); `22/22` Edge smoke checks passing. |
 
 ---
 
 ## 3. Remaining Blockers & Operational Constraints
 
-1. **Downstream Execution of Reviewable Proposals (Phase 3B Scope):** `CALLBACK_REQUEST`, `ADDRESS_CHANGE_REQUEST`, `OPT_OUT`, and `HUMAN_ASSISTANCE` emit validated `ActionProposal` contracts and safely route sessions to `ESCALATED` (`REQUIRES_HUMAN_REVIEW`), awaiting downstream callback scheduling, operator review actions, and event-driven V2 RTO/NBIE recomputation in Phase 3B.
-2. **Local LiveKit WebRTC Runtime & Live Speech Providers:** `voice-service/node_modules` (`@livekit/agents`, `@livekit/rtc-node`) and a local `livekit-server` SFU binary are not installed in this offline workspace. `CALLING_PROVIDER=SANDBOX` and `CALLING_DISPATCH_MODE=DRY_RUN` remain enforced (`liveCallsEnabled: false`). Live SIP trunks, WebRTC browser audio (`browserPlayoutLatencyMs`), cloud STT/TTS network latencies, and noisy human speech remain to be benchmarked in staging.
-3. **Single-Host Gateway Ledger & LiveKit Positive-Only Lookup:** `dispatch-ledger.js` uses single-host `node:sqlite` (`WAL`, `synchronous=FULL`) per `CALLING_PROVIDER_ACCOUNT`; `livekit-server-sdk@2.15.1` supports `Recovery.POSITIVE_LOOKUP` only (absent participant routes to `REVIEW` after 3 checks).
-4. **Workstation Hardware Block (`ai-service`) & Docker Absence:** Local CPU FP32 `Qwen3-VL-2B-Instruct` exceeds ~15.73 GiB usable RAM and stays offline/outside the voice loop; Docker Desktop is unavailable locally (`PostgresTestcontainersIntegrationTest` skips cleanly while native `:5433` suites run directly).
+1. **Unverified Live Cloud Speech & LLM Execution:** Cloud plugins (`Sarvam saaras:v3`, `bulbul:v3`, `OpenAI gpt-4o-mini`, `ElevenLabs`) are installed and wired, but paid API calls remain disabled (`LIVE_BUDGET_LIMIT_INR=0`, `CALLING_PROVIDER=SANDBOX`, `CALLING_DISPATCH_MODE=DRY_RUN`). Real human microphone speech, Indian telephony SNR, spoken-reference ASR WER, and live provider P50/P95 latencies require a bounded paid pilot.
+2. **Spoken Order-Reference Recall Friction:** Spoken digit/letter/Hindi-number variants now normalize safely, but requiring ordinary buyers on an unexpected call to recall a 6+ char alphanumeric order ID remains high-friction; review the proposed buyer-name + PIN/locality design in `docs/AI_CALLING_PHASE_3B_VOICE_RUNTIME_REPORT.md` before commercial rollout.
+3. **Downstream Review Execution Deferred:** `CALLBACK_REQUEST`, `ADDRESS_CHANGE_REQUEST`, `OPT_OUT`, and `CANCELLATION_REQUEST` emit validated `ActionProposal` contracts and route safely to `ESCALATED` (`REQUIRES_HUMAN_REVIEW`), awaiting downstream callback rescheduling, operator review execution, and post-call RTO/NBIE recomputation.
+4. **Host Constraints:** Single-host SQLite WAL ledgers (`dispatch-ledger.js` and `live-budget-guard.sqlite`), positive-only LiveKit participant lookup (`livekit-server-sdk@2.15.1`), workstation CPU RAM block on `Qwen3-VL-2B` and `MultilingualModel`, and no local Docker daemon.
 
 ---
 
-## 4. Exact Next Tasks (Recommended Phase 3B Starting Point)
+## 4. Exact Next Tasks (Recommended Next Milestone)
 
-1. **Callback Rescheduling & TRAI-DND Window Execution:**
-   - Convert validated `ActionProposal(CALLBACK_REQUEST, preferredWindow)` outcomes into bounded, TRAI-DND-compliant follow-up call scheduling (`MORNING` / `AFTERNOON` / `EVENING` / `LATER`) within `CallSession.maxAttempts`.
-2. **Operator Review Workflow for Address Modification, Cancellation & Opt-Out:**
-   - Implement merchant operator review endpoints and UI actions (`APPROVE` / `REJECT` with optimistic `order_version` locking) for `ADDRESS_CHANGE_REQUEST`, `CANCELLATION_REQUEST`, `WRONG_RECIPIENT`, and `OPT_OUT` proposals, persisting global customer DNC preferences only upon authorized confirmation/review.
+1. **Bounded Live Provider Benchmarking in `/dev/voice-lab` (Requires Explicit Spend Authorization):**
+   - Configure `SARVAM_API_KEY` + `OPENAI_API_KEY` and an explicitly approved `LIVE_BUDGET_LIMIT_INR` cap to benchmark real human microphone speech in `LIVE_PROVIDER_WEBRTC` mode across English, Hindi, and Hinglish code-switching, measuring real cloud STT/TTS P50/P95 latency and spoken reference WER.
+2. **Downstream Business Action Execution & Operator Review Workflows:**
+   - Implement TRAI-DND-compliant callback rescheduling (`CALLBACK_REQUEST` windows within `CallSession.maxAttempts`) and optimistic-locked (`order_version`) operator `APPROVE` / `REJECT` workflows for `ADDRESS_CHANGE_REQUEST`, `CANCELLATION_REQUEST`, `WRONG_RECIPIENT`, and `OPT_OUT`.
 3. **Event-Driven RTO V2 & NBIE Post-Call Integration:**
-   - Recompute versioned V2 RTO risk scores and NBIE rescue recommendations immediately after committed call outcomes (`CONFIRMED`, `DELIVERY_DISPUTE`, `CALLBACK_REQUESTED`, `ESCALATED`, `NO_ANSWER` exhaustion) and suppress duplicate NBIE outreach while COD verification is active or resolved.
+   - Recompute versioned RTO risk assessments and NBIE rescue recommendations upon committed call outcomes and suppress duplicate outreach while COD verification is active or resolved.
