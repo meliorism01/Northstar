@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { signPayload, verifySignature } from '../../src/lib/signature.js';
 
+const CAPTURE_SEAL = Symbol('northstar.trustedCapture');
+
 const QUESTIONS = {
   'en-IN': [
     'Hello, I am an automated assistant. This call may be recorded. If you placed an order, please state your full name and order reference, in that order. Never share an OTP or payment details.',
     'Do you want to confirm that order and accept cash on delivery? Please state your decision explicitly.',
+    'Please state your decision in full words: say confirm my order, or tell us if you need our team to review.',
   ],
   'hi-IN': [
     'नमस्ते, मैं एक स्वचालित सहायक हूँ। यह कॉल रिकॉर्ड हो सकती है। अगर आपने ऑर्डर किया है तो अपना पूरा नाम और फिर ऑर्डर नंबर बताइए। ओटीपी या भुगतान की जानकारी न दें।',
     'क्या आप उसी ऑर्डर को कन्फर्म करके डिलीवरी पर नकद भुगतान करना चाहते हैं? अपना निर्णय साफ़ बताइए।',
+    'कृपया अपना निर्णय पूरे शब्दों में साफ़ बताइए, या बताइए यदि आप हमारी टीम से बात करना चाहते हैं।',
   ],
 };
 
@@ -28,19 +32,59 @@ const TOOLS = {
   mark_uncertain: ['UNCERTAIN', 'Missing, ambiguous or contradictory intent'],
 };
 
+const BARE_OR_REPEAT = new Set([
+  'yes', 'ok', 'okay', 'sure', 'please repeat', 'repeat please', 'can you repeat',
+  'haan', 'han', 'haan ji', 'ji haan', 'theek hai', 'dobara boliye', 'kya bola',
+  'हाँ', 'हाँ जी', 'जी हाँ', 'ठीक है', 'दोबारा बोलिए', 'फिर से बोलिए',
+]);
+
+function validSecret(secret) {
+  return typeof secret === 'string' && secret.length >= 32 && !secret.startsWith('northstar-dev-');
+}
+
+function plausibleIdentity(raw) {
+  if (raw.includes('?') || /\b(not|no|nahi|nahin|mat|wrong|galat|refuse)\b|नहीं|मत|गलत/iu.test(raw)) {
+    return false;
+  }
+  const tokens = raw.trim().split(/\s+/)
+    .map(t => t.replace(/^[,.;:!।"'()[\]]+|[,.;:!।"'()[\]]+$/gu, ''))
+    .filter(Boolean);
+  if (tokens.length < 2) return false;
+  const refIdx = tokens.findIndex((t, idx) => idx > 0 && /^[a-z0-9-]{6,64}$/iu.test(t) && /\d/.test(t));
+  return refIdx >= 1;
+}
+
+function isBareOrRepeat(raw) {
+  const cleaned = raw.trim().replace(/\s+/g, ' ').toLowerCase().replace(/[.!।?]$/u, '').trim();
+  return BARE_OR_REPEAT.has(cleaned);
+}
+
 export function dispatchMetadata(body, roomName, providerCallId, secret) {
-  const { callSessionId, callAttemptId, orderId, merchantId, lang } = body;
-  const context = JSON.stringify({ callSessionId, callAttemptId, orderId, merchantId, lang, providerCallId, roomName });
+  const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount } = body;
+  const acct = typeof providerAccount === 'string' && /^[a-zA-Z0-9_.:-]{1,64}$/.test(providerAccount.trim())
+    ? providerAccount.trim()
+    : undefined;
+  const context = JSON.stringify({
+    callSessionId, callAttemptId, orderId, merchantId, lang, providerCallId, roomName,
+    ...(acct ? { providerAccount: acct } : {}),
+  });
   const ts = Math.floor(Date.now() / 1000);
   return JSON.stringify({ context, ts, signature: signPayload(secret, ts, 'dispatch:' + context) });
 }
 
-export function readDispatch(metadata, room, secret) {
+export function readDispatch(metadata, room, secret, expectedAccount = process.env.CALLING_PROVIDER_ACCOUNT) {
+  if (!validSecret(secret)) throw new Error('Invalid dispatch');
   const { context, ts, signature } = JSON.parse(metadata);
   if (!verifySignature(secret, ts, signature, 'dispatch:' + context)) throw new Error('Invalid dispatch');
   const ctx = JSON.parse(context);
+  const expectedAcct = typeof expectedAccount === 'string' && expectedAccount.trim()
+    ? expectedAccount.trim()
+    : undefined;
   if (!room || ctx.roomName !== room || !ctx.providerCallId || !ctx.callSessionId || !ctx.callAttemptId ||
-      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(QUESTIONS, ctx.lang)) throw new Error('Invalid call binding');
+      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(QUESTIONS, ctx.lang) ||
+      (ctx.providerAccount ?? undefined) !== expectedAcct) {
+    throw new Error('Invalid call binding');
+  }
   return ctx;
 }
 
@@ -50,8 +94,9 @@ export function interpret(response, proposal) {
       typeof d.reason !== 'string' || !d.reason || typeof d.reviewRequired !== 'boolean' ||
       typeof d.applied !== 'boolean' || d.idempotentReplay !== (d.decision === 'DUPLICATE')) return 'UNKNOWN';
   if (d.applied) {
-    return proposal.transcriptTurns?.length === 4 && d.decision === 'AUTHORIZED' && !d.reviewRequired && d.reason === 'EXPLICIT_CONFIRMATION' &&
-      proposal.outcome === 'CONFIRMED' ? 'APPLIED' : 'UNKNOWN';
+    const turnCount = proposal.transcriptTurns?.length;
+    return (turnCount === 4 || turnCount === 6) && d.decision === 'AUTHORIZED' && !d.reviewRequired &&
+      d.reason === 'EXPLICIT_CONFIRMATION' && proposal.outcome === 'CONFIRMED' ? 'APPLIED' : 'UNKNOWN';
   }
   if (d.reviewRequired) {
     if (d.decision === 'REQUIRES_CLARIFICATION') return 'CLARIFICATION';
@@ -71,7 +116,9 @@ export async function postOutcomeWebhook(proposal, { backendBaseUrl, webhookSecr
     'X-Northstar-Timestamp': String(ts),
     'X-Northstar-Signature': signPayload(webhookSecret, ts, raw),
   };
-  if (evidenceSecret) headers['X-Northstar-Evidence-Signature'] = signPayload(evidenceSecret, ts, raw);
+  if (proposal?.[CAPTURE_SEAL] === true && validSecret(evidenceSecret) && evidenceSecret !== webhookSecret) {
+    headers['X-Northstar-Evidence-Signature'] = signPayload(evidenceSecret, ts, raw);
+  }
   try {
     const res = await send(new URL('/api/v1/calling/webhooks/provider', backendBaseUrl), {
       method: 'POST', headers, body: raw, redirect: 'error', signal: AbortSignal.timeout(8000),
@@ -87,9 +134,18 @@ export async function postOutcomeWebhook(proposal, { backendBaseUrl, webhookSecr
 export function closing(result, lang) {
   const en = lang === 'en-IN';
   if (result === 'APPLIED') return en ? 'Your order is confirmed.' : 'आपका ऑर्डर कन्फर्म हो गया है।';
-  if (result === 'REVIEW' || result === 'CLARIFICATION') {
+  if (result === 'CLARIFICATION') {
+    return en
+      ? 'We could not verify a clear response. Our team will review this order. Thank you.'
+      : 'हम स्पष्ट जवाब सत्यापित नहीं कर सके। हमारी टीम इस ऑर्डर की जाँच करेगी। धन्यवाद।';
+  }
+  if (result === 'REVIEW') {
     return en ? 'This needs human review. Thank you.' : 'इसकी जाँच हमारी टीम को करनी होगी। धन्यवाद।';
   }
+  if (result === 'REJECTED') {
+    return en ? 'This request could not be accepted. Thank you.' : 'यह अनुरोध स्वीकार नहीं किया जा सका। धन्यवाद।';
+  }
+  if (result === 'DUPLICATE' || result === 'RECEIVED') return '';
   return en ? 'I cannot verify the result. Thank you.' : 'मैं नतीजा सत्यापित नहीं कर सकती। धन्यवाद।';
 }
 
@@ -100,8 +156,10 @@ export function createDialogue(ctx, deliver, finish) {
   const start = Date.now();
   let terminal = false;
   let listening = false;
-  function append(role, text) {
-    turns.push({ role, text, language: lang, turnIndex: turns.length, occurredAt: new Date().toISOString() });
+  function append(role, text, confidence) {
+    const turn = { role, text, language: lang, turnIndex: turns.length, occurredAt: new Date().toISOString() };
+    if (confidence !== undefined) turn.confidence = confidence;
+    turns.push(turn);
   }
 
   async function propose(outcome, args = {}) {
@@ -114,19 +172,22 @@ export function createDialogue(ctx, deliver, finish) {
         ('callbackPreference' in args && (outcome !== 'CALLBACK_REQUESTED' ||
           !['LATER', 'MORNING', 'AFTERNOON', 'EVENING'].includes(args.callbackPreference)))) return 'REJECTED';
     terminal = true;
-    const result = await deliver({
+    const payload = {
       ...binding, schemaVersion: 2, eventId: randomUUID(), eventType: 'CALL_COMPLETED',
       provider: 'VOICE_SERVICE', executionMode: 'LIVE', occurredAt: new Date().toISOString(),
       durationSeconds: Math.round((Date.now() - start) / 1000),
       outcome, ...args, transcriptTurns: turns.slice(),
-    });
+    };
+    Object.defineProperty(payload, CAPTURE_SEAL, { value: true, enumerable: false });
+    Object.freeze(payload);
+    const result = await deliver(payload);
     finish(result, outcome);
     return result;
   }
 
   return {
     async ask(speak) {
-      if (terminal || ![0, 2].includes(turns.length)) return;
+      if (terminal || ![0, 2, 4].includes(turns.length)) return;
       const question = QUESTIONS[lang][turns.length / 2];
       await speak(question);
       if (!terminal) {
@@ -134,14 +195,19 @@ export function createDialogue(ctx, deliver, finish) {
         listening = true;
       }
     },
-    receive(text) {
+    receive(text, confidence) {
       if (terminal) return 'CLOSED';
       if (!listening || !text || text.length > 500) return 'UNCERTAIN';
       listening = false;
-      append('CUSTOMER', text);
+      const validConf = typeof confidence === 'number' && Number.isFinite(confidence) &&
+        confidence >= 0 && confidence <= 1 ? confidence : undefined;
+      append('CUSTOMER', text, validConf);
       // Only progress past the identity prompt on a plausible reference. Spring checks both facts.
-      if (turns.length === 2 && /^.{2,100} [a-z0-9-]{6,64}$/iu.test(text.trim()) && /\d/.test(text)) {
+      if (turns.length === 2 && plausibleIdentity(text)) {
         return 'ASK_INTENT';
+      }
+      if (turns.length === 4 && isBareOrRepeat(text)) {
+        return 'CLARIFY_INTENT';
       }
       return 'CLASSIFY';
     },
@@ -183,19 +249,23 @@ const VOICEMAIL_PATTERNS = [
   /(after|at)\s+the\s+(tone|beep)/i,
 ];
 
-export function verificationAgent(voice, tool, dialogue, speak) {
+export function verificationAgent(voice, tool, dialogue, speak, { classifyTimeoutMs = 0, onClassifyArm } = {}) {
   class VerificationAgent extends voice.Agent {
     async onUserTurnCompleted(_chatCtx, message) {
       const text = message.textContent || '';
-      const stage = dialogue.receive(text);
+      const stage = dialogue.receive(text, message.transcriptConfidence);
       if (stage === 'CLOSED') throw new voice.StopResponse();
       if (VOICEMAIL_PATTERNS.some(pattern => pattern.test(text))) {
         await dialogue.propose('NO_ANSWER');
-      } else if (stage === 'ASK_INTENT') {
+      } else if (stage === 'ASK_INTENT' || stage === 'CLARIFY_INTENT') {
         await dialogue.ask(speak);
       } else if (stage === 'UNCERTAIN') {
         await dialogue.propose('UNCERTAIN');
       } else {
+        if (classifyTimeoutMs > 0) {
+          const timer = setTimeout(() => void dialogue.propose('UNCERTAIN'), classifyTimeoutMs);
+          onClassifyArm?.(timer);
+        }
         return;
       }
       throw new voice.StopResponse();

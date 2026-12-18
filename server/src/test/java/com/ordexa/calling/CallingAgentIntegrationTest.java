@@ -384,4 +384,47 @@ class CallingAgentIntegrationTest extends CallingCallbackFixture {
         assertThat(jdbc.queryForObject("select count(*) from customer_behavioural_events where order_id=? " +
                 "and event_type='CALL_VERIFICATION_CONFIRMED'", Integer.class, id(p, "orderId"))).isOne();
     }
+
+    @Test
+    void unattestedDigestIsolationAccountMismatchDisclosedReferenceAndSixTurnClarification() throws Exception {
+        var p = fixture();
+        // 1. Unexpected foreign providerAccount fails closed with BINDING_MISMATCH
+        assertThat(signed(next(p).put("providerAccount", "foreign-acct")).get("reason").asText())
+                .isEqualTo("BINDING_MISMATCH");
+
+        // 2. Unattested eventId cannot impersonate a duplicate of a subsequent attested callback
+        assertThat(signed(p, false).get("reason").asText()).isEqualTo("UNTRUSTED_CAPTURE");
+        assertThat(signed(p, true).get("reason").asText()).isEqualTo("EVENT_CONFLICT");
+        assertThat(orderStatus(p)).isEqualTo("CREATED");
+
+        // 3. 6-turn bounded clarification / constructive self-correction succeeds on the open attempt
+        var clarified = next(p);
+        String now = OffsetDateTime.now(clock).toString();
+        var turns = clarified.putArray("transcriptTurns");
+        var text = List.of(
+                "नमस्ते, मैं एक स्वचालित सहायक हूँ। यह कॉल रिकॉर्ड हो सकती है। अगर आपने ऑर्डर किया है तो अपना पूरा नाम और फिर ऑर्डर नंबर बताइए। ओटीपी या भुगतान की जानकारी न दें।",
+                "मेरा नाम Buyer ORD-123456 है, ऑर्डर नंबर ORD-123456।",
+                "क्या आप उसी ऑर्डर को कन्फर्म करके डिलीवरी पर नकद भुगतान करना चाहते हैं? अपना निर्णय साफ़ बताइए।",
+                "हाँ",
+                "कृपया अपना निर्णय पूरे शब्दों में साफ़ बताइए, या बताइए यदि आप हमारी टीम से बात करना चाहते हैं।",
+                "हाँ जी, ऑर्डर कन्फर्म कर दीजिए।");
+        for (int i = 0; i < text.size(); i++) {
+            turns.addObject().put("role", i % 2 == 0 ? "AGENT" : "CUSTOMER").put("text", text.get(i))
+                    .put("turnIndex", i).put("language", "hi-IN").put("occurredAt", now);
+        }
+        var confirmed = signed(clarified);
+        assertThat(confirmed.get("applied").asBoolean()).isTrue();
+        assertThat(confirmed.get("reason").asText()).isEqualTo("EXPLICIT_CONFIRMATION");
+        assertThat(orderStatus(p)).isEqualTo("CONFIRMED");
+
+        // 4. Agent-disclosed order reference fails closed to REQUIRES_HUMAN_REVIEW / RECIPIENT_UNVERIFIED
+        var disclosed = fixture();
+        ((ObjectNode) disclosed.at("/transcriptTurns/0")).put("text",
+                "नमस्ते, ऑर्डर ORD-123456 के लिए अपना नाम और ऑर्डर नंबर बताइए।");
+        var review = signed(disclosed);
+        assertThat(review.get("applied").asBoolean()).isFalse();
+        assertThat(review.get("decision").asText()).isEqualTo("REQUIRES_HUMAN_REVIEW");
+        assertThat(review.get("reason").asText()).isEqualTo("RECIPIENT_UNVERIFIED");
+        assertThat(orderStatus(disclosed)).isEqualTo("CREATED");
+    }
 }

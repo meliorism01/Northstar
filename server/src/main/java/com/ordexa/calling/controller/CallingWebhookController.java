@@ -58,8 +58,11 @@ public class CallingWebhookController {
             Clock clock,
             CallingProperties settings,
             @Value("${ordexa.calling.evidence-secret:}") String evidenceSecret) {
-        this.evidenceSecret = !evidenceSecret.isBlank() && evidenceSecret.length() >= 32 && !evidenceSecret.equals(settings.webhookSecret())
-                && settings.webhookSecret().length() >= 32 && !settings.webhookSecret().startsWith("northstar-dev-")
+        String webhookSecret = settings.webhookSecret();
+        this.evidenceSecret = evidenceSecret != null && !evidenceSecret.isBlank()
+                && evidenceSecret.length() >= 32 && !evidenceSecret.startsWith("northstar-dev-")
+                && webhookSecret != null && !evidenceSecret.equals(webhookSecret)
+                && webhookSecret.length() >= 32 && !webhookSecret.startsWith("northstar-dev-")
                 ? evidenceSecret : null;
         this.signatureVerifier = signatureVerifier;
         this.callingService = callingService;
@@ -118,7 +121,7 @@ public class CallingWebhookController {
                 WebhookSignatureVerifier.computeSignatureWithSecret(evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody)
                         .getBytes(StandardCharsets.UTF_8), evidenceSignature.getBytes(StandardCharsets.UTF_8));
         OutcomeDecision result = callingService.processProviderWebhook(
-                payload, attested, signatureVerifier.computeSignature(0, rawBody));
+                payload, attested, signatureVerifier.computeSignature(0, (attested ? "attested:" : "unattested:") + rawBody));
         return ResponseEntity.ok(ApiResponse.success("Webhook processed", result, clock));
     }
 }

@@ -17,7 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class CallingWebhookControllerTest {
-    private final Clock clock = Clock.systemUTC();
+    private final Clock clock = Clock.fixed(java.time.Instant.parse("2026-12-18T09:00:00Z"), java.time.ZoneOffset.UTC);
     private final long ts = clock.instant().getEpochSecond();
     private final String key = UUID.randomUUID().toString();
     private final String evidence = UUID.randomUUID().toString();
@@ -41,15 +41,20 @@ class CallingWebhookControllerTest {
 
     @Test
     void evidenceKeysMustBeSeparateAndConfiguredWithoutDevelopmentDefaults() {
+        var digests = org.mockito.ArgumentCaptor.forClass(String.class);
         submit(key, "", body, false);
         submit(key, "short", body, true);
+        submit(key, "northstar-dev-calling-evidence-signing-secret-32b", body, true);
         submit(key, key, body, true);
         submit("short", evidence, body, true);
         submit(null, evidence, body, true);
         submit(key, evidence, body, false);
-        verify(workflow, times(6)).processProviderWebhook(any(), eq(false), anyString());
+        verify(workflow, times(7)).processProviderWebhook(any(), eq(false), digests.capture());
+        String unattestedDigest = digests.getValue();
+        var attestedDigests = org.mockito.ArgumentCaptor.forClass(String.class);
         submit(key, evidence, body, true);
-        verify(workflow).processProviderWebhook(any(), eq(true), anyString());
+        verify(workflow).processProviderWebhook(any(), eq(true), attestedDigests.capture());
+        assertThat(attestedDigests.getValue()).isNotEqualTo(unattestedDigest);
     }
 
     @Test

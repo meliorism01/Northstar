@@ -46,9 +46,12 @@ public class CallingOutcomeAuthorization {
         if (order == null || customer == null || !s.getMerchantId().equals(order.getMerchantId())
                 || !s.getMerchantId().equals(customer.getMerchantId())
                 || order.getCustomer() == null || !customer.getId().equals(order.getCustomer().getId())) return false;
-        return legacy(p) ? p.merchantId() == null && p.orderId() == null && p.provider() == null
+        String configuredAccount = settings.providerAccount();
+        String expectedAccount = (configuredAccount == null || configuredAccount.isBlank()) ? null : configuredAccount.trim();
+        return legacy(p)
+                ? p.merchantId() == null && p.orderId() == null && p.provider() == null && p.providerAccount() == null
                 : s.getMerchantId().equals(p.merchantId()) && order.getId().equals(p.orderId())
-                && a.getProvider().equals(p.provider());
+                        && a.getProvider().equals(p.provider()) && Objects.equals(expectedAccount, p.providerAccount());
     }
 
     public OutcomeDecision decide(OutcomeProposal p, CallSession s, CallAttempt a, CallingConfiguration cfg,
@@ -64,7 +67,7 @@ public class CallingOutcomeAuthorization {
         if (order.getOrderStatus() != OrderStatus.CREATED || order.getVersion() != a.getLiveOrderVersion()
                 || order.getPaymentMethod() != PaymentMethod.COD || order.getPaymentStatus() != PaymentStatus.PENDING
                 || order.getFulfillmentStatus() != FulfillmentStatus.UNFULFILLED
-                || !s.getPhoneNumber().equals(CallingDndPolicy.normalizeToE164(s.getCustomer().getPhoneNumber()))) {
+                || !Objects.equals(s.getPhoneNumber(), CallingDndPolicy.normalizeToE164(s.getCustomer().getPhoneNumber()))) {
             return of(p, STALE_OR_CONFLICTING, ORDER_INELIGIBLE);
         }
         if (!settings.enabled() || cfg == null || !cfg.isEnabled() || !CODE.equals(cfg.getProvider()) || optedOut) {
@@ -73,7 +76,10 @@ public class CallingOutcomeAuthorization {
         if (!legacy(p) && (p.occurredAt() == null || p.occurredAt().isBefore(a.getStartedAt())
                 || p.occurredAt().isAfter(now.plusSeconds(5)) || p.occurredAt().isBefore(now.minusSeconds(60))
                 || now.isAfter(a.getStartedAt().plusMinutes(5)))) return of(p, STALE_OR_CONFLICTING, STALE_EVENT);
-        if ("CALL_PROGRESS".equals(p.eventType()) && p.outcome() == null) return of(p, AUTHORIZED, PROGRESS);
+        if ("CALL_PROGRESS".equals(p.eventType()) && p.outcome() == null
+                && p.callbackPreference() == null && !Boolean.TRUE.equals(p.customerOptOut())) {
+            return of(p, AUTHORIZED, PROGRESS);
+        }
         if (!"CALL_COMPLETED".equals(p.eventType()) || p.outcome() == null
                 || (p.callbackPreference() != null && p.outcome() != OutcomeProposal.Intent.CALLBACK_REQUESTED)) {
             return of(p, REJECTED, INVALID_EVENT);

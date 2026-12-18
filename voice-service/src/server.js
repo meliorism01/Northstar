@@ -25,6 +25,7 @@ const PROFILE = JSON.parse(
 const PORT = Number(process.env.VOICE_SERVICE_PORT || 3104);
 const HOST = process.env.VOICE_SERVICE_HOST || '0.0.0.0';
 const DISPATCH_MODE = (process.env.CALLING_DISPATCH_MODE || 'DRY_RUN').toUpperCase();
+const PROVIDER_ACCOUNT = (process.env.CALLING_PROVIDER_ACCOUNT || '').trim() || undefined;
 const WEBHOOK_SECRET =
   process.env.CALLING_WEBHOOK_SECRET || 'northstar-dev-calling-webhook-signing-secret-min-32b';
 
@@ -144,6 +145,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 422, { ok: false, error: 'Unroutable E.164 phone number' });
       }
 
+      const reqAccount = typeof body.providerAccount === 'string' && body.providerAccount.trim()
+        ? body.providerAccount.trim()
+        : undefined;
+      if (PROVIDER_ACCOUNT ? reqAccount !== PROVIDER_ACCOUNT : (DISPATCH_MODE === 'LIVE' && reqAccount !== undefined)) {
+        return sendJson(res, 422, { ok: false, error: 'Mismatched providerAccount' });
+      }
+
       const roomName = 'northstar-cod-' + crypto.randomUUID();
       let providerCallId;
       if (DISPATCH_MODE === 'LIVE') {
@@ -152,7 +160,11 @@ const server = http.createServer(async (req, res) => {
             WEBHOOK_SECRET.length < 32 || WEBHOOK_SECRET.startsWith('northstar-dev-')) {
           return sendJson(res, 422, { ok: false, error: 'Invalid live dispatch configuration' });
         }
-        providerCallId = await dispatchLiveKitSip(body, normalizedPhone, roomName);
+        providerCallId = await dispatchLiveKitSip(
+          PROVIDER_ACCOUNT ? { ...body, providerAccount: PROVIDER_ACCOUNT } : body,
+          normalizedPhone,
+          roomName
+        );
       } else {
         // Safe DRY_RUN default: never dials real customer numbers!
         providerCallId = `dryrun-${crypto.randomUUID().slice(0, 12)}`;
@@ -162,6 +174,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         accepted: true,
         dispatchMode: DISPATCH_MODE,
+        ...(PROVIDER_ACCOUNT ? { providerAccount: PROVIDER_ACCOUNT } : {}),
         providerCallId,
         roomName,
       };

@@ -194,3 +194,61 @@ test('callback preference remains a request with no scheduled outbound operation
   assert.equal(sent[0].outcome, 'CALLBACK_REQUESTED');
   assert.equal(sent[0].callbackPreference, 'EVENING');
 });
+
+test('unsealed proposals and weak secrets never receive evidence signatures, and natural 6-turn clarification works', async () => {
+  let headersSeen;
+  await postOutcomeWebhook(proposal, {
+    ...credentials,
+    send: async (_url, { headers }) => {
+      headersSeen = headers;
+      return Response.json(response({ applied: false, decision: 'REJECTED', reason: 'UNTRUSTED_CAPTURE' }));
+    },
+  });
+  assert.equal(headersSeen['X-Northstar-Evidence-Signature'], undefined);
+
+  assert.throws(() => readDispatch('{}', ctx.roomName, 'northstar-dev-calling-webhook-signing-secret-min-32b'));
+  assert.equal(verifySignature(credentials.webhookSecret, '1700000000.5', 'sha256=deadbeef', '{}'), false);
+
+  // Provider account binding in dispatch metadata
+  const acctCtx = { ...ctx, providerAccount: 'vobiz-in' };
+  const acctMeta = dispatchMetadata(acctCtx, ctx.roomName, ctx.providerCallId, credentials.webhookSecret);
+  assert.deepEqual(readDispatch(acctMeta, ctx.roomName, credentials.webhookSecret, 'vobiz-in'), acctCtx);
+  assert.throws(() => readDispatch(acctMeta, ctx.roomName, credentials.webhookSecret, 'twilio-us'));
+
+  // Natural recipient verification + 6-turn bounded clarification + STT confidence propagation
+  const spoken = [];
+  let delivered;
+  const d = createDialogue(acctCtx, async p => {
+    delivered = p;
+    return interpret(response({ eventId: p.eventId }), p);
+  }, () => {});
+  await d.ask(t => spoken.push(t));
+  assert.equal(d.receive('My name is Test Buyer, order reference REF-1001.', 0.96), 'ASK_INTENT');
+  await d.ask(t => spoken.push(t));
+  assert.equal(d.receive('Yes.', 0.95), 'CLARIFY_INTENT');
+  await d.ask(t => spoken.push(t));
+  assert.equal(d.receive('Yes, confirm my order.', 0.98), 'CLASSIFY');
+  assert.equal(await d.tools(fakeTool).confirm_order.execute({}), 'APPLIED');
+  assert.equal(delivered.transcriptTurns.length, 6);
+  assert.equal(delivered.providerAccount, 'vobiz-in');
+  assert.equal(delivered.transcriptTurns[5].confidence, 0.98);
+  assert.equal(closing('DUPLICATE', 'en-IN'), '');
+  assert.equal(closing('RECEIVED', 'en-IN'), '');
+  assert.notEqual(closing('CLARIFICATION', 'en-IN'), closing('REVIEW', 'en-IN'));
+  assert.equal(interpret(response({ decision: 'AUTHORIZED', reviewRequired: true, applied: false }), proposal), 'UNKNOWN');
+
+  // Post-turn classification watchdog prevents dead air when LLM produces zero tool calls
+  const timedOut = [];
+  let armedTimer;
+  const wd = createDialogue(ctx, async p => { timedOut.push(p.outcome); return 'CLARIFICATION'; }, () => {});
+  const wAgent = verificationAgent(fakeVoice, fakeTool, wd, async () => {}, {
+    classifyTimeoutMs: 15,
+    onClassifyArm: t => { armedTimer = t; },
+  });
+  await wd.ask(async () => {});
+  await assert.rejects(wAgent.onUserTurnCompleted({}, { textContent: 'Test Buyer REF-1001' }), fakeVoice.StopResponse);
+  await wAgent.onUserTurnCompleted({}, { textContent: 'Wait let me think about this order' });
+  assert.ok(armedTimer);
+  await new Promise(r => setTimeout(r, 40));
+  assert.deepEqual(timedOut, ['UNCERTAIN']);
+});

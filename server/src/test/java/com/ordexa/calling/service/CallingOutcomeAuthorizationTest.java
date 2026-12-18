@@ -158,4 +158,43 @@ class CallingOutcomeAuthorizationTest {
         when(partial.getMerchantId()).thenReturn(UUID.randomUUID());
         assertThat(auth.matches(proposal, partial, attempt)).isFalse();
     }
+
+    @Test
+    void providerAccountBindingAndProgressGuards() {
+        when(settings.providerAccount()).thenReturn("vobiz-in");
+        assertThat(auth.matches(proposal, session, attempt)).isFalse();
+        when(proposal.providerAccount()).thenReturn("twilio-us");
+        assertThat(auth.matches(proposal, session, attempt)).isFalse();
+        when(proposal.providerAccount()).thenReturn("vobiz-in");
+        assertThat(auth.matches(proposal, session, attempt)).isTrue();
+
+        when(settings.providerAccount()).thenReturn("   ");
+        assertThat(auth.matches(proposal, session, attempt)).isFalse();
+        when(proposal.providerAccount()).thenReturn(null);
+        assertThat(auth.matches(proposal, session, attempt)).isTrue();
+
+        when(proposal.schemaVersion()).thenReturn(1);
+        when(proposal.merchantId()).thenReturn(null);
+        when(proposal.orderId()).thenReturn(null);
+        when(proposal.provider()).thenReturn(null);
+        when(proposal.providerAccount()).thenReturn("vobiz-in");
+        assertThat(auth.matches(proposal, session, attempt)).isFalse();
+        when(proposal.providerAccount()).thenReturn(null);
+        assertThat(auth.matches(proposal, session, attempt)).isTrue();
+
+        // CALL_PROGRESS cannot smuggle callbackPreference or customerOptOut
+        when(proposal.schemaVersion()).thenReturn(2);
+        when(proposal.merchantId()).thenReturn(merchant);
+        UUID oid = order.getId();
+        when(proposal.orderId()).thenReturn(oid);
+        when(proposal.provider()).thenReturn("VOICE_SERVICE");
+        when(proposal.eventType()).thenReturn("CALL_PROGRESS");
+        when(proposal.outcome()).thenReturn(null);
+        assertThat(decision()).isEqualTo(PROGRESS);
+        when(proposal.callbackPreference()).thenReturn(OutcomeProposal.CallbackPreference.EVENING);
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+        when(proposal.callbackPreference()).thenReturn(null);
+        when(proposal.customerOptOut()).thenReturn(true);
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+    }
 }

@@ -62,7 +62,7 @@ class CallingIntentPolicyTest {
 
     private OutcomeProposal proposal(Intent intent, List<Turn> turns) {
         return new OutcomeProposal("event", "CALL_COMPLETED", null, null, null, null, intent, null,
-                null, null, null, false, null, turns, 2, null, null, "VOICE_SERVICE", "LIVE", NOW, null);
+                null, null, null, false, null, turns, 2, null, null, "VOICE_SERVICE", null, "LIVE", NOW, null);
     }
 
     @Test
@@ -91,5 +91,98 @@ class CallingIntentPolicyTest {
         assertThat(policy.evaluate(p, "", "REF-1001", "en-IN", NOW, true).applied()).isFalse();
         assertThat(policy.evaluate(p, "Test Buyer", "1", "en-IN", NOW, true).applied()).isFalse();
         assertThat(policy.evaluate(p, "Test Buyer", "REF-1001", "fr", NOW, true).applied()).isFalse();
+    }
+
+    @Test
+    void agentDisclosedReferenceNaturalIdentityAndSelfCorrectionInvariants() {
+        // 1. Order reference disclosed by agent cannot serve as verification evidence
+        var disclosed = new ArrayList<>(dialogue("en-IN", "Test Buyer REF-1001", "Yes, confirm my order."));
+        disclosed.set(0, new Turn(0, "AGENT",
+                "Hello, I am an automated assistant calling about order REF-1001. State your name and reference.",
+                "en-IN", null, NOW));
+        var disclosedDecision = policy.evaluate(proposal(Intent.CONFIRMED, disclosed),
+                "Test Buyer", "REF-1001", "en-IN", NOW, true);
+        assertThat(disclosedDecision.applied()).isFalse();
+        assertThat(disclosedDecision.reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
+
+        // 2. Natural spoken recipient verification with punctuation and EN/Hinglish/Devanagari framing passes
+        for (String naturalId : List.of(
+                "Test Buyer, REF-1001.",
+                "My name is Test Buyer and my order reference is REF-1001.",
+                "Haan ji, mera naam Test Buyer hai, order number REF-1001.",
+                "नमस्ते, मेरा नाम Test Buyer है और ऑर्डर नंबर REF-1001 है।")) {
+            String lang = naturalId.contains("मेरा") || naturalId.contains("mera") ? "hi-IN" : "en-IN";
+            String confirm = lang.equals("hi-IN") ? "हाँ, मेरा ऑर्डर कन्फर्म कर दो।" : "Yes, please confirm my order.";
+            var res = policy.evaluate(proposal(Intent.CONFIRMED, dialogue(lang, naturalId, confirm)),
+                    "Test Buyer", "REF-1001", lang, NOW, true);
+            assertThat(res.applied()).as(naturalId).isTrue();
+            assertThat(res.reason().name()).isEqualTo("EXPLICIT_CONFIRMATION");
+        }
+
+        // 3. Negated or smuggled identity turns fail recipient verification
+        for (String badId : List.of(
+                "Main Test Buyer nahi hoon REF-1001",
+                "Test Buyer REF-1001 REF-1002",
+                "REF-1001 Test Buyer",
+                "Test Buyer REF-1001?",
+                "Test Buyer REF-1001 confirm my order")) {
+            var res = policy.evaluate(proposal(Intent.CONFIRMED, dialogue("en-IN", badId, "Yes, confirm my order.")),
+                    "Test Buyer", "REF-1001", "en-IN", NOW, true);
+            assertThat(res.applied()).as(badId).isFalse();
+            assertThat(res.reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
+        }
+
+        // 4. Multi-turn bounded clarification & constructive customer self-correction (6 turns)
+        var qEn = CallingIntentPolicy.QUESTIONS.get("en-IN");
+        var intentClarified = List.of(
+                new Turn(0, "AGENT", qEn.get(0), "en-IN", null, NOW),
+                new Turn(1, "CUSTOMER", "Test Buyer, REF-1001.", "en-IN", null, NOW),
+                new Turn(2, "AGENT", qEn.get(1), "en-IN", null, NOW),
+                new Turn(3, "CUSTOMER", "Yes", "en-IN", null, NOW),
+                new Turn(4, "AGENT",
+                        "Please state your decision in full words: say confirm my order, or tell us if you need our team to review.",
+                        "en-IN", null, NOW),
+                new Turn(5, "CUSTOMER", "Yes, confirm my order.", "en-IN", BigDecimal.ONE, NOW));
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, intentClarified),
+                "Test Buyer", "REF-1001", "en-IN", NOW, true).applied()).isTrue();
+
+        // 5. Cross-turn conflicting opposing claim in Turn 3 blocks confirmation in Turn 5
+        for (String opposing : List.of("Cancel my order", "I refuse delivery", "Main Rohan nahi hoon")) {
+            var crossTurnConflict = new ArrayList<>(intentClarified);
+            crossTurnConflict.set(3, new Turn(3, "CUSTOMER", opposing, "en-IN", null, NOW));
+            var conflictRes = policy.evaluate(proposal(Intent.CONFIRMED, crossTurnConflict),
+                    "Test Buyer", "REF-1001", "en-IN", NOW, true);
+            assertThat(conflictRes.applied()).as(opposing).isFalse();
+            assertThat(conflictRes.reason().name()).isEqualTo("AMBIGUOUS_INTENT");
+        }
+
+        // 6. 6-turn identity clarification (self-corrected incomplete Turn 1 vs opposing Turn 1)
+        var idClarified = List.of(
+                new Turn(0, "AGENT", qEn.get(0), "en-IN", null, NOW),
+                new Turn(1, "CUSTOMER", "Test Buyer", "en-IN", null, NOW),
+                new Turn(2, "AGENT", CallingIntentPolicy.CLARIFY_IDENTITY.get("en-IN"), "en-IN", null, NOW),
+                new Turn(3, "CUSTOMER", "Sorry, Test Buyer REF-1001.", "en-IN", null, NOW),
+                new Turn(4, "AGENT", qEn.get(1), "en-IN", null, NOW),
+                new Turn(5, "CUSTOMER", "Yes, confirm my order.", "en-IN", BigDecimal.ONE, NOW));
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, idClarified),
+                "Test Buyer", "REF-1001", "en-IN", NOW, true).applied()).isTrue();
+
+        var idConflict = new ArrayList<>(idClarified);
+        idConflict.set(1, new Turn(1, "CUSTOMER", "Wrong number, not the buyer", "en-IN", null, NOW));
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, idConflict),
+                "Test Buyer", "REF-1001", "en-IN", NOW, true).reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
+
+        var badSixTurn = new ArrayList<>(idClarified);
+        badSixTurn.set(4, new Turn(4, "AGENT", "Unexpected prompt", "en-IN", null, NOW));
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, badSixTurn),
+                "Test Buyer", "REF-1001", "en-IN", NOW, true).reason().name()).isEqualTo("INVALID_CONTEXT");
+
+        // 7. Punctuation-only name or reference edge cases fail recipient verification
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, dialogue("en-IN", "Test Buyer REF-1001", "Confirm my order")),
+                "...", "REF-1001", "en-IN", NOW, true).reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, dialogue("en-IN", "REF-1001", "Confirm my order")),
+                "Test Buyer", "REF-1001", "en-IN", NOW, true).reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, dialogue("en-IN", "Test Buyer REF-1001", "Confirm my order")),
+                "Test Buyer", null, "en-IN", NOW, true).reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
     }
 }

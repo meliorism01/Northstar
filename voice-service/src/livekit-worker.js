@@ -57,7 +57,12 @@ export default defineAgent({
     const session = new voice.AgentSession({
       vad: jobCtx.proc.userData.vad,
       stt: buildSTT(lang),
-      llm: new openai.LLM({ model: process.env.OPENAI_MODEL || 'gpt-4o-mini', temperature: 0.5, maxTokens: 90 }),
+      llm: new openai.LLM({
+        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        temperature: 0.1,
+        maxTokens: 90,
+        toolChoice: 'required',
+      }),
       tts: buildTTS(lang),
       turnDetection: new livekit.turnDetector.MultilingualModel(),
       preemptiveGeneration: false,
@@ -66,6 +71,7 @@ export default defineAgent({
 
     const speak = text => session.say(text, { allowInterruptions: false }).waitForPlayout();
     let deadline;
+    let classifyDeadline;
     const dialogue = createDialogue(ctx,
       proposal => postOutcomeWebhook(proposal, {
         backendBaseUrl: BACKEND_BASE_URL, webhookSecret: WEBHOOK_SECRET,
@@ -73,11 +79,13 @@ export default defineAgent({
       }),
       (result, outcome) => {
         clearTimeout(deadline);
+        clearTimeout(classifyDeadline);
         console.info('[voice] outcome delivery', result);
         // Schedule outside the current tool execution so playback cannot deadlock the tool.
         setImmediate(async () => {
           try {
-            if (outcome !== 'NO_ANSWER') await speak(closing(result, lang));
+            const spoken = outcome !== 'NO_ANSWER' ? closing(result, lang) : '';
+            if (spoken) await speak(spoken);
           } catch {
             console.warn('[voice] Closing playback failed');
           }
@@ -91,7 +99,13 @@ export default defineAgent({
         });
       });
 
-    const agent = verificationAgent(voice, llm.tool, dialogue, speak);
+    const agent = verificationAgent(voice, llm.tool, dialogue, speak, {
+      classifyTimeoutMs: 12_000,
+      onClassifyArm: timer => {
+        clearTimeout(classifyDeadline);
+        classifyDeadline = timer;
+      },
+    });
     await session.start({
       agent, room: jobCtx.room, record: false,
       inputOptions: { participantIdentity: ctx.providerCallId, textEnabled: false },

@@ -88,3 +88,52 @@ test('gateway rejects simulator callbacks and preserves signed DRY_RUN dispatch'
     await new Promise(resolve => sink.close(resolve));
   }
 });
+
+test('gateway enforces CALLING_PROVIDER_ACCOUNT when configured', async () => {
+  const reservation = createServer();
+  const gatewayPort = await listen(reservation);
+  await new Promise(resolve => reservation.close(resolve));
+  const secret = randomUUID();
+  const gateway = spawn(process.execPath, [fileURLToPath(new URL('../src/server.js', import.meta.url))], {
+    env: {
+      ...process.env,
+      CALLING_DISPATCH_MODE: 'DRY_RUN',
+      CALLING_PROVIDER_ACCOUNT: 'vobiz-in',
+      CALLING_WEBHOOK_SECRET: secret,
+      VOICE_SERVICE_HOST: '127.0.0.1',
+      VOICE_SERVICE_PORT: String(gatewayPort),
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    await Promise.race([
+      once(gateway.stdout, 'data'),
+      once(gateway, 'exit').then(() => { throw new Error('Gateway exited during startup'); }),
+    ]);
+    const ts = Math.floor(Date.now() / 1000);
+    const sendDispatch = payload => {
+      const raw = JSON.stringify(payload);
+      return fetch('http://127.0.0.1:' + gatewayPort + '/v1/calls/dispatch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Northstar-Timestamp': String(ts),
+          'X-Northstar-Signature': signPayload(secret, ts, raw),
+        },
+        body: raw,
+      });
+    };
+    const mismatch = await sendDispatch({ phone: '+919811001101', idempotencyKey: randomUUID(), providerAccount: 'other' });
+    assert.equal(mismatch.status, 422);
+
+    const matched = await sendDispatch({ phone: '+919811001101', idempotencyKey: randomUUID(), providerAccount: 'vobiz-in' });
+    assert.equal(matched.status, 202);
+    const json = await matched.json();
+    assert.equal(json.providerAccount, 'vobiz-in');
+  } finally {
+    if (gateway.exitCode === null && gateway.signalCode === null) {
+      gateway.kill();
+      await once(gateway, 'exit');
+    }
+  }
+});

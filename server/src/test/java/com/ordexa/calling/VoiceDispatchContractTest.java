@@ -52,10 +52,23 @@ class VoiceDispatchContractTest {
             for (String bad : new String[]{"{}", "invalid", valid.replace("true", "false"),
                     valid.replace("\"voice-test\"", "null"), valid.replace("voice-test", ""),
                     valid.replace("voice-test", "a".repeat(129)), valid.replace("\"room\"", "null"),
-                    valid.replace("\"room\"", "\"\""), valid.replace("\"room\"", "\"" + "b".repeat(161) + "\"")}) {
+                    valid.replace("\"room\"", "\"\""), valid.replace("\"room\"", "\"" + "b".repeat(161) + "\""),
+                    valid.replace("}", ",\"providerAccount\":\"unexpected\"}")}) {
                 reply.set(bad);
                 assertThat(provider.initiateCall(command).ambiguousTimeout()).as(bad).isTrue();
             }
+
+            var acctSettings = new CallingProperties(true, "VOICE_SERVICE", "vobiz-in",
+                    "http://127.0.0.1:" + server.getAddress().getPort(), settings.webhookSecret(), false, null, null, null);
+            var acctProvider = new HttpVoiceServiceCallingProvider(acctSettings, new WebhookSignatureVerifier(acctSettings, clock),
+                    new ObjectMapper(), clock);
+            reply.set(valid);
+            assertThat(acctProvider.initiateCall(command).ambiguousTimeout()).isTrue();
+            reply.set(valid.replace("}", ",\"providerAccount\":\"other\"}"));
+            assertThat(acctProvider.initiateCall(command).ambiguousTimeout()).isTrue();
+            reply.set(valid.replace("}", ",\"providerAccount\":\"vobiz-in\"}"));
+            assertThat(acctProvider.initiateCall(command).live()).isTrue();
+            assertThat(request.get()).contains("\"providerAccount\":\"vobiz-in\"");
         } finally {
             server.stop(0);
         }

@@ -70,6 +70,9 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
             bodyMap.put("orderId", command.orderId().toString());
             bodyMap.put("phone", command.phoneNumber());
             bodyMap.put("lang", command.language());
+            if (properties.providerAccount() != null) {
+                bodyMap.put("providerAccount", properties.providerAccount());
+            }
             String jsonBody = objectMapper.writeValueAsString(bodyMap);
             long ts = Instant.now(clock).getEpochSecond();
             String signature = signatureVerifier.computeSignature(ts, jsonBody);
@@ -90,7 +93,12 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
                 JsonNode root = objectMapper.readTree(response.body());
                 String providerCallId = root.path("providerCallId").textValue();
                 String roomName = root.path("roomName").textValue();
+                String respAccount = root.hasNonNull("providerAccount") ? root.path("providerAccount").textValue() : null;
+                boolean accountOk = properties.providerAccount() == null
+                        ? (respAccount == null || respAccount.isBlank())
+                        : properties.providerAccount().equals(respAccount);
                 if (!root.path("accepted").isBoolean() || !root.path("accepted").booleanValue()
+                        || !accountOk
                         || providerCallId == null || providerCallId.isBlank() || providerCallId.length() > 128
                         || roomName == null || roomName.isBlank() || roomName.length() > 160) {
                     return VoiceDispatchResult.ambiguousTimeout(CODE, "Incomplete voice dispatch response");

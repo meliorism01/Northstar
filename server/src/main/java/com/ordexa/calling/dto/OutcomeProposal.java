@@ -18,6 +18,7 @@ public record OutcomeProposal(
         @Size(max = 512) String customerIntent, Boolean customerOptOut, @Size(max = 512) String failureReason,
         @Size(max = 32) List<@NotNull @Valid Turn> transcriptTurns,
         Integer schemaVersion, UUID merchantId, UUID orderId, @Size(max = 32) String provider,
+        @Pattern(regexp = "[a-zA-Z0-9_.:-]{1,64}") String providerAccount,
         @Size(max = 32) String executionMode, OffsetDateTime occurredAt, CallbackPreference callbackPreference) {
 
     public enum Intent {
