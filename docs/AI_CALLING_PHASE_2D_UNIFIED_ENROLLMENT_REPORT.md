@@ -1,7 +1,8 @@
 # NORTHSTAR — Phase 2D Unified COD Enrollment & Order Lifecycle Integration Report
 
 **Date:** 18 December 2026 (Asia/Kolkata)  
-**Active Branch:** `feat/calling-unified-cod-enrollment` (branched from verified Phase 2C handover `ae8e165f88bde26bdb9bc1328bc73c998be3d480` / code `46b9fc6769655b3b6d92148320525e4ade7344ad`)  
+**Active Branch:** `feat/calling-unified-cod-enrollment`  
+**Verified Phase 2D Implementation Commit:** `455fa878945122251cdc21f935b673f8975d80d5` (branched from verified Phase 2C handover `ae8e165f88bde26bdb9bc1328bc73c998be3d480` / code `46b9fc6769655b3b6d92148320525e4ade7344ad`)  
 **Operating Mode:** Offline `SANDBOX` / `DRY_RUN` (`liveCallsEnabled: false`, zero external SIP/PSTN calls)
 
 ---
