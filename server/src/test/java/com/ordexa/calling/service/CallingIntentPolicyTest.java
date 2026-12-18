@@ -185,4 +185,132 @@ class CallingIntentPolicyTest {
         assertThat(policy.evaluate(proposal(Intent.CONFIRMED, dialogue("en-IN", "Test Buyer REF-1001", "Confirm my order")),
                 "Test Buyer", null, "en-IN", NOW, true).reason().name()).isEqualTo("RECIPIENT_UNVERIFIED");
     }
+
+    static Stream<String> phase3aConversationalCases() throws Exception {
+        var lines = Files.readAllLines(Path.of("src/test/resources/calling/v2/conversational-phase3a.tsv"));
+        return lines.stream().skip(1);
+    }
+
+    @ParameterizedTest
+    @MethodSource("phase3aConversationalCases")
+    void multiTurnGroundedConversationalScenarios(String row) {
+        String[] c = row.split("\t");
+        String scenario = c[0];
+        String initLang = c[1];
+        String postLang = c[2];
+        String preFlow = c[3];
+        String followFlow = c[4];
+        String finalUtterance = c[5];
+        Intent proposed = Intent.valueOf(c[6]);
+        String expectedDecision = c[7];
+        String expectedReason = c[8];
+
+        List<Turn> turns = new ArrayList<>();
+        turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CONCISE_GREETING.get(initLang), initLang, null, NOW));
+
+        switch (preFlow) {
+            case "CALLER_INFO_RETRY" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Who is calling?", initLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.PRE_VERIFY_CALLER_INFO.get(initLang), initLang, null, NOW));
+                turns.add(new Turn(turns.size(), "CUSTOMER", "My name is Test Buyer, order REF-1001.", initLang, BigDecimal.ONE, NOW));
+            }
+            case "TWO_ID_RETRIES" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Haan", initLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CLARIFY_IDENTITY.get(initLang), initLang, null, NOW));
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Test Buyer", initLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CLARIFY_IDENTITY.get(initLang), initLang, null, NOW));
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Test Buyer REF-1001", initLang, BigDecimal.ONE, NOW));
+            }
+            case "PRIOR_WRONG_RECIPIENT_ID" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Main Rohan nahi hoon", initLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CLARIFY_IDENTITY.get(initLang), initLang, null, NOW));
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Test Buyer REF-1001", initLang, BigDecimal.ONE, NOW));
+            }
+            default -> turns.add(new Turn(turns.size(), "CUSTOMER", "Test Buyer REF-1001", initLang, BigDecimal.ONE, NOW));
+        }
+
+        String groundedCod = postLang.equals("en-IN")
+                ? "Thank you. Your cash-on-delivery order from Northstar Bazaar for Chanderi Dupatta totals INR 1499.00. Would you like to confirm this order for cash on delivery?"
+                : "धन्यवाद। Northstar Bazaar से Chanderi Dupatta के आपके कैश-ऑन-डिलीवरी ऑर्डर की कुल राशि INR 1499.00 है। क्या आप इस ऑर्डर को कन्फर्म करना चाहते हैं?";
+        turns.add(new Turn(turns.size(), "AGENT", groundedCod, postLang, null, NOW));
+
+        String groundedItemAns = postLang.equals("en-IN")
+                ? "This cash-on-delivery order from Northstar Bazaar is for Chanderi Dupatta, with INR 1499.00 payable on delivery and no extra discount changes available on this call. Would you like to confirm this order?"
+                : "Northstar Bazaar का यह कैश-ऑन-डिलीवरी ऑर्डर Chanderi Dupatta के लिए है, जिसमें डिलीवरी पर INR 1499.00 देय हैं और इस कॉल पर कोई अतिरिक्त छूट उपलब्ध नहीं है। क्या आप इस ऑर्डर को कन्फर्म करना चाहते हैं?";
+
+        switch (followFlow) {
+            case "DELIVERY_Q" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Pehle batao order kab aayega?", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.DELIVERY_POLICY_ANSWER.get(postLang), postLang, null, NOW));
+            }
+            case "ITEM_Q" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "What did I order?", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", groundedItemAns, postLang, null, NOW));
+            }
+            case "PAYMENT_Q" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Can I pay online?", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.PAYMENT_POLICY_ANSWER.get(postLang), postLang, null, NOW));
+            }
+            case "DELIVERY_AND_ITEM_Q" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Pehle batao order kab aayega?", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.DELIVERY_POLICY_ANSWER.get(postLang), postLang, null, NOW));
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Kitne paise dene hain?", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.GENERIC_ITEM_ANSWER.get(postLang), postLang, null, NOW));
+            }
+            case "NEGATED_CANCEL_CLARIFY" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Nahi, cancel mat karna.", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CLARIFY_NEGATED_CANCEL.get(postLang), postLang, null, NOW));
+            }
+            case "CONDITIONAL_CLARIFY" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Yes, but please deliver it tomorrow.", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CLARIFY_CONDITIONAL.get(postLang), postLang, null, NOW));
+            }
+            case "PRIOR_OPPOSING_CANCEL" -> {
+                turns.add(new Turn(turns.size(), "CUSTOMER", "Order cancel kar do.", postLang, BigDecimal.ONE, NOW));
+                turns.add(new Turn(turns.size(), "AGENT", CallingIntentPolicy.CLARIFY_INTENT.get(postLang), postLang, null, NOW));
+            }
+            default -> {}
+        }
+
+        turns.add(new Turn(turns.size(), "CUSTOMER", finalUtterance, postLang, BigDecimal.ONE, NOW));
+
+        var decision = policy.evaluate(proposal(proposed, turns), "Test Buyer", "REF-1001", initLang, NOW, true);
+        assertThat(decision.decision().name()).as(scenario).isEqualTo(expectedDecision);
+        assertThat(decision.reason().name()).as(scenario).isEqualTo(expectedReason);
+    }
+
+    @Test
+    void verifyRecipientDialogueAndMultiTurnBoundaryChecks() {
+        assertThat(policy.verifyRecipientDialogue(null, "Test Buyer", "REF-1001", "en-IN", NOW, NOW).failureReason().name())
+                .isEqualTo("NO_DIALOGUE");
+        assertThat(policy.verifyRecipientDialogue(List.of(
+                new Turn(0, "AGENT", CallingIntentPolicy.CONCISE_GREETING.get("en-IN"), "en-IN", null, NOW)),
+                "Test Buyer", "REF-1001", "en-IN", NOW, NOW).failureReason().name())
+                .isEqualTo("INVALID_CONTEXT");
+        assertThat(policy.verifyRecipientDialogue(List.of(
+                new Turn(0, "AGENT", "Invented greeting", "en-IN", null, NOW),
+                new Turn(1, "CUSTOMER", "Test Buyer REF-1001", "en-IN", null, NOW)),
+                "Test Buyer", "REF-1001", "en-IN", NOW, NOW).failureReason().name())
+                .isEqualTo("INVALID_CONTEXT");
+
+        // Unapproved follow-up prompt or >16 turns rejected
+        var invalidFollowup = List.of(
+                new Turn(0, "AGENT", CallingIntentPolicy.CONCISE_GREETING.get("en-IN"), "en-IN", null, NOW),
+                new Turn(1, "CUSTOMER", "Test Buyer REF-1001", "en-IN", null, NOW),
+                new Turn(2, "AGENT", CallingIntentPolicy.QUESTIONS.get("en-IN").get(1), "en-IN", null, NOW),
+                new Turn(3, "CUSTOMER", "When will it arrive?", "en-IN", null, NOW),
+                new Turn(4, "AGENT", "It will definitely arrive tomorrow at 10 AM with 20% off!", "en-IN", null, NOW),
+                new Turn(5, "CUSTOMER", "Yes, confirm my order.", "en-IN", BigDecimal.ONE, NOW));
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, invalidFollowup), "Test Buyer", "REF-1001", "en-IN", NOW, true)
+                .reason().name()).isEqualTo("INVALID_CONTEXT");
+
+        // Verified on last pair with no COD prompt yet -> INVALID_CONTEXT
+        var noCodAfterVerify = List.of(
+                new Turn(0, "AGENT", CallingIntentPolicy.CONCISE_GREETING.get("en-IN"), "en-IN", null, NOW),
+                new Turn(1, "CUSTOMER", "Yes", "en-IN", null, NOW),
+                new Turn(2, "AGENT", CallingIntentPolicy.CLARIFY_IDENTITY.get("en-IN"), "en-IN", null, NOW),
+                new Turn(3, "CUSTOMER", "Test Buyer REF-1001", "en-IN", BigDecimal.ONE, NOW));
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, noCodAfterVerify), "Test Buyer", "REF-1001", "en-IN", NOW, true)
+                .reason().name()).isEqualTo("INVALID_CONTEXT");
+    }
 }

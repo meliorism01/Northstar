@@ -197,4 +197,125 @@ class CallingOutcomeAuthorizationTest {
         when(proposal.customerOptOut()).thenReturn(true);
         assertThat(decision()).isEqualTo(INVALID_EVENT);
     }
+
+    @Test
+    void typedActionProposalConsistencyAndRecipientContextAuthorization() {
+        // 1. Valid typed ActionProposal for each ActionType passes consistency check
+        for (var validCase : java.util.List.of(
+                java.util.Map.entry(OutcomeProposal.Intent.CONFIRMED,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.COD_CONFIRMATION, "AWAITING_DECISION", "FAST_PATH", null, null, 0, 1)),
+                java.util.Map.entry(OutcomeProposal.Intent.CANCELLATION_REQUESTED,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.CANCELLATION_REQUEST, "AWAITING_DECISION", "FAST_PATH", null, false, 0, 0)),
+                java.util.Map.entry(OutcomeProposal.Intent.CALLBACK_REQUESTED,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.CALLBACK_REQUEST, "CALLBACK_REQUEST", "FAST_PATH", OutcomeProposal.CallbackPreference.EVENING, false, 0, 0)),
+                java.util.Map.entry(OutcomeProposal.Intent.ADDRESS_CHANGE_REQUESTED,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.ADDRESS_CHANGE_REQUEST, "ADDRESS_CHANGE_REQUEST", "FAST_PATH", null, false, 0, 0)),
+                java.util.Map.entry(OutcomeProposal.Intent.WRONG_RECIPIENT,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.WRONG_RECIPIENT, "RECIPIENT_VERIFICATION", "FAST_PATH", null, false, 0, 0)),
+                java.util.Map.entry(OutcomeProposal.Intent.HUMAN_ESCALATION,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.HUMAN_ASSISTANCE, "HUMAN_ASSISTANCE", "FAST_PATH", null, false, 0, 0)),
+                java.util.Map.entry(OutcomeProposal.Intent.UNCERTAIN,
+                        new OutcomeProposal.ActionProposal(OutcomeProposal.ActionType.UNCERTAIN_OUTCOME, "CLARIFICATION", "WATCHDOG", null, false, 2, 0)))) {
+            when(proposal.outcome()).thenReturn(validCase.getKey());
+            when(proposal.customerOptOut()).thenReturn(false);
+            when(proposal.callbackPreference()).thenReturn(
+                    validCase.getKey() == OutcomeProposal.Intent.CALLBACK_REQUESTED ? OutcomeProposal.CallbackPreference.EVENING : null);
+            when(proposal.actionProposal()).thenReturn(validCase.getValue());
+            assertThat(decision()).isNotEqualTo(INVALID_EVENT);
+        }
+
+        // OPT_OUT requires customerOptOut=true & optOutRequested=true
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.HUMAN_ESCALATION);
+        when(proposal.callbackPreference()).thenReturn(null);
+        when(proposal.customerOptOut()).thenReturn(true);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.OPT_OUT, "HUMAN_ASSISTANCE", "FAST_PATH", null, true, 0, 0));
+        assertThat(decision()).isEqualTo(OPT_OUT_REVIEW);
+
+        // Mismatched ActionProposal fails closed with INVALID_EVENT
+        when(proposal.customerOptOut()).thenReturn(false);
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.CANCELLATION_REQUESTED);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.COD_CONFIRMATION, "AWAITING_DECISION", "FAST_PATH", null, false, 0, 0));
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.HUMAN_ESCALATION);
+        when(proposal.customerOptOut()).thenReturn(true);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.HUMAN_ASSISTANCE, "HUMAN_ASSISTANCE", "FAST_PATH", null, false, 0, 0));
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+
+        // Additional negative branches across ActionType mismatches, OPT_OUT with REJECTED, and unexpected callback window
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.REJECTED);
+        when(proposal.customerOptOut()).thenReturn(true);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.OPT_OUT, "HUMAN_ASSISTANCE", "FAST_PATH", null, true, 0, 0));
+        assertThat(decision()).isEqualTo(OPT_OUT_REVIEW);
+
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.CONFIRMED);
+        when(proposal.customerOptOut()).thenReturn(true);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.OPT_OUT, "AWAITING_DECISION", "FAST_PATH", null, true, 0, 0));
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+
+        when(proposal.customerOptOut()).thenReturn(false);
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.CONFIRMED);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.COD_CONFIRMATION, "AWAITING_DECISION", "FAST_PATH", OutcomeProposal.CallbackPreference.LATER, false, 0, 0));
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+
+        when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.REJECTED);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.CANCELLATION_REQUEST, "AWAITING_DECISION", "FAST_PATH", null, false, 0, 0));
+        assertThat(decision()).isNotEqualTo(INVALID_EVENT);
+
+        for (var mismatchType : java.util.List.of(
+                OutcomeProposal.ActionType.CANCELLATION_REQUEST,
+                OutcomeProposal.ActionType.CALLBACK_REQUEST,
+                OutcomeProposal.ActionType.ADDRESS_CHANGE_REQUEST,
+                OutcomeProposal.ActionType.WRONG_RECIPIENT,
+                OutcomeProposal.ActionType.HUMAN_ASSISTANCE,
+                OutcomeProposal.ActionType.UNCERTAIN_OUTCOME,
+                OutcomeProposal.ActionType.OPT_OUT)) {
+            when(proposal.outcome()).thenReturn(OutcomeProposal.Intent.CONFIRMED);
+            when(proposal.customerOptOut()).thenReturn(false);
+            when(proposal.callbackPreference()).thenReturn(null);
+            when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                    mismatchType, "AWAITING_DECISION", "FAST_PATH", null, false, 0, 0));
+            assertThat(decision()).isEqualTo(INVALID_EVENT);
+        }
+
+        // CALL_PROGRESS with non-null actionProposal rejected
+        when(proposal.eventType()).thenReturn("CALL_PROGRESS");
+        when(proposal.outcome()).thenReturn(null);
+        when(proposal.actionProposal()).thenReturn(new OutcomeProposal.ActionProposal(
+                OutcomeProposal.ActionType.UNCERTAIN_OUTCOME, "CLARIFICATION", "FAST_PATH", null, false, 0, 0));
+        assertThat(decision()).isEqualTo(INVALID_EVENT);
+        when(proposal.eventType()).thenReturn("CALL_COMPLETED");
+
+        // 2. matchesContextRequest & authorizeRecipientContext checks
+        when(buyer.getFullName()).thenReturn("Test Buyer");
+        when(order.getOrderNumber()).thenReturn("REF-1001");
+        var validTurns = java.util.List.of(
+                new OutcomeProposal.Turn(0, "AGENT", CallingIntentPolicy.CONCISE_GREETING.get("en-IN"), "en-IN", null, now.minusSeconds(10)),
+                new OutcomeProposal.Turn(1, "CUSTOMER", "Test Buyer REF-1001", "en-IN", java.math.BigDecimal.ONE, now.minusSeconds(5)));
+        var ctxReq = new com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest(
+                "req-1", 2, merchant, order.getId(), session.getId(), attempt.getId(),
+                "VOICE_SERVICE", null, "LIVE", "voice-1", "room", now, validTurns);
+
+        assertThat(auth.matchesContextRequest(null, session, attempt)).isFalse();
+        assertThat(auth.matchesContextRequest(ctxReq, session, null)).isFalse();
+        assertThat(auth.matchesContextRequest(ctxReq, session, attempt)).isTrue();
+        assertThat(auth.authorizeRecipientContext(ctxReq, session, attempt, config, true, false, now))
+                .isEqualTo(EXPLICIT_CONFIRMATION);
+        assertThat(auth.authorizeRecipientContext(ctxReq, session, attempt, config, false, false, now))
+                .isEqualTo(UNTRUSTED_CAPTURE);
+        assertThat(auth.authorizeRecipientContext(ctxReq, session, attempt, config, true, true, now))
+                .isEqualTo(POLICY_DISABLED);
+        assertThat(auth.authorizeRecipientContext(
+                new com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest(
+                        "req-2", 99, merchant, order.getId(), session.getId(), attempt.getId(),
+                        "VOICE_SERVICE", null, "LIVE", "voice-1", "room", now, validTurns),
+                session, attempt, config, true, false, now)).isEqualTo(UNSUPPORTED_SCHEMA);
+    }
 }

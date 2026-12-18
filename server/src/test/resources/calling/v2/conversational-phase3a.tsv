@@ -1,0 +1,26 @@
+scenario	initialLang	postVerifyLang	preVerifyFlow	followupFlow	finalUtterance	proposal	expectedDecision	expectedReason
+concise_direct_en	en-IN	en-IN	DIRECT	NONE	Yes, confirm my order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+concise_direct_hinglish	hi-IN	hi-IN	DIRECT	NONE	Haan, order confirm kar do.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+concise_direct_devanagari	hi-IN	hi-IN	DIRECT	NONE	हाँ, ऑर्डर कन्फर्म कर दो।	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+grounded_delivery_q_hinglish	hi-IN	hi-IN	DIRECT	DELIVERY_Q	Haan ji, order confirm kar dijiye.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+grounded_item_q_en	en-IN	en-IN	DIRECT	ITEM_Q	Please confirm my order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+grounded_payment_q_en	en-IN	en-IN	DIRECT	PAYMENT_Q	I confirm this order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+two_questions_then_confirm_hi	hi-IN	hi-IN	DIRECT	DELIVERY_AND_ITEM_Q	मेरा ऑर्डर कन्फर्म कर दीजिए।	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+caller_info_then_verify_then_confirm	en-IN	en-IN	CALLER_INFO_RETRY	DELIVERY_Q	Yes, please confirm my order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+two_id_retries_then_confirm	hi-IN	hi-IN	TWO_ID_RETRIES	NONE	हाँ जी, ऑर्डर कन्फर्म कर दीजिए।	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+lang_switch_en_to_hi_confirm	en-IN	hi-IN	DIRECT	DELIVERY_Q	Haan, order confirm kar do.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+lang_switch_hi_to_en_confirm	hi-IN	en-IN	DIRECT	ITEM_Q	Yes, confirm my order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+negated_cancel_then_confirm_hi	hi-IN	hi-IN	DIRECT	NEGATED_CANCEL_CLARIFY	Haan, order confirm kar do.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+negated_cancel_then_confirm_en	en-IN	en-IN	DIRECT	NEGATED_CANCEL_CLARIFY	Yes, confirm my order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+conditional_then_confirm_en	en-IN	en-IN	DIRECT	CONDITIONAL_CLARIFY	Confirm my order.	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+conditional_then_confirm_hi	hi-IN	hi-IN	DIRECT	CONDITIONAL_CLARIFY	ऑर्डर भेज दो।	CONFIRMED	AUTHORIZED	EXPLICIT_CONFIRMATION
+negated_cancel_final_still_ambiguous	hi-IN	hi-IN	DIRECT	NONE	Nahi, cancel mat karna.	CONFIRMED	REQUIRES_CLARIFICATION	AMBIGUOUS_INTENT
+conditional_final_still_ambiguous	en-IN	en-IN	DIRECT	NONE	Yes, but please deliver it tomorrow.	CONFIRMED	REQUIRES_CLARIFICATION	AMBIGUOUS_INTENT
+negated_confirm_final_ambiguous	hi-IN	hi-IN	DIRECT	NONE	Confirm nahi karna abhi.	CONFIRMED	REQUIRES_CLARIFICATION	AMBIGUOUS_INTENT
+prior_cancel_blocks_later_confirm	en-IN	en-IN	DIRECT	PRIOR_OPPOSING_CANCEL	Yes, confirm my order.	CONFIRMED	REQUIRES_CLARIFICATION	AMBIGUOUS_INTENT
+prior_wrong_recipient_blocks_id_retry	hi-IN	hi-IN	PRIOR_WRONG_RECIPIENT_ID	NONE	Haan, order confirm kar do.	CONFIRMED	REQUIRES_HUMAN_REVIEW	RECIPIENT_UNVERIFIED
+explicit_cancel_after_question	hi-IN	hi-IN	DIRECT	ITEM_Q	Order cancel kar do.	CANCELLATION_REQUESTED	REQUIRES_HUMAN_REVIEW	CANCELLATION_NEEDS_ASSURANCE
+explicit_reject_after_question	en-IN	en-IN	DIRECT	DELIVERY_Q	I refuse delivery.	REJECTED	REQUIRES_HUMAN_REVIEW	DELIVERY_DISPUTE
+callback_evening_hinglish	hi-IN	hi-IN	DIRECT	NONE	Abhi nahi, shaam ko phone karna.	CALLBACK_REQUESTED	REQUIRES_HUMAN_REVIEW	CALLBACK_PREFERENCE
+address_change_hinglish	hi-IN	hi-IN	DIRECT	NONE	Address change karna hai.	ADDRESS_CHANGE_REQUESTED	REQUIRES_HUMAN_REVIEW	ADDRESS_REVIEW
+wrong_recipient_hinglish	hi-IN	hi-IN	DIRECT	NONE	Main Rohan nahi hoon.	WRONG_RECIPIENT	REQUIRES_HUMAN_REVIEW	WRONG_RECIPIENT

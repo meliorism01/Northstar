@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.type.LogicalType;
 import com.ordexa.calling.config.CallingProperties;
 import com.ordexa.calling.dto.OutcomeDecision;
 import com.ordexa.calling.dto.OutcomeProposal;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextResponse;
 import com.ordexa.calling.integration.WebhookSignatureVerifier;
 import com.ordexa.calling.service.CallingWorkflowService;
 import com.ordexa.common.exception.ErrorCode;
@@ -126,5 +128,47 @@ public class CallingWebhookController {
             return ResponseEntity.accepted().body(ApiResponse.success("Retry identical event", result, clock));
         }
         return ResponseEntity.ok(ApiResponse.success("Webhook processed", result, clock));
+    }
+
+    @PostMapping("/context")
+    @Operation(summary = "Verify attested recipient dialogue and retrieve sanitized post-verification order context")
+    public ResponseEntity<ApiResponse<RecipientContextResponse>> verifyRecipientContext(
+            @RequestHeader(value = "X-Northstar-Timestamp", required = false) String timestampHeader,
+            @RequestHeader(value = "X-Northstar-Signature", required = false) String signatureHeader,
+            @RequestHeader(value = "X-Northstar-Evidence-Signature", required = false) String evidenceSignature,
+            @RequestBody(required = false) String rawBody) {
+
+        if (!signatureVerifier.verify(timestampHeader, signatureHeader, rawBody)) {
+            throw new OrdexaException(
+                    "Invalid or expired webhook signature",
+                    ErrorCode.WEBHOOK_SIGNATURE_INVALID,
+                    HttpStatus.UNAUTHORIZED);
+        }
+
+        RecipientContextRequest payload;
+        try {
+            if (rawBody == null || rawBody.length() > 16384) throw new IllegalArgumentException();
+            payload = java.util.Objects.requireNonNull(objectMapper.readValue(rawBody, RecipientContextRequest.class));
+        } catch (Exception ex) {
+            throw new OrdexaException(
+                    "Malformed context request payload",
+                    ErrorCode.VALIDATION_ERROR,
+                    HttpStatus.BAD_REQUEST);
+        }
+
+        Set<ConstraintViolation<RecipientContextRequest>> violations = validator.validate(payload);
+        if (!violations.isEmpty()) {
+            String msg = violations.stream()
+                    .map(v -> v.getPropertyPath() + ": " + v.getMessage())
+                    .collect(Collectors.joining("; "));
+            throw new OrdexaException(msg, ErrorCode.VALIDATION_ERROR, HttpStatus.BAD_REQUEST);
+        }
+
+        boolean attested = evidenceSecret != null && evidenceSignature != null && MessageDigest.isEqual(
+                WebhookSignatureVerifier.computeSignatureWithSecret(
+                        evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody).getBytes(StandardCharsets.UTF_8),
+                evidenceSignature.getBytes(StandardCharsets.UTF_8));
+        RecipientContextResponse response = callingService.verifyRecipientAndLoadOrderContext(payload, attested);
+        return ResponseEntity.ok(ApiResponse.success("Recipient verification evaluated", response, clock));
     }
 }

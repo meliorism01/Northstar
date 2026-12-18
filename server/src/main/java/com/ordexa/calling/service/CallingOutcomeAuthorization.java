@@ -8,6 +8,9 @@ import static com.ordexa.calling.integration.HttpVoiceServiceCallingProvider.COD
 import com.ordexa.calling.config.CallingProperties;
 import com.ordexa.calling.dto.OutcomeDecision;
 import com.ordexa.calling.dto.OutcomeProposal;
+import com.ordexa.calling.dto.OutcomeProposal.ActionProposal;
+import com.ordexa.calling.dto.OutcomeProposal.Intent;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest;
 import com.ordexa.calling.entity.CallAttempt;
 import com.ordexa.calling.entity.CallAttemptStatus;
 import com.ordexa.calling.entity.CallSession;
@@ -19,6 +22,7 @@ import com.ordexa.order.entity.PaymentMethod;
 import com.ordexa.order.entity.PaymentStatus;
 import java.time.OffsetDateTime;
 import java.util.Objects;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /** Evaluated only against the locked dispatch and current tenant policy. */
@@ -33,12 +37,27 @@ public class CallingOutcomeAuthorization {
     }
 
     public boolean matches(OutcomeProposal p, CallSession s, CallAttempt a) {
-        if (a == null || !s.getId().equals(p.callSessionId()) || !a.getId().equals(p.callAttemptId())
+        return matchesEnvelope(
+                legacy(p), p.callSessionId(), p.callAttemptId(), p.providerCallId(), p.roomName(),
+                p.merchantId(), p.orderId(), p.provider(), p.providerAccount(), s, a);
+    }
+
+    public boolean matchesContextRequest(RecipientContextRequest r, CallSession s, CallAttempt a) {
+        return r != null && matchesEnvelope(
+                false, r.callSessionId(), r.callAttemptId(), r.providerCallId(), r.roomName(),
+                r.merchantId(), r.orderId(), r.provider(), r.providerAccount(), s, a);
+    }
+
+    private boolean matchesEnvelope(
+            boolean legacySchema, UUID callSessionId, UUID callAttemptId,
+            String providerCallId, String roomName, UUID merchantId, UUID orderId,
+            String provider, String providerAccount, CallSession s, CallAttempt a) {
+        if (a == null || !s.getId().equals(callSessionId) || !a.getId().equals(callAttemptId)
                 || !s.getId().equals(a.getCallSession().getId())
                 || !s.getMerchantId().equals(a.getMerchantId())
-                || p.providerCallId() == null || p.providerCallId().isBlank()
-                || !p.providerCallId().equals(a.getProviderCallId())
-                || p.roomName() == null || p.roomName().isBlank() || !p.roomName().equals(a.getRoomName())) {
+                || providerCallId == null || providerCallId.isBlank()
+                || !providerCallId.equals(a.getProviderCallId())
+                || roomName == null || roomName.isBlank() || !roomName.equals(a.getRoomName())) {
             return false;
         }
         var order = s.getOrder();
@@ -48,18 +67,55 @@ public class CallingOutcomeAuthorization {
                 || order.getCustomer() == null || !customer.getId().equals(order.getCustomer().getId())) return false;
         String configuredAccount = settings.providerAccount();
         String expectedAccount = (configuredAccount == null || configuredAccount.isBlank()) ? null : configuredAccount.trim();
-        return legacy(p)
-                ? p.merchantId() == null && p.orderId() == null && p.provider() == null && p.providerAccount() == null
-                : s.getMerchantId().equals(p.merchantId()) && order.getId().equals(p.orderId())
-                        && a.getProvider().equals(p.provider()) && Objects.equals(expectedAccount, p.providerAccount());
+        return legacySchema
+                ? merchantId == null && orderId == null && provider == null && providerAccount == null
+                : s.getMerchantId().equals(merchantId) && order.getId().equals(orderId)
+                        && a.getProvider().equals(provider) && Objects.equals(expectedAccount, providerAccount);
+    }
+
+    public OutcomeDecision.Reason authorizeRecipientContext(
+            RecipientContextRequest r, CallSession s, CallAttempt a, CallingConfiguration cfg,
+            boolean attested, boolean optedOut, OffsetDateTime now) {
+        OutcomeDecision precheck = checkLiveEligibility(
+                new OutcomeProposal(r.requestId(), "CALL_PROGRESS", r.callSessionId(), r.callAttemptId(),
+                        r.providerCallId(), r.roomName(), null, null, null, null, null, false, null,
+                        r.transcriptTurns(), r.schemaVersion(), r.merchantId(), r.orderId(), r.provider(),
+                        r.providerAccount(), r.executionMode(), r.occurredAt(), null, null),
+                false, s, a, cfg, attested, optedOut, now);
+        if (precheck != null) return precheck.reason();
+        CallingIntentPolicy.RecipientCheck check = intent.verifyRecipientDialogue(
+                r.transcriptTurns(), s.getCustomer().getFullName(), s.getOrder().getOrderNumber(),
+                a.getLanguage(), a.getStartedAt(), r.occurredAt());
+        return check.verified() ? EXPLICIT_CONFIRMATION : check.failureReason();
     }
 
     public OutcomeDecision decide(OutcomeProposal p, CallSession s, CallAttempt a, CallingConfiguration cfg,
                                   boolean attested, boolean optedOut, OffsetDateTime now) {
-        if (!legacy(p) && !Integer.valueOf(2).equals(p.schemaVersion())) return of(p, REJECTED, UNSUPPORTED_SCHEMA);
+        boolean isLegacy = legacy(p);
+        OutcomeDecision precheck = checkLiveEligibility(p, isLegacy, s, a, cfg, attested, optedOut, now);
+        if (precheck != null) return precheck;
+        if ("CALL_PROGRESS".equals(p.eventType()) && p.outcome() == null
+                && p.callbackPreference() == null && p.actionProposal() == null
+                && !Boolean.TRUE.equals(p.customerOptOut())) {
+            return of(p, AUTHORIZED, PROGRESS);
+        }
+        if (!"CALL_COMPLETED".equals(p.eventType()) || p.outcome() == null
+                || (p.callbackPreference() != null && p.outcome() != Intent.CALLBACK_REQUESTED)
+                || !actionProposalConsistent(p)) {
+            return of(p, REJECTED, INVALID_EVENT);
+        }
+        if (isLegacy) return of(p, REQUIRES_HUMAN_REVIEW, LEGACY_EVIDENCE);
+        return intent.evaluate(p, s.getCustomer().getFullName(), s.getOrder().getOrderNumber(),
+                a.getLanguage(), a.getStartedAt(), cfg.isAutoConfirmOrderOnYes());
+    }
+
+    private OutcomeDecision checkLiveEligibility(
+            OutcomeProposal p, boolean isLegacy, CallSession s, CallAttempt a,
+            CallingConfiguration cfg, boolean attested, boolean optedOut, OffsetDateTime now) {
+        if (!isLegacy && !Integer.valueOf(2).equals(p.schemaVersion())) return of(p, REJECTED, UNSUPPORTED_SCHEMA);
         if (!CODE.equals(a.getProvider()) || !CODE.equals(settings.provider()) || a.getLiveOrderVersion() == null
-                || !Objects.equals(legacy(p) ? null : "LIVE", p.executionMode())) return of(p, REJECTED, NOT_LIVE);
-        if (!legacy(p) && !attested) return of(p, REJECTED, UNTRUSTED_CAPTURE);
+                || !Objects.equals(isLegacy ? null : "LIVE", p.executionMode())) return of(p, REJECTED, NOT_LIVE);
+        if (!isLegacy && !attested) return of(p, REJECTED, UNTRUSTED_CAPTURE);
         if (a.getAttemptNumber() != s.getAttemptCount() || a.getStatus() != CallAttemptStatus.IN_PROGRESS
                 || a.getEndedAt() != null || a.getOutcome() != null || s.getStatus() != CallSessionStatus.IN_PROGRESS
                 || s.isDoNotCallFurther()) return of(p, STALE_OR_CONFLICTING, ATTEMPT_CLOSED);
@@ -73,20 +129,35 @@ public class CallingOutcomeAuthorization {
         if (!settings.enabled() || cfg == null || !cfg.isEnabled() || !CODE.equals(cfg.getProvider()) || optedOut) {
             return of(p, REJECTED, POLICY_DISABLED);
         }
-        if (!legacy(p) && (p.occurredAt() == null || p.occurredAt().isBefore(a.getStartedAt())
+        if (!isLegacy && (p.occurredAt() == null || p.occurredAt().isBefore(a.getStartedAt())
                 || p.occurredAt().isAfter(now.plusSeconds(5)) || p.occurredAt().isBefore(now.minusSeconds(60))
                 || now.isAfter(a.getStartedAt().plusMinutes(5)))) return of(p, STALE_OR_CONFLICTING, STALE_EVENT);
-        if ("CALL_PROGRESS".equals(p.eventType()) && p.outcome() == null
-                && p.callbackPreference() == null && !Boolean.TRUE.equals(p.customerOptOut())) {
-            return of(p, AUTHORIZED, PROGRESS);
+        return null;
+    }
+
+    private static boolean actionProposalConsistent(OutcomeProposal p) {
+        ActionProposal ap = p.actionProposal();
+        if (ap == null) return true;
+        boolean optOut = Boolean.TRUE.equals(p.customerOptOut());
+        boolean apOptOut = Boolean.TRUE.equals(ap.optOutRequested());
+        if (optOut != apOptOut) return false;
+        OutcomeProposal.CallbackPreference expectedWindow =
+                ap.actionType() == OutcomeProposal.ActionType.CALLBACK_REQUEST ? p.callbackPreference() : null;
+        if (!Objects.equals(ap.requestedCallbackWindow(), expectedWindow)) return false;
+        if (optOut) {
+            return ap.actionType() == OutcomeProposal.ActionType.OPT_OUT
+                    && (p.outcome() == Intent.HUMAN_ESCALATION || p.outcome() == Intent.REJECTED);
         }
-        if (!"CALL_COMPLETED".equals(p.eventType()) || p.outcome() == null
-                || (p.callbackPreference() != null && p.outcome() != OutcomeProposal.Intent.CALLBACK_REQUESTED)) {
-            return of(p, REJECTED, INVALID_EVENT);
-        }
-        if (legacy(p)) return of(p, REQUIRES_HUMAN_REVIEW, LEGACY_EVIDENCE);
-        return intent.evaluate(p, s.getCustomer().getFullName(), order.getOrderNumber(),
-                a.getLanguage(), a.getStartedAt(), cfg.isAutoConfirmOrderOnYes());
+        return switch (ap.actionType()) {
+            case COD_CONFIRMATION -> p.outcome() == Intent.CONFIRMED;
+            case CANCELLATION_REQUEST -> p.outcome() == Intent.CANCELLATION_REQUESTED || p.outcome() == Intent.REJECTED;
+            case CALLBACK_REQUEST -> p.outcome() == Intent.CALLBACK_REQUESTED;
+            case ADDRESS_CHANGE_REQUEST -> p.outcome() == Intent.ADDRESS_CHANGE_REQUESTED;
+            case WRONG_RECIPIENT -> p.outcome() == Intent.WRONG_RECIPIENT;
+            case HUMAN_ASSISTANCE -> p.outcome() == Intent.HUMAN_ESCALATION;
+            case UNCERTAIN_OUTCOME -> p.outcome() == Intent.UNCERTAIN;
+            case OPT_OUT -> false;
+        };
     }
 
     private static boolean legacy(OutcomeProposal p) {

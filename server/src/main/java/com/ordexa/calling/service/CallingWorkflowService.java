@@ -24,6 +24,9 @@ import com.ordexa.calling.dto.CallingDtos.SyncEligibleOrdersResponse;
 import com.ordexa.calling.dto.CallingDtos.UpdateCallingConfigurationRequest;
 import com.ordexa.calling.dto.OutcomeDecision;
 import com.ordexa.calling.dto.OutcomeProposal;
+import com.ordexa.calling.dto.RecipientContextDtos.AuthorizedOrderContext;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextResponse;
 import com.ordexa.calling.entity.CallAttempt;
 import com.ordexa.calling.entity.CallAttemptStatus;
 import com.ordexa.calling.entity.CallEvent;
@@ -635,13 +638,77 @@ public class CallingWorkflowService {
         if (decision.reviewRequired() || decision.applied() || decision.reason() == TELEPHONY_RESULT) {
             attempt.setDurationSeconds(p.durationSeconds());
         }
+        String actionMeta = p.actionProposal() != null
+                ? " action=" + p.actionProposal().actionType() + " source=" + p.actionProposal().recognitionSource()
+                : "";
         String type = "DECISION_" + decision.decision();
         String details = "policy=COD_V2 proposal=" + p.outcome() + " reason=" + decision.reason()
                 + " applied=" + decision.applied() + " review=" + decision.reviewRequired()
-                + " callback=" + p.callbackPreference() + " digest=" + fingerprint;
+                + " callback=" + p.callbackPreference() + actionMeta + " digest=" + fingerprint;
         if (prior.isPresent()) prior.get().resolvePending(type, details);
         else recordEvent(session, attempt.getId(), unattestedV2 ? null : p.eventId(), type, "VOICE_WEBHOOK", details, now);
         return decision;
+    }
+
+    /**
+     * Verifies spoken recipient evidence against the locked canonical order & buyer and returns
+     * sanitized order context (merchant, item summary, COD total) ONLY when verification succeeds.
+     */
+    @Transactional
+    public RecipientContextResponse verifyRecipientAndLoadOrderContext(RecipientContextRequest req, boolean attested) {
+        if (req == null || req.callSessionId() == null || req.callAttemptId() == null) {
+            return RecipientContextResponse.denied(req != null ? req.requestId() : null, BINDING_MISMATCH);
+        }
+        CallSession session = sessionRepository.lockById(req.callSessionId()).orElse(null);
+        if (session == null) {
+            return RecipientContextResponse.denied(req.requestId(), BINDING_MISMATCH);
+        }
+        CallAttempt attempt = attemptRepository.findById(req.callAttemptId()).orElse(null);
+        Order order = entityManager.find(Order.class, session.getOrder().getId(), LockModeType.PESSIMISTIC_READ);
+        entityManager.find(Customer.class, session.getCustomer().getId(), LockModeType.PESSIMISTIC_READ);
+        if (attempt == null || !authorization.matchesContextRequest(req, session, attempt)
+                || !outbox.accountMatches(attempt.getId())) {
+            return RecipientContextResponse.denied(req.requestId(), BINDING_MISMATCH);
+        }
+        var cfg = configRepository.lockForOutcome(session.getMerchantId()).orElse(null);
+        boolean optedOut = preferenceRepository.findByMerchantIdAndCustomerId(
+                        session.getMerchantId(), session.getCustomer().getId())
+                .map(CustomerCallingPreference::isOptedOut).orElse(false);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        OutcomeDecision.Reason reason = authorization.authorizeRecipientContext(
+                req, session, attempt, cfg, attested, optedOut, now);
+        if (reason != OutcomeDecision.Reason.EXPLICIT_CONFIRMATION) {
+            recordEvent(session, attempt.getId(), null, "RECIPIENT_CONTEXT_DENIED", "VOICE_WEBHOOK",
+                    "requestId=" + req.requestId() + " reason=" + reason, now);
+            return RecipientContextResponse.denied(req.requestId(), reason);
+        }
+        Merchant merchant = entityManager.find(Merchant.class, session.getMerchantId());
+        String merchantName = (merchant != null && merchant.getBusinessName() != null && !merchant.getBusinessName().isBlank())
+                ? sanitizeForSpeech(merchant.getBusinessName(), 80)
+                : "Northstar Merchant";
+        List<OrderItem> items = orderItemRepository.findByOrderIdAndMerchantId(order.getId(), session.getMerchantId());
+        String itemSummary = items.isEmpty()
+                ? "COD Order"
+                : sanitizeForSpeech(items.get(0).getProductName(), 90)
+                        + (items.size() > 1 ? " (+" + (items.size() - 1) + " more)" : "");
+        int totalUnits = items.isEmpty() ? 1 : items.stream().mapToInt(OrderItem::getQuantity).sum();
+        AuthorizedOrderContext ctx = new AuthorizedOrderContext(
+                merchantName,
+                itemSummary,
+                totalUnits,
+                order.getTotalAmount().toPlainString(),
+                order.getCurrency(),
+                order.getPaymentMethod().name());
+        recordEvent(session, attempt.getId(), null, "RECIPIENT_CONTEXT_GRANTED", "VOICE_WEBHOOK",
+                "requestId=" + req.requestId() + " units=" + totalUnits, now);
+        return RecipientContextResponse.granted(req.requestId(), ctx);
+    }
+
+    private static String sanitizeForSpeech(String raw, int maxLen) {
+        if (raw == null) return "Item";
+        String cleaned = raw.replaceAll("[\\r\\n\\t]+", " ").replaceAll("\\s+", " ").trim();
+        if (cleaned.isEmpty()) return "Item";
+        return cleaned.length() <= maxLen ? cleaned : cleaned.substring(0, maxLen).trim();
     }
 
     private boolean early(OutcomeProposal p, boolean attested, CallSession s, CallAttempt a) {

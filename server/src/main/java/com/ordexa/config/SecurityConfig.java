@@ -100,6 +100,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout",
                                 "/api/v1/calling/webhooks/provider",
+                                "/api/v1/calling/webhooks/context",
                                 "/api/v1/integrations/shopify/webhooks/**",
                                 "/api/v1/integrations/woocommerce/webhooks/**"
                         ).permitAll()
