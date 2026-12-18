@@ -168,8 +168,9 @@ class UnifiedOrderIntakeIntegrationAndSecurityTest {
         assertThat(addresses.get(0).getLandmark()).isEqualTo("Near MIT College");
         assertThat(addresses.get(0).getPincode()).isEqualTo("411038");
 
-        // Verify NO automatic phone call session was triggered during ingestion
-        assertThat(callSessionRepository.findByMerchantIdAndOrder_Id(tenant.merchantId(), orderId)).isEmpty();
+        // Verify COD order is durably enrolled into initial verification without initiating live calls;
+        // whereas save-as-draft mode stages OrderDraft without creating an Order or CallSession.
+        assertThat(callSessionRepository.findByMerchantIdAndOrder_Id(tenant.merchantId(), orderId)).isPresent();
 
         // Save-as-draft mode stages OrderDraft without creating an Order
         long countBeforeDraft = orderRepository.countByMerchantId(tenant.merchantId());

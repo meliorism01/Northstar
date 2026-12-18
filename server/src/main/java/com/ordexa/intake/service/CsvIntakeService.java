@@ -278,7 +278,6 @@ public class CsvIntakeService {
                 previewRecords);
     }
 
-    @Transactional
     public ImportJobDto processCsvImport(UUID jobId, String clientIp) {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
         ImportJob existingJob = requireCsvJob(jobId, ctx.merchantId());

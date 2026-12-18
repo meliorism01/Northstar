@@ -1,5 +1,6 @@
 package com.ordexa.risk.service;
 
+import com.ordexa.calling.service.CallingEnrollmentService;
 import com.ordexa.common.exception.ResourceNotFoundException;
 import com.ordexa.order.entity.Order;
 import com.ordexa.order.entity.OrderStatus;
@@ -67,16 +68,19 @@ public class CourierEventNormalizationService {
     private final CourierEventRepository courierEventRepository;
     private final OrderRepository orderRepository;
     private final PinCodeIntelligenceService pinCodeService;
+    private final CallingEnrollmentService callingEnrollmentService;
     private final Clock clock;
 
     public CourierEventNormalizationService(
             CourierEventRepository courierEventRepository,
             OrderRepository orderRepository,
             PinCodeIntelligenceService pinCodeService,
+            CallingEnrollmentService callingEnrollmentService,
             Clock clock) {
         this.courierEventRepository = courierEventRepository;
         this.orderRepository = orderRepository;
         this.pinCodeService = pinCodeService;
+        this.callingEnrollmentService = java.util.Objects.requireNonNull(callingEnrollmentService);
         this.clock = clock;
     }
 
@@ -137,7 +141,9 @@ public class CourierEventNormalizationService {
         // Update order lifecycle safely for terminal delivery events
         if (norm == NormalizedCourierEvent.DELIVERED && order.getOrderStatus() != OrderStatus.DELIVERED) {
             order.setOrderStatus(OrderStatus.DELIVERED);
-            orderRepository.save(order);
+            Order savedOrder = orderRepository.save(order);
+            callingEnrollmentService.reconcileOrderLifecycle(
+                    savedOrder, "COURIER_EVENT", "Courier marked order DELIVERED");
         }
 
         pinCodeService.recordOutcome(merchantId, req.pinCode(), norm);

@@ -1,12 +1,16 @@
 package com.ordexa.risk.service;
 
+import com.ordexa.merchant.entity.Merchant;
 import com.ordexa.risk.entity.MerchantRiskConfiguration;
 import com.ordexa.risk.repository.MerchantRiskConfigurationRepository;
 import com.ordexa.tenant.context.TenantContext;
 import com.ordexa.tenant.context.TenantContextHolder;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,19 +30,27 @@ public class MerchantRiskConfigurationService {
     }
 
     private final MerchantRiskConfigurationRepository repository;
+    private final EntityManager entityManager;
     private final Clock clock;
 
     public MerchantRiskConfigurationService(
             MerchantRiskConfigurationRepository repository,
+            EntityManager entityManager,
             Clock clock) {
         this.repository = repository;
+        this.entityManager = entityManager;
         this.clock = clock;
     }
 
     @Transactional
     public MerchantRiskConfiguration getOrCreateForMerchant(UUID merchantId) {
+        Optional<MerchantRiskConfiguration> existing = repository.findByMerchantId(merchantId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        entityManager.find(Merchant.class, merchantId, LockModeType.PESSIMISTIC_WRITE);
         return repository.findByMerchantId(merchantId)
-                .orElseGet(() -> repository.save(
+                .orElseGet(() -> repository.saveAndFlush(
                         new MerchantRiskConfiguration(UUID.randomUUID(), merchantId, OffsetDateTime.now(clock))));
     }
 

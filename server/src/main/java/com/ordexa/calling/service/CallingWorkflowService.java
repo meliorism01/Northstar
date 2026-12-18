@@ -51,6 +51,7 @@ import com.ordexa.customer.entity.Customer;
 import com.ordexa.customer.intelligence.entity.CustomerBehaviouralEvent;
 import com.ordexa.customer.intelligence.entity.CustomerBehaviouralEventType;
 import com.ordexa.customer.intelligence.repository.CustomerBehaviouralEventRepository;
+import com.ordexa.merchant.entity.Merchant;
 import com.ordexa.order.entity.Order;
 import com.ordexa.order.entity.OrderItem;
 import com.ordexa.order.entity.OrderStatus;
@@ -166,32 +167,46 @@ public class CallingWorkflowService {
     }
 
     @EventListener
+    @org.springframework.core.annotation.Order(100)
     @Transactional
     public void onOrderCreated(OrderCreatedForCallingEvent event) {
-        if (!Boolean.TRUE.equals(callingProperties.enabled())) {
+        if (event == null || event.merchantId() == null || event.orderId() == null
+                || !Boolean.TRUE.equals(callingProperties.enabled())) {
             return;
         }
-        orderRepository.findByIdAndMerchantIdWithCustomer(event.orderId(), event.merchantId())
-                .ifPresent(order -> enrollCodOrderIfEligible(order, true));
+        entityManager.flush();
+        enrollLockedCanonicalOrder(event.merchantId(), event.orderId(), true);
     }
 
     /**
      * Enrolls a COD order into the AI verification queue regardless of RTO risk score.
-     * Idempotent per (merchantId, orderId).
+     * Idempotent per (merchantId, orderId) under a row-level pessimistic lock on orders.
      */
     @Transactional
     public Optional<CallSession> enrollCodOrderIfEligible(Order order, boolean autoDispatchIfPermittedWindow) {
-        if (order.getPaymentMethod() != PaymentMethod.COD) {
+        if (order == null || order.getMerchantId() == null || order.getId() == null) {
             return Optional.empty();
         }
-        if (order.getOrderStatus() != OrderStatus.CREATED) {
+        entityManager.flush();
+        return enrollLockedCanonicalOrder(order.getMerchantId(), order.getId(), autoDispatchIfPermittedWindow);
+    }
+
+    Optional<CallSession> enrollLockedCanonicalOrder(
+            UUID merchantId,
+            UUID orderId,
+            boolean autoDispatchIfPermittedWindow) {
+        Order order = orderRepository.lockByIdAndMerchantId(orderId, merchantId).orElse(null);
+        if (order == null) {
             return Optional.empty();
         }
 
-        UUID merchantId = order.getMerchantId();
-        Optional<CallSession> existing = sessionRepository.findByMerchantIdAndOrder_Id(merchantId, order.getId());
+        Optional<CallSession> existing = sessionRepository.findByMerchantIdAndOrder_Id(merchantId, orderId);
         if (existing.isPresent()) {
             return existing;
+        }
+
+        if (!CallingEnrollmentService.isEligibleForInitialVerification(order)) {
+            return Optional.empty();
         }
 
         CallingConfiguration cfg = getOrCreateConfigEntity(merchantId);
@@ -344,14 +359,14 @@ public class CallingWorkflowService {
         int dispatched = 0;
 
         for (Order order : orders) {
-            if (order.getPaymentMethod() != PaymentMethod.COD || order.getOrderStatus() != OrderStatus.CREATED) {
+            if (!CallingEnrollmentService.isEligibleForInitialVerification(order)) {
                 continue;
             }
             if (sessionRepository.findByMerchantIdAndOrder_Id(merchantId, order.getId()).isPresent()) {
                 alreadyEnrolled++;
                 continue;
             }
-            Optional<CallSession> created = enrollCodOrderIfEligible(order, dispatchImmediate);
+            Optional<CallSession> created = enrollLockedCanonicalOrder(merchantId, order.getId(), dispatchImmediate);
             if (created.isPresent()) {
                 newlyEnrolled++;
                 if (created.get().getAttemptCount() > 0) {
@@ -360,6 +375,39 @@ public class CallingWorkflowService {
             }
         }
         return new SyncEligibleOrdersResponse(newlyEnrolled, alreadyEnrolled, dispatched);
+    }
+
+    void revokePendingVerificationForOrder(UUID merchantId, UUID orderId, String actor, String reason) {
+        Optional<CallSession> existing = sessionRepository.findByMerchantIdAndOrder_Id(merchantId, orderId);
+        if (existing.isEmpty()) {
+            return;
+        }
+        CallSession session = sessionRepository.lockById(existing.get().getId())
+                .filter(s -> merchantId.equals(s.getMerchantId()))
+                .orElse(null);
+        if (session == null) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        outbox.cancelReadyForSession(session.getId(), now, "ORDER_INELIGIBLE");
+        if (!session.getStatus().isTerminal()) {
+            String detail = (reason != null && !reason.isBlank()) ? reason.trim() : "Order no longer eligible for COD verification";
+            session.setDoNotCallFurther(true);
+            session.setNextAttemptAt(null);
+            session.setStatus(CallSessionStatus.STOPPED);
+            session.setCompletedAt(now);
+            session.setRecommendedAction("Automated calling stopped (" + detail + ").");
+            sessionRepository.save(session);
+            recordEvent(session, null, null, "CALLS_STOPPED_ORDER_LIFECYCLE",
+                    (actor != null && !actor.isBlank()) ? actor : "SYSTEM", detail, now);
+        }
+    }
+
+    void revokeAndDetachBeforeOrderDelete(UUID merchantId, UUID orderId, String actor) {
+        revokePendingVerificationForOrder(merchantId, orderId, actor, "Order deleted before COD verification");
+        entityManager.flush();
+        sessionRepository.findByMerchantIdAndOrder_Id(merchantId, orderId)
+                .ifPresent(entityManager::detach);
     }
 
     /**
@@ -412,6 +460,7 @@ public class CallingWorkflowService {
 
         CallingConfiguration cfg = getOrCreateConfigEntity(ctx.merchantId());
         if (session.getStatus().isTerminal() || !cfg.isEnabled()
+                || !CallingEnrollmentService.isEligibleForInitialVerification(session.getOrder())
                 || session.getAttemptCount() >= Math.min(session.getMaxAttempts(), cfg.getMaxAttempts())
                 || (session.getNextAttemptAt() != null && session.getNextAttemptAt().isAfter(OffsetDateTime.now(clock)))) {
             throw new OrdexaException("Session not eligible for dispatch", ErrorCode.CALL_ACTION_NOT_ALLOWED,
@@ -1049,8 +1098,13 @@ public class CallingWorkflowService {
     }
 
     private CallingConfiguration getOrCreateConfigEntity(UUID merchantId) {
+        Optional<CallingConfiguration> existing = configRepository.findByMerchantId(merchantId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        entityManager.find(Merchant.class, merchantId, LockModeType.PESSIMISTIC_WRITE);
         return configRepository.findByMerchantId(merchantId)
-                .orElseGet(() -> configRepository.save(
+                .orElseGet(() -> configRepository.saveAndFlush(
                         new CallingConfiguration(merchantId, callingProperties.provider().toUpperCase(Locale.ROOT))));
     }
 

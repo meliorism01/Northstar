@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ordexa.auth.entity.AuditLog;
 import com.ordexa.auth.token.AuditLogRepository;
+import com.ordexa.calling.service.CallingEnrollmentService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
 import com.ordexa.common.exception.ResourceNotFoundException;
@@ -88,6 +89,7 @@ public class ShopifyIntegrationService {
     private final OrderRepository orderRepository;
     private final IntakeBackgroundJobExecutor jobExecutor;
     private final CsvIntakeService csvIntakeService;
+    private final CallingEnrollmentService callingEnrollmentService;
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -107,6 +109,7 @@ public class ShopifyIntegrationService {
             OrderRepository orderRepository,
             IntakeBackgroundJobExecutor jobExecutor,
             CsvIntakeService csvIntakeService,
+            CallingEnrollmentService callingEnrollmentService,
             AuditLogRepository auditLogRepository,
             ObjectMapper objectMapper,
             Clock clock) {
@@ -123,6 +126,7 @@ public class ShopifyIntegrationService {
         this.orderRepository = orderRepository;
         this.jobExecutor = jobExecutor;
         this.csvIntakeService = csvIntakeService;
+        this.callingEnrollmentService = callingEnrollmentService;
         this.auditLogRepository = auditLogRepository;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -454,7 +458,6 @@ public class ShopifyIntegrationService {
         }
     }
 
-    @Transactional
     public StoreSyncResponseDto synchronizeOrders(UUID storeConnectionId, Integer maxOrders, String clientIp) {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
         StoreConnection store = storeConnectionRepository.findByIdAndMerchantId(storeConnectionId, ctx.merchantId())
@@ -622,8 +625,10 @@ public class ShopifyIntegrationService {
             } else if ("partial".equalsIgnoreCase(ff)) {
                 existing.setFulfillmentStatus(FulfillmentStatus.PARTIALLY_FULFILLED);
             }
-            orderRepository.save(existing);
-            return existing.getId();
+            Order savedExisting = orderRepository.save(existing);
+            callingEnrollmentService.reconcileOrderLifecycle(
+                    savedExisting, "SHOPIFY_WEBHOOK", "Shopify webhook " + topic + " (" + eventId + ")");
+            return savedExisting.getId();
         }
 
         AdapterParseResult parsed = shopifyOrderAdapter.parse(
@@ -661,8 +666,10 @@ public class ShopifyIntegrationService {
         } else {
             order.setFulfillmentStatus(FulfillmentStatus.FULFILLED);
         }
-        orderRepository.save(order);
-        return order.getId();
+        Order savedOrder = orderRepository.save(order);
+        callingEnrollmentService.reconcileOrderLifecycle(
+                savedOrder, "SHOPIFY_WEBHOOK", "Shopify fulfillment webhook " + topic);
+        return savedOrder.getId();
     }
 
     public static boolean verifyShopifyWebhookHmac(byte[] rawBody, String hmacBase64Header, String secret) {
