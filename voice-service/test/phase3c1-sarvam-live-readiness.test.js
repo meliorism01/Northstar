@@ -29,6 +29,7 @@ import {
   classifySecretValue,
   inspectCredentialReadiness,
   loadVoiceServiceEnvFile,
+  VOICE_DOTENV_AUTHORITATIVE_KEYS,
 } from '../src/lib/env-loader.js';
 import { isLikelyAgentEcho } from '../src/lib/intent-recognizer.js';
 import {
@@ -274,6 +275,13 @@ test('SARVAM_ONLY profile requires no OPENAI_API_KEY, rejects invalid/unsupporte
     assert.equal(audit.sarvamCredentialsReady, true);
     assert.equal(audit.sarvamOnlyMicrophoneTestReadyExceptBudget, true);
     assert.equal(classifySecretValue('changeme_secret').placeholderDetected, true);
+    // UTF-8 BOM (\uFEFF) on line 1 + authoritative override of stale LIVE_BUDGET_LIMIT_INR=0
+    writeFileSync(envFile, `\uFEFFSARVAM_API_KEY=${secretVal}\r\nLIVE_BUDGET_LIMIT_INR=5\r\n`, 'utf8');
+    const staleEnv = { LIVE_BUDGET_LIMIT_INR: '0', LIVEKIT_API_KEY: 'KEEP_ME' };
+    loadVoiceServiceEnvFile(envFile, staleEnv, { overrideKeys: VOICE_DOTENV_AUTHORITATIVE_KEYS });
+    assert.equal(staleEnv.SARVAM_API_KEY, secretVal);
+    assert.equal(staleEnv.LIVE_BUDGET_LIMIT_INR, '5');
+    assert.equal(staleEnv.LIVEKIT_API_KEY, 'KEEP_ME');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

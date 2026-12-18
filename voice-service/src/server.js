@@ -1,4 +1,4 @@
-import { loadVoiceServiceEnvFile } from './lib/env-loader.js';
+import { loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './lib/env-loader.js';
 import { dispatchMetadata } from '../profiles/northstar-cod-verify/agent.js';
 import http from 'node:http';
 import { homedir } from 'node:os';
@@ -11,7 +11,7 @@ import { isDnd } from './lib/dnd.js';
 import { signPayload, verifySignature } from './lib/signature.js';
 import { createVoiceLabGatewayHandler } from './lib/voice-lab-gateway.js';
 
-loadVoiceServiceEnvFile();
+loadVoiceServiceEnvFile(undefined, process.env, { overrideKeys: VOICE_DOTENV_AUTHORITATIVE_KEYS });
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROFILE = JSON.parse(

@@ -109,7 +109,7 @@ export function validateSarvamSttConfig(raw = {}) {
     ? normalizeSarvamLanguageCode(raw.languageCode, { allowUnknown: true })
     : 'en-IN';
   return Object.freeze({
-    apiKey: raw.apiKey || process.env.SARVAM_API_KEY || '',
+    apiKey: raw.apiKey !== undefined ? String(raw.apiKey).trim() : (process.env.SARVAM_API_KEY || ''),
     model,
     mode,
     sampleRate,
@@ -170,7 +170,7 @@ export function validateSarvamTtsConfig(raw = {}) {
 
   const targetLanguageCode = normalizeSarvamLanguageCode(raw.targetLanguageCode || 'en-IN');
   return Object.freeze({
-    apiKey: raw.apiKey || process.env.SARVAM_API_KEY || '',
+    apiKey: raw.apiKey !== undefined ? String(raw.apiKey).trim() : (process.env.SARVAM_API_KEY || ''),
     model,
     speaker,
     sampleRate,

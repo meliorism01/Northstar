@@ -14,7 +14,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_API_CONNECT_OPTIONS } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
-import { loadVoiceServiceEnvFile } from './lib/env-loader.js';
+import { loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './lib/env-loader.js';
 import {
   closing,
   createDialogue,
@@ -45,7 +45,7 @@ import {
 import { createSessionTelemetry } from './lib/telemetry.js';
 import { createSessionUsageTracker } from './lib/usage-cost.js';
 
-loadVoiceServiceEnvFile();
+loadVoiceServiceEnvFile(undefined, process.env, { overrideKeys: VOICE_DOTENV_AUTHORITATIVE_KEYS });
 
 const ACTIVE_ROOM_ADMISSIONS = new Set();
 
@@ -217,7 +217,7 @@ export function sharedPhraseCacheStats() {
 export async function runWorkerEntry(jobCtx, deps = {}) {
   if (!deps.env) {
     loadVoiceServiceEnvFile(undefined, process.env, {
-      overrideKeys: ['SARVAM_API_KEY', 'LIVE_BUDGET_LIMIT_INR', 'VOICE_PROVIDER_PROFILE', 'SARVAM_STT_MODEL', 'SARVAM_TTS_MODEL', 'SARVAM_SPEAKER'],
+      overrideKeys: VOICE_DOTENV_AUTHORITATIVE_KEYS,
     });
   }
   const env = deps.env || process.env;

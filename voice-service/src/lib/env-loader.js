@@ -15,10 +15,24 @@ export const DEFAULT_VOICE_ENV_PATH = resolve(__dirname, '../../.env');
 
 const PLACEHOLDER_PATTERN = /^(?:your[_-]|changeme|replace[_-]?me|placeholder|todo|xxx+|sk-xxx+|northstar-dev-|insert[_-])/i;
 
+export const VOICE_DOTENV_AUTHORITATIVE_KEYS = Object.freeze([
+  'VOICE_PROVIDER_PROFILE',
+  'SARVAM_API_KEY',
+  'SARVAM_STT_MODEL',
+  'SARVAM_STT_MODE',
+  'SARVAM_TTS_MODEL',
+  'SARVAM_SPEAKER',
+  'OPENAI_API_KEY',
+  'OPENAI_MODEL',
+  'CALLING_LLM_ENABLED',
+  'LIVE_BUDGET_LIMIT_INR',
+]);
+
 export function parseEnvFileKeysOnly(filePath) {
   const map = new Map();
   if (!filePath || !existsSync(filePath)) return map;
-  const content = readFileSync(filePath, 'utf8');
+  // Strip UTF-8 BOM (\uFEFF) if written by Windows editors/PowerShell
+  const content = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   for (const rawLine of content.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;

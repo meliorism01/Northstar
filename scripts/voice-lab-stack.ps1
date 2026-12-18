@@ -55,13 +55,7 @@ function Ensure-VoiceLabSecrets {
             "CALLING_EVIDENCE_SECRET=$evSecret",
             "CALLING_VOICE_LAB_ENABLED=true",
             "VOICE_LAB_ENABLED=true",
-            "VOICE_RUNTIME_MODE=LOCAL_WEBRTC_FAKE_PROVIDERS",
-            "VOICE_PROVIDER_PROFILE=SARVAM_ONLY",
-            "SARVAM_STT_MODEL=saaras:v4",
-            "SARVAM_STT_MODE=codemix",
-            "SARVAM_TTS_MODEL=bulbul:v4-flash",
-            "SARVAM_SPEAKER=simran_enhi_customer",
-            "LIVE_BUDGET_LIMIT_INR=0"
+            "VOICE_RUNTIME_MODE=LOCAL_WEBRTC_FAKE_PROVIDERS"
         ) | Set-Content -Path $labEnvFile -Encoding UTF8
     }
     $map = @{}

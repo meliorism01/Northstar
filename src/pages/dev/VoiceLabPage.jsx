@@ -10,6 +10,7 @@ import {
   PhoneOff,
   Play,
   Radio,
+  RefreshCw,
   ShieldAlert,
   Square,
   Volume2,
@@ -107,9 +108,9 @@ export function VoiceLabPage() {
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [errorBanner, setErrorBanner] = useState(null);
 
-  const [selectedMode, setSelectedMode] = useState('LOCAL_WEBRTC_FAKE_PROVIDERS');
-  const [selectedLang, setSelectedLang] = useState('en-IN');
-  const [inputSource, setInputSource] = useState('synthetic');
+  const [selectedMode, setSelectedMode] = useState('LIVE_PROVIDER_WEBRTC');
+  const [selectedLang, setSelectedLang] = useState('hi-IN');
+  const [inputSource, setInputSource] = useState('microphone');
   const [micDevices, setMicDevices] = useState([]);
   const [selectedMicId, setSelectedMicId] = useState('default');
   const [micPermission, setMicPermission] = useState('prompt');
@@ -262,9 +263,23 @@ export function VoiceLabPage() {
         try { roomRef.current.disconnect(); } catch { /* ignore */ }
       }
     };
+    const handleWindowFocus = () => {
+      if (!activeSessionIdRef.current) {
+        void loadLabStatus();
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !activeSessionIdRef.current) {
+        void loadLabStatus();
+      }
+    };
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
     return () => {
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
       handlePageHide();
@@ -768,6 +783,15 @@ export function VoiceLabPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadLabStatus}
+              disabled={loadingStatus}
+              data-testid="refresh-status-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} /> Refresh Status
+            </button>
             <Link
               to="/app/calling"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -875,8 +899,8 @@ export function VoiceLabPage() {
                   data-testid="language-select"
                   className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
                 >
+                  <option value="hi-IN">Hindi / Hinglish (hi-IN · codemix)</option>
                   <option value="en-IN">English (en-IN)</option>
-                  <option value="hi-IN">Hindi / Hinglish (hi-IN)</option>
                 </select>
               </div>
               <div>
@@ -888,8 +912,8 @@ export function VoiceLabPage() {
                   data-testid="input-source-select"
                   className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
                 >
+                  <option value="microphone">Real Browser Microphone</option>
                   <option value="synthetic">Synthetic Voiced WebRTC Track</option>
-                  <option value="microphone">Physical Microphone</option>
                 </select>
               </div>
             </div>
@@ -1155,7 +1179,7 @@ export function VoiceLabPage() {
               <div>attemptCost: <strong data-testid="estimated-cost-inr">INR {usage?.cost?.totalEstimatedAttemptInr ?? 0}</strong> (verifiedOrder: INR {usage?.cost?.estimatedCostPerVerifiedOrderInr ?? 0})</div>
               <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200 space-y-0.5">
                 <div>
-                  Spend Cap: <strong>INR {budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0}</strong> · Reserved: <strong>INR {budgetStatus?.reservedAllowanceInr ?? 0}</strong> · Max 1-Call Exposure: <strong>INR {exposureEstimate?.conservativeMaxAttemptExposureInr ?? '3.14'}</strong>
+                  Spend Cap: <strong data-testid="spend-cap-inr">INR {budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0}</strong> · Reserved: <strong>INR {budgetStatus?.reservedAllowanceInr ?? 0}</strong> · Max 1-Call Exposure: <strong>INR {exposureEstimate?.conservativeMaxAttemptExposureInr ?? '3.14'}</strong>
                 </div>
                 <div className="text-[10px] font-sans text-slate-500">
                   Note: Application estimates do not enforce an absolute provider-side invoice cap.

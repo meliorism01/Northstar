@@ -1,7 +1,7 @@
 import { apiRequest, getAccessToken, getApiBaseUrl } from './apiClient';
 
 export async function fetchVoiceLabStatus() {
-  const res = await apiRequest('/dev/voice-lab/status', { method: 'GET' });
+  const res = await apiRequest(`/dev/voice-lab/status?_t=${Date.now()}`, { method: 'GET' });
   return res.data;
 }
 
