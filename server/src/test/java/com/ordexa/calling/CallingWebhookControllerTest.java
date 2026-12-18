@@ -55,6 +55,18 @@ class CallingWebhookControllerTest {
         submit(key, evidence, body, true);
         verify(workflow).processProviderWebhook(any(), eq(true), attestedDigests.capture());
         assertThat(attestedDigests.getValue()).isNotEqualTo(unattestedDigest);
+
+        when(workflow.processProviderWebhook(any(), eq(true), anyString())).thenReturn(
+                new com.ordexa.calling.dto.OutcomeDecision("synthetic",
+                        com.ordexa.calling.dto.OutcomeDecision.Category.PENDING_DISPATCH,
+                        com.ordexa.calling.dto.OutcomeDecision.Reason.AWAITING_IDENTITY, false, false, false));
+        var props = settings(key);
+        var signer = new WebhookSignatureVerifier(props, clock);
+        var controller = new CallingWebhookController(signer, workflow, new ObjectMapper(),
+                mock(Validator.class), clock, props, evidence);
+        var pendingRes = controller.receiveProviderWebhook(Long.toString(ts), signer.computeSignature(ts, body),
+                WebhookSignatureVerifier.computeSignatureWithSecret(evidence, ts, body), body);
+        assertThat(pendingRes.getStatusCode().value()).isEqualTo(202);
     }
 
     @Test

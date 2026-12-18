@@ -232,6 +232,17 @@ test('unsealed proposals and weak secrets never receive evidence signatures, and
   assert.equal(delivered.transcriptTurns.length, 6);
   assert.equal(delivered.providerAccount, 'vobiz-in');
   assert.equal(delivered.transcriptTurns[5].confidence, 0.98);
+  assert.throws(() => { delivered.transcriptTurns.push({}); }, TypeError);
+  assert.throws(() => { delivered.transcriptTurns[0].text = 'tampered'; }, TypeError);
+  let clonedHeaders;
+  await postOutcomeWebhook({ ...delivered }, {
+    ...credentials,
+    send: async (_url, { headers }) => {
+      clonedHeaders = headers;
+      return Response.json(response({ applied: false, decision: 'REJECTED', reason: 'UNTRUSTED_CAPTURE' }));
+    },
+  });
+  assert.equal(clonedHeaders['X-Northstar-Evidence-Signature'], undefined);
   assert.equal(closing('DUPLICATE', 'en-IN'), '');
   assert.equal(closing('RECEIVED', 'en-IN'), '');
   assert.notEqual(closing('CLARIFICATION', 'en-IN'), closing('REVIEW', 'en-IN'));

@@ -61,7 +61,7 @@ function isBareOrRepeat(raw) {
 
 export function dispatchMetadata(body, roomName, providerCallId, secret) {
   const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount } = body;
-  const acct = typeof providerAccount === 'string' && /^[a-zA-Z0-9_.:-]{1,64}$/.test(providerAccount.trim())
+  const acct = typeof providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(providerAccount.trim())
     ? providerAccount.trim()
     : undefined;
   const context = JSON.stringify({
@@ -80,9 +80,11 @@ export function readDispatch(metadata, room, secret, expectedAccount = process.e
   const expectedAcct = typeof expectedAccount === 'string' && expectedAccount.trim()
     ? expectedAccount.trim()
     : undefined;
+  const validCtxAcct = ctx.providerAccount === undefined ||
+    (typeof ctx.providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(ctx.providerAccount));
   if (!room || ctx.roomName !== room || !ctx.providerCallId || !ctx.callSessionId || !ctx.callAttemptId ||
-      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(QUESTIONS, ctx.lang) ||
-      (ctx.providerAccount ?? undefined) !== expectedAcct) {
+      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(QUESTIONS, ctx.lang) || !validCtxAcct ||
+      (expectedAcct !== undefined && ctx.providerAccount !== expectedAcct)) {
     throw new Error('Invalid call binding');
   }
   return ctx;
@@ -108,24 +110,34 @@ export function interpret(response, proposal) {
   return d.decision === 'AUTHORIZED' && d.reason === 'TELEPHONY_RESULT' ? 'RECEIVED' : 'UNKNOWN';
 }
 
-export async function postOutcomeWebhook(proposal, { backendBaseUrl, webhookSecret, evidenceSecret, send = fetch }) {
+export async function postOutcomeWebhook(
+  proposal,
+  { backendBaseUrl, webhookSecret, evidenceSecret, send = fetch, wait = ms => new Promise(r => setTimeout(r, ms)) }
+) {
   const raw = JSON.stringify(proposal);
-  const ts = Math.floor(Date.now() / 1000);
-  const headers = {
-    'Content-Type': 'application/json',
-    'X-Northstar-Timestamp': String(ts),
-    'X-Northstar-Signature': signPayload(webhookSecret, ts, raw),
-  };
-  if (proposal?.[CAPTURE_SEAL] === true && validSecret(evidenceSecret) && evidenceSecret !== webhookSecret) {
-    headers['X-Northstar-Evidence-Signature'] = signPayload(evidenceSecret, ts, raw);
-  }
+  const canAttest = typeof proposal?.[CAPTURE_SEAL] === 'string' && proposal[CAPTURE_SEAL] === raw &&
+    validSecret(evidenceSecret) && evidenceSecret !== webhookSecret;
   try {
-    const res = await send(new URL('/api/v1/calling/webhooks/provider', backendBaseUrl), {
-      method: 'POST', headers, body: raw, redirect: 'error', signal: AbortSignal.timeout(8000),
-    });
-    if (res.status >= 400 && res.status < 500 && res.status !== 408) return 'REJECTED';
-    if (res.status !== 200) return 'UNKNOWN';
-    return interpret(await res.json(), proposal);
+    for (const delay of [0, 300, 1000, 3000, 8000, 15000]) {
+      if (delay) await wait(delay);
+      const ts = Math.floor(Date.now() / 1000);
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Northstar-Timestamp': String(ts),
+        'X-Northstar-Signature': signPayload(webhookSecret, ts, raw),
+      };
+      if (canAttest) headers['X-Northstar-Evidence-Signature'] = signPayload(evidenceSecret, ts, raw);
+      const res = await send(new URL('/api/v1/calling/webhooks/provider', backendBaseUrl), {
+        method: 'POST', headers, body: raw, redirect: 'error', signal: AbortSignal.timeout(8000),
+      });
+      if (res.status >= 400 && res.status < 500 && res.status !== 408) return 'REJECTED';
+      if (res.status === 200) return interpret(await res.json(), proposal);
+      if (res.status !== 202) return 'UNKNOWN';
+      const pending = await res.json();
+      if (pending?.success !== true || pending.data?.eventId !== proposal.eventId ||
+          pending.data.decision !== 'PENDING_DISPATCH' || pending.data.applied !== false) return 'UNKNOWN';
+    }
+    return 'UNKNOWN';
   } catch {
     return 'UNKNOWN';
   }
@@ -159,7 +171,7 @@ export function createDialogue(ctx, deliver, finish) {
   function append(role, text, confidence) {
     const turn = { role, text, language: lang, turnIndex: turns.length, occurredAt: new Date().toISOString() };
     if (confidence !== undefined) turn.confidence = confidence;
-    turns.push(turn);
+    turns.push(Object.freeze(turn));
   }
 
   async function propose(outcome, args = {}) {
@@ -172,13 +184,15 @@ export function createDialogue(ctx, deliver, finish) {
         ('callbackPreference' in args && (outcome !== 'CALLBACK_REQUESTED' ||
           !['LATER', 'MORNING', 'AFTERNOON', 'EVENING'].includes(args.callbackPreference)))) return 'REJECTED';
     terminal = true;
+    const frozenTurns = Object.freeze(turns.slice());
     const payload = {
       ...binding, schemaVersion: 2, eventId: randomUUID(), eventType: 'CALL_COMPLETED',
       provider: 'VOICE_SERVICE', executionMode: 'LIVE', occurredAt: new Date().toISOString(),
       durationSeconds: Math.round((Date.now() - start) / 1000),
-      outcome, ...args, transcriptTurns: turns.slice(),
+      outcome, ...args, transcriptTurns: frozenTurns,
     };
-    Object.defineProperty(payload, CAPTURE_SEAL, { value: true, enumerable: false });
+    const sealedJson = JSON.stringify(payload);
+    Object.defineProperty(payload, CAPTURE_SEAL, { value: sealedJson, enumerable: false });
     Object.freeze(payload);
     const result = await deliver(payload);
     finish(result, outcome);

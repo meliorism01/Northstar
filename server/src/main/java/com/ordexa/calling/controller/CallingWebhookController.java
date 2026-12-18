@@ -122,6 +122,9 @@ public class CallingWebhookController {
                         .getBytes(StandardCharsets.UTF_8), evidenceSignature.getBytes(StandardCharsets.UTF_8));
         OutcomeDecision result = callingService.processProviderWebhook(
                 payload, attested, signatureVerifier.computeSignature(0, (attested ? "attested:" : "unattested:") + rawBody));
+        if (result != null && result.decision() == OutcomeDecision.Category.PENDING_DISPATCH) {
+            return ResponseEntity.accepted().body(ApiResponse.success("Retry identical event", result, clock));
+        }
         return ResponseEntity.ok(ApiResponse.success("Webhook processed", result, clock));
     }
 }

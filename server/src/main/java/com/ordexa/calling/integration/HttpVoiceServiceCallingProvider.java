@@ -7,7 +7,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,20 +16,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/**
- * Production HTTP client for the stateless Node.js AI Voice Service
- * (LiveKit + Sarvam AI + Vobiz/Twilio SIP). Signs outbound dispatch payloads
- * with HMAC-SHA256 and enforces idempotency keys.
- *
- * IMPORTANT: If an HTTP read timeout occurs after sending the request, returns
- * {@code ambiguousTimeout=true} so the caller leaves the attempt open for
- * webhook/sweep reconciliation instead of blindly placing a duplicate PSTN call.
- */
+/** Signed dispatch and positive-only lookup against the account-isolated Node voice gateway. */
 @Component
 public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
 
     public static final String CODE = "VOICE_SERVICE";
     private static final Logger log = LoggerFactory.getLogger(HttpVoiceServiceCallingProvider.class);
+    private static final Capabilities CAPABILITIES =
+            new Capabilities(false, Recovery.POSITIVE_LOOKUP, true, true, true);
 
     private final CallingProperties properties;
     private final WebhookSignatureVerifier signatureVerifier;
@@ -58,9 +51,26 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
     }
 
     @Override
+    public Capabilities capabilities() {
+        return CAPABILITIES;
+    }
+
+    @Override
     public VoiceDispatchResult initiateCall(VoiceDispatchCommand command) {
+        return exchange(command, false);
+    }
+
+    @Override
+    public VoiceDispatchResult lookup(VoiceDispatchCommand command) {
+        return exchange(command, true);
+    }
+
+    private VoiceDispatchResult exchange(VoiceDispatchCommand command, boolean lookup) {
         try {
             Map<String, Object> bodyMap = new LinkedHashMap<>();
+            bodyMap.put("operation", lookup ? "STATUS" : "DISPATCH");
+            bodyMap.put("providerAccount", command.providerAccount());
+            bodyMap.put("dispatchMode", command.dispatchMode());
             bodyMap.put("profile", "northstar-cod-verify");
             bodyMap.put("idempotencyKey", command.idempotencyKey());
             bodyMap.put("merchantId", command.merchantId().toString());
@@ -70,14 +80,12 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
             bodyMap.put("orderId", command.orderId().toString());
             bodyMap.put("phone", command.phoneNumber());
             bodyMap.put("lang", command.language());
-            if (properties.providerAccount() != null) {
-                bodyMap.put("providerAccount", properties.providerAccount());
-            }
             String jsonBody = objectMapper.writeValueAsString(bodyMap);
             long ts = Instant.now(clock).getEpochSecond();
             String signature = signatureVerifier.computeSignature(ts, jsonBody);
 
-            String endpoint = properties.voiceServiceUrl().replaceAll("/+$", "") + "/v1/calls/dispatch";
+            String endpoint = properties.voiceServiceUrl().replaceAll("/+$", "")
+                    + (lookup ? "/v1/calls/status" : "/v1/calls/dispatch");
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
                     .timeout(Duration.ofSeconds(properties.httpTimeoutSeconds()))
@@ -89,39 +97,44 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                JsonNode root = objectMapper.readTree(response.body());
-                String providerCallId = root.path("providerCallId").textValue();
-                String roomName = root.path("roomName").textValue();
-                String respAccount = root.hasNonNull("providerAccount") ? root.path("providerAccount").textValue() : null;
-                boolean accountOk = properties.providerAccount() == null
-                        ? (respAccount == null || respAccount.isBlank())
-                        : properties.providerAccount().equals(respAccount);
-                if (!root.path("accepted").isBoolean() || !root.path("accepted").booleanValue()
-                        || !accountOk
-                        || providerCallId == null || providerCallId.isBlank() || providerCallId.length() > 128
-                        || roomName == null || roomName.isBlank() || roomName.length() > 160) {
-                    return VoiceDispatchResult.ambiguousTimeout(CODE, "Incomplete voice dispatch response");
-                }
-                return new VoiceDispatchResult(true, false, CODE, providerCallId, roomName,
-                        "LIVE".equals(root.path("dispatchMode").asText()), null);
+            int status = response.statusCode();
+            String proof = "response:" + signature + ":" + status + ":" + response.body();
+            if (!signatureVerifier.verify(Long.toString(ts),
+                    response.headers().firstValue("X-Northstar-Signature").orElse(null), proof)) {
+                log.warn("calling attempt={} op={} status={} result=UNVERIFIED_RESPONSE",
+                        command.callAttemptId(), lookup ? "STATUS" : "DISPATCH", status);
+                return VoiceDispatchResult.ambiguousTimeout(CODE, "UNVERIFIED_RESPONSE");
+            }
+            if (status == 422 && !lookup) {
+                log.warn("calling attempt={} op=DISPATCH status=422 result=PREFLIGHT_REJECTED", command.callAttemptId());
+                return VoiceDispatchResult.rejected(CODE, "PREFLIGHT_REJECTED");
+            }
+            if (status != 200 && status != 202) {
+                log.warn("calling attempt={} op={} status={} result=AMBIGUOUS",
+                        command.callAttemptId(), lookup ? "STATUS" : "DISPATCH", status);
+                return VoiceDispatchResult.ambiguousTimeout(CODE, "NO_PROOF");
             }
 
-            log.warn(
-                    "[voice-service] Dispatch rejected HTTP {} for order={}",
-                    response.statusCode(),
-                    command.orderNumber());
-            return VoiceDispatchResult.rejected(
-                    CODE, "Voice service returned HTTP " + response.statusCode());
-        } catch (HttpTimeoutException timeoutEx) {
-            log.warn(
-                    "[voice-service] Ambiguous HTTP timeout dispatching order={} — awaiting webhook/sweep reconciliation",
-                    command.orderNumber());
-            return VoiceDispatchResult.ambiguousTimeout(
-                    CODE, "Provider dispatch timed out; awaiting reconciliation before retry");
+            JsonNode root = objectMapper.readTree(response.body());
+            String call = root.path("providerCallId").textValue();
+            boolean live = "LIVE".equals(command.dispatchMode());
+            if (!root.path("accepted").isBoolean() || !root.path("accepted").booleanValue()
+                    || !command.providerAccount().equals(root.path("providerAccount").textValue())
+                    || !command.callAttemptId().toString().equals(root.path("callAttemptId").textValue())
+                    || !command.dispatchMode().equals(root.path("dispatchMode").textValue())
+                    || !command.room().equals(root.path("roomName").textValue())
+                    || !(live ? command.liveIdentity().equals(call) : call != null && call.matches("dryrun-[a-f0-9-]{36}"))) {
+                log.warn("calling attempt={} op={} result=BINDING_MISMATCH",
+                        command.callAttemptId(), lookup ? "STATUS" : "DISPATCH");
+                return VoiceDispatchResult.ambiguousTimeout(CODE, "BINDING_MISMATCH");
+            }
+            log.info("calling attempt={} op={} status={} replay={} result=ACCEPTED",
+                    command.callAttemptId(), lookup ? "STATUS" : "DISPATCH", status,
+                    root.path("deduplicated").asBoolean(false));
+            return new VoiceDispatchResult(true, false, CODE, call, command.room(), live, null);
         } catch (Exception ex) {
-            log.warn("[voice-service] Dispatch failed for attempt={} type={}",
-                    command.callAttemptId(), ex.getClass().getSimpleName());
+            log.warn("calling attempt={} op={} error={} result=AMBIGUOUS",
+                    command.callAttemptId(), lookup ? "STATUS" : "DISPATCH", ex.getClass().getSimpleName());
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
             return VoiceDispatchResult.ambiguousTimeout(CODE, "Dispatch response could not be verified");
         }

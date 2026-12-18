@@ -45,7 +45,9 @@ public interface CallSessionRepository
 
     List<CallSession> findByMerchantIdAndCustomer_IdOrderByCreatedAtDesc(UUID merchantId, UUID customerId);
 
-    @EntityGraph(attributePaths = {"order", "customer"})
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.lock.timeout", value = "-2"))
     @Query("""
             SELECT cs FROM CallSession cs
             WHERE cs.status IN :statuses
@@ -58,7 +60,9 @@ public interface CallSessionRepository
             @Param("now") OffsetDateTime now,
             Pageable pageable);
 
-    @EntityGraph(attributePaths = {"order", "customer"})
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.lock.timeout", value = "-2"))
     @Query("""
             SELECT cs FROM CallSession cs
             WHERE cs.status IN :activeStatuses

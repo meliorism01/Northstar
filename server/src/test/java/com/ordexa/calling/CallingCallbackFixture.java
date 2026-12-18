@@ -44,6 +44,8 @@ abstract class CallingCallbackFixture {
     static void settings(DynamicPropertyRegistry registry) {
         registry.add("ordexa.calling.webhook-secret", () -> WEBHOOK_KEY);
         registry.add("ordexa.calling.evidence-secret", () -> EVIDENCE_KEY);
+        registry.add("ordexa.calling.dispatch-mode", () -> "LIVE"); // Injected fake only
+        registry.add("ordexa.calling.voice-service-url", () -> "http://127.0.0.1:1");
         registry.add("ordexa.calling.provider", () -> "VOICE_SERVICE");
         registry.add("ordexa.calling.scheduler-enabled", () -> false);
     }
@@ -164,6 +166,7 @@ abstract class CallingCallbackFixture {
         return objectMapper.readTree(res.getResponse().getContentAsString()).path("data").path("order");
     }
 
+    @Autowired protected com.ordexa.calling.service.DispatchWorker worker;
     @Autowired protected JdbcTemplate jdbc;
 
     protected JsonNode signed(JsonNode body) throws Exception {
@@ -171,6 +174,10 @@ abstract class CallingCallbackFixture {
     }
 
     protected JsonNode signed(JsonNode body, boolean attest) throws Exception {
+        return signed(body, attest, 200);
+    }
+
+    protected JsonNode signed(JsonNode body, boolean attest, int statusCode) throws Exception {
         String raw = body.toString();
         long ts = clock.instant().getEpochSecond();
         var response = mockMvc.perform(post("/api/v1/calling/webhooks/provider")
@@ -179,7 +186,7 @@ abstract class CallingCallbackFixture {
                         ? WebhookSignatureVerifier.computeSignatureWithSecret(EVIDENCE_KEY, ts, raw) : "invalid")
                 .header("X-Northstar-Signature", signatureVerifier.computeSignature(ts, raw))
                 .contentType(MediaType.APPLICATION_JSON).content(raw))
-                .andExpect(status().isOk()).andReturn().getResponse();
+                .andExpect(status().is(statusCode)).andReturn().getResponse();
         return objectMapper.readTree(response.getContentAsString()).get("data");
     }
 
@@ -191,7 +198,9 @@ abstract class CallingCallbackFixture {
                             .content("{}"))
                     .andExpect(status().isOk());
         }
-        return callAttemptRepository.findFirstByCallSession_IdOrderByAttemptNumberDesc(sessionId).orElseThrow();
+        var attempt = callAttemptRepository.findFirstByCallSession_IdOrderByAttemptNumberDesc(sessionId).orElseThrow();
+        worker.runOne(attempt.getId());
+        return callAttemptRepository.findById(attempt.getId()).orElseThrow();
     }
 
 
@@ -205,11 +214,16 @@ abstract class CallingCallbackFixture {
         UUID sid = callSessionRepository.findByMerchantIdAndOrder_Id(
                 UUID.fromString(order.get("merchantId").asText()), id).orElseThrow().getId();
         var attempt = ensureAttempt(token, sid);
+        return proposal(order, sid, attempt);
+    }
+
+    protected ObjectNode proposal(JsonNode order, UUID sid, CallAttempt attempt) {
+        UUID id = id(order, "id");
         String now = OffsetDateTime.now(clock).toString();
         var p = objectMapper.createObjectNode().put("eventId", UUID.randomUUID().toString())
                 .put("eventType", "CALL_COMPLETED").put("schemaVersion", 2)
                 .put("merchantId", order.get("merchantId").asText()).put("orderId", id.toString())
-                .put("provider", "VOICE_SERVICE").put("executionMode", "LIVE")
+                .put("provider", "VOICE_SERVICE").put("providerAccount", "default").put("executionMode", "LIVE")
                 .put("callSessionId", sid.toString()).put("callAttemptId", attempt.getId().toString())
                 .put("providerCallId", attempt.getProviderCallId()).put("roomName", attempt.getRoomName())
                 .put("occurredAt", now).put("outcome", "CONFIRMED");

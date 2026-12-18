@@ -66,7 +66,7 @@ class CallingSimulatorIsolationIntegrationTest {
     private static final List<String> BUSINESS_TABLES = List.of(
             "orders", "order_status_history", "customers", "customer_behavioural_events",
             "customer_calling_preferences", "calling_configurations", "call_sessions",
-            "call_attempts", "call_transcripts", "call_events", "rto_risk_assessments",
+            "call_dispatches", "call_attempts", "call_transcripts", "call_events", "rto_risk_assessments",
             "intervention_recommendations", "intervention_recommendation_items",
             "intervention_execution_logs", "intervention_outcomes", "rescue_effectiveness_records",
             "whatsapp_rescue_messages", "audit_logs");

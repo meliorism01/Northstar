@@ -98,7 +98,7 @@ public class CallingController {
             HttpServletRequest servletRequest) {
         CallSessionDetailDto updated = callingService.manualRetryOrDispatch(
                 sessionId, request, servletRequest.getRemoteAddr());
-        return ResponseEntity.ok(ApiResponse.success("Call attempt initiated", updated, clock));
+        return ResponseEntity.ok(ApiResponse.success("Dispatch eligibility evaluated", updated, clock));
     }
 
     @PostMapping("/sessions/{sessionId}/stop")

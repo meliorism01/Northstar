@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { signPayload } from '../src/lib/signature.js';
@@ -30,6 +32,7 @@ test('gateway rejects simulator callbacks and preserves signed DRY_RUN dispatch'
       ...process.env,
       CALLING_DISPATCH_MODE: 'DRY_RUN',
       CALLING_WEBHOOK_SECRET: secret,
+      VOICE_LEDGER_PATH: join(tmpdir(), randomUUID() + '.sqlite'),
       NORTHSTAR_BACKEND_URL: 'http://127.0.0.1:' + sinkPort,
       VOICE_SERVICE_HOST: '127.0.0.1',
       VOICE_SERVICE_PORT: String(gatewayPort),
@@ -100,6 +103,7 @@ test('gateway enforces CALLING_PROVIDER_ACCOUNT when configured', async () => {
       CALLING_DISPATCH_MODE: 'DRY_RUN',
       CALLING_PROVIDER_ACCOUNT: 'vobiz-in',
       CALLING_WEBHOOK_SECRET: secret,
+      VOICE_LEDGER_PATH: join(tmpdir(), randomUUID() + '.sqlite'),
       VOICE_SERVICE_HOST: '127.0.0.1',
       VOICE_SERVICE_PORT: String(gatewayPort),
     },
@@ -124,7 +128,7 @@ test('gateway enforces CALLING_PROVIDER_ACCOUNT when configured', async () => {
       });
     };
     const mismatch = await sendDispatch({ phone: '+919811001101', idempotencyKey: randomUUID(), providerAccount: 'other' });
-    assert.equal(mismatch.status, 422);
+    assert.equal(mismatch.status, 403);
 
     const matched = await sendDispatch({ phone: '+919811001101', idempotencyKey: randomUUID(), providerAccount: 'vobiz-in' });
     assert.equal(matched.status, 202);

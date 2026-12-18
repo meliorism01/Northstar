@@ -36,8 +36,6 @@ import com.ordexa.calling.entity.CustomerCallingPreference;
 import com.ordexa.calling.events.OrderCreatedForCallingEvent;
 import com.ordexa.calling.integration.SandboxVoiceCallingProvider;
 import com.ordexa.calling.integration.VoiceCallingProvider;
-import com.ordexa.calling.integration.VoiceDispatchCommand;
-import com.ordexa.calling.integration.VoiceDispatchResult;
 import com.ordexa.calling.repository.CallAttemptRepository;
 import com.ordexa.calling.repository.CallEventRepository;
 import com.ordexa.calling.repository.CallSessionRepository;
@@ -53,8 +51,6 @@ import com.ordexa.customer.entity.Customer;
 import com.ordexa.customer.intelligence.entity.CustomerBehaviouralEvent;
 import com.ordexa.customer.intelligence.entity.CustomerBehaviouralEventType;
 import com.ordexa.customer.intelligence.repository.CustomerBehaviouralEventRepository;
-import com.ordexa.merchant.entity.Merchant;
-import com.ordexa.merchant.repository.MerchantRepository;
 import com.ordexa.order.entity.Order;
 import com.ordexa.order.entity.OrderItem;
 import com.ordexa.order.entity.OrderStatus;
@@ -108,6 +104,7 @@ public class CallingWorkflowService {
     private static final Set<String> ALLOWED_SORT_FIELDS =
             Set.of("createdAt", "nextAttemptAt", "lastAttemptAt", "rtoRiskScoreSnapshot", "attemptCount");
 
+    private final DispatchOutbox outbox;
     private final CallingProperties callingProperties;
     private final CallingConfigurationRepository configRepository;
     private final CustomerCallingPreferenceRepository preferenceRepository;
@@ -120,7 +117,6 @@ public class CallingWorkflowService {
     private final OrderStatusHistoryRepository statusHistoryRepository;
     private final EntityManager entityManager;
     private final CallingOutcomeAuthorization authorization;
-    private final MerchantRepository merchantRepository;
     private final CustomerBehaviouralEventRepository behaviouralEventRepository;
     private final AuditLogRepository auditLogRepository;
     private final RtoRiskScoringService rtoRiskScoringService;
@@ -128,6 +124,7 @@ public class CallingWorkflowService {
     private final Clock clock;
 
     public CallingWorkflowService(
+            DispatchOutbox outbox,
             CallingProperties callingProperties,
             CallingConfigurationRepository configRepository,
             CustomerCallingPreferenceRepository preferenceRepository,
@@ -140,12 +137,12 @@ public class CallingWorkflowService {
             OrderStatusHistoryRepository statusHistoryRepository,
             EntityManager entityManager,
             CallingOutcomeAuthorization authorization,
-            MerchantRepository merchantRepository,
             CustomerBehaviouralEventRepository behaviouralEventRepository,
             AuditLogRepository auditLogRepository,
             RtoRiskScoringService rtoRiskScoringService,
             List<VoiceCallingProvider> providers,
             Clock clock) {
+        this.outbox = outbox;
         this.callingProperties = callingProperties;
         this.configRepository = configRepository;
         this.preferenceRepository = preferenceRepository;
@@ -158,7 +155,6 @@ public class CallingWorkflowService {
         this.statusHistoryRepository = statusHistoryRepository;
         this.entityManager = entityManager;
         this.authorization = authorization;
-        this.merchantRepository = merchantRepository;
         this.behaviouralEventRepository = behaviouralEventRepository;
         this.auditLogRepository = auditLogRepository;
         this.rtoRiskScoringService = rtoRiskScoringService;
@@ -316,7 +312,8 @@ public class CallingWorkflowService {
         queued.setRecommendedAction(initialRisk.recommendedAction());
 
         CallSession saved = sessionRepository.save(queued);
-        boolean deferredForDnd = scheduledTime.isAfter(now.plusSeconds(5));
+        boolean deferredForDnd = scheduledTime.isAfter(now);
+        log.info("calling session={} state=QUEUED deferred={}", saved.getId(), deferredForDnd);
         recordEvent(
                 saved,
                 null,
@@ -330,7 +327,7 @@ public class CallingWorkflowService {
                 now);
 
         if (autoDispatchIfPermittedWindow && !deferredForDnd) {
-            dispatchSessionInternal(saved, cfg, false, "AUTO_SCHEDULER");
+            dispatchSessionInternal(saved, cfg, "AUTO_SCHEDULER");
         }
 
         return Optional.of(saved);
@@ -366,7 +363,7 @@ public class CallingWorkflowService {
     }
 
     /**
-     * Dispatches a single queued/retry-scheduled session via the configured VoiceCallingProvider.
+     * Admits one eligible session. Only the worker may contact the provider.
      */
     @Transactional
     public CallSessionDetailDto manualRetryOrDispatch(
@@ -374,7 +371,7 @@ public class CallingWorkflowService {
             ManualCallActionRequest request,
             String clientIp) {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
-        CallSession session = sessionRepository.findByIdAndMerchantIdWithDetails(sessionId, ctx.merchantId())
+        CallSession session = sessionRepository.lockById(sessionId).filter(s -> s.getMerchantId().equals(ctx.merchantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Call session not found in active merchant workspace"));
 
         if (session.isDoNotCallFurther()) {
@@ -414,15 +411,13 @@ public class CallingWorkflowService {
         }
 
         CallingConfiguration cfg = getOrCreateConfigEntity(ctx.merchantId());
-        if (session.getAttemptCount() >= session.getMaxAttempts()) {
-            session.setMaxAttempts(session.getAttemptCount() + 1);
+        if (session.getStatus().isTerminal() || !cfg.isEnabled()
+                || session.getAttemptCount() >= Math.min(session.getMaxAttempts(), cfg.getMaxAttempts())
+                || (session.getNextAttemptAt() != null && session.getNextAttemptAt().isAfter(OffsetDateTime.now(clock)))) {
+            throw new OrdexaException("Session not eligible for dispatch", ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                    HttpStatus.UNPROCESSABLE_ENTITY);
         }
-        session.setDoNotCallFurther(false);
-        session.setStatus(CallSessionStatus.QUEUED);
-
-        String actor = ctx.fullName() != null ? ctx.fullName() : "Merchant Operator";
-        boolean bypassDndForSandbox = SandboxVoiceCallingProvider.CODE.equalsIgnoreCase(resolveProviderCode(cfg));
-        dispatchSessionInternal(session, cfg, bypassDndForSandbox, actor);
+        dispatchSessionInternal(session, cfg, "OPERATOR");
 
         auditLogRepository.save(new AuditLog(
                 ctx.merchantId(),
@@ -442,7 +437,7 @@ public class CallingWorkflowService {
             ManualCallActionRequest request,
             String clientIp) {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
-        CallSession session = sessionRepository.findByIdAndMerchantIdWithDetails(sessionId, ctx.merchantId())
+        CallSession session = sessionRepository.lockById(sessionId).filter(s -> s.getMerchantId().equals(ctx.merchantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Call session not found in active merchant workspace"));
 
         OffsetDateTime now = OffsetDateTime.now(clock);
@@ -458,6 +453,7 @@ public class CallingWorkflowService {
         }
         session.setRecommendedAction("Automated calling stopped (" + reason + "). Review manually before dispatch.");
         sessionRepository.save(session);
+        outbox.cancelReadyForSession(session.getId(), now, "OPERATOR_STOPPED");
 
         if (request != null && Boolean.TRUE.equals(request.optOutCustomer())) {
             CustomerCallingPreference pref = preferenceRepository
@@ -486,8 +482,11 @@ public class CallingWorkflowService {
             ManualCallActionRequest request,
             String clientIp) {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
-        CallSession session = sessionRepository.findByIdAndMerchantIdWithDetails(sessionId, ctx.merchantId())
+        CallSession session = sessionRepository.lockById(sessionId).filter(s -> s.getMerchantId().equals(ctx.merchantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Call session not found in active merchant workspace"));
+        if (session.getStatus().isTerminal()) {
+            throw new OrdexaException("Session already closed", ErrorCode.CALL_ACTION_NOT_ALLOWED, HttpStatus.CONFLICT);
+        }
 
         OffsetDateTime now = OffsetDateTime.now(clock);
         String reason = (request != null && request.reason() != null && !request.reason().isBlank())
@@ -499,6 +498,7 @@ public class CallingWorkflowService {
         session.setDoNotCallFurther(true);
         session.setNextAttemptAt(null);
         session.setCompletedAt(now);
+        outbox.cancelReadyForSession(session.getId(), now, "OPERATOR_ESCALATED");
 
         RtoRiskAssessmentDto updatedRisk = rtoRiskScoringService.assessOrder(
                 session.getOrder(), session.getCustomer(), session);
@@ -543,14 +543,25 @@ public class CallingWorkflowService {
         // The session lock serializes terminal decisions. Lock current business state before reading it.
         entityManager.find(Order.class, session.getOrder().getId(), LockModeType.PESSIMISTIC_WRITE);
         entityManager.find(Customer.class, session.getCustomer().getId(), LockModeType.PESSIMISTIC_READ);
-        if (!authorization.matches(p, session, attempt)) return unbound(p);
-        var prior = eventRepository.findByWebhookEventId(p.eventId());
+        boolean bound = authorization.matches(p, session, attempt) && outbox.accountMatches(attempt.getId());
+        if (!bound && !early(p, attested, session, attempt)) return unbound(p);
+        boolean unattestedV2 = p.schemaVersion() != null && p.schemaVersion() != 1 && !attested;
+        Optional<CallEvent> prior = unattestedV2 ? Optional.empty() : eventRepository.findByWebhookEventId(p.eventId());
         if (prior.isPresent()) {
             CallEvent event = prior.get();
             boolean same = attempt.getId().equals(event.getCallAttemptId())
                     && event.getDetails() != null && event.getDetails().endsWith(" digest=" + fingerprint);
-            return OutcomeDecision.of(p, same ? DUPLICATE : STALE_OR_CONFLICTING,
-                    same ? EVENT_REPLAY : EVENT_CONFLICT);
+            log.info("calling attempt={} duplicate=true match={}", attempt.getId(), same);
+            if (!same) return OutcomeDecision.of(p, STALE_OR_CONFLICTING, EVENT_CONFLICT);
+            if (!"PENDING_DISPATCH".equals(event.getEventType())) return OutcomeDecision.of(p, DUPLICATE, EVENT_REPLAY);
+        }
+        if (!bound) {
+            if (prior.isEmpty()) {
+                recordEvent(session, attempt.getId(), p.eventId(), "PENDING_DISPATCH", "VOICE_WEBHOOK",
+                        "Early receipt digest=" + fingerprint, OffsetDateTime.now(clock));
+                log.info("calling attempt={} reason=EARLY_RECEIPT", attempt.getId());
+            }
+            return OutcomeDecision.of(p, OutcomeDecision.Category.PENDING_DISPATCH, OutcomeDecision.Reason.AWAITING_IDENTITY);
         }
         var cfg = configRepository.lockForOutcome(session.getMerchantId()).orElse(null);
         boolean optedOut = preferenceRepository.findByMerchantIdAndCustomerId(
@@ -575,11 +586,31 @@ public class CallingWorkflowService {
         if (decision.reviewRequired() || decision.applied() || decision.reason() == TELEPHONY_RESULT) {
             attempt.setDurationSeconds(p.durationSeconds());
         }
-        recordEvent(session, attempt.getId(), p.eventId(), "DECISION_" + decision.decision(), "VOICE_WEBHOOK",
-                "policy=COD_V2 proposal=" + p.outcome() + " reason=" + decision.reason()
-                        + " applied=" + decision.applied() + " review=" + decision.reviewRequired()
-                        + " callback=" + p.callbackPreference() + " digest=" + fingerprint, now);
+        String type = "DECISION_" + decision.decision();
+        String details = "policy=COD_V2 proposal=" + p.outcome() + " reason=" + decision.reason()
+                + " applied=" + decision.applied() + " review=" + decision.reviewRequired()
+                + " callback=" + p.callbackPreference() + " digest=" + fingerprint;
+        if (prior.isPresent()) prior.get().resolvePending(type, details);
+        else recordEvent(session, attempt.getId(), unattestedV2 ? null : p.eventId(), type, "VOICE_WEBHOOK", details, now);
         return decision;
+    }
+
+    private boolean early(OutcomeProposal p, boolean attested, CallSession s, CallAttempt a) {
+        if (!attested || a == null || !Integer.valueOf(2).equals(p.schemaVersion())
+                || !"LIVE".equals(p.executionMode()) || !"VOICE_SERVICE".equals(p.provider())
+                || !p.provider().equals(a.getProvider()) || s.getStatus() != CallSessionStatus.DISPATCHING
+                || s.getOrder() == null || s.getCustomer() == null
+                || !s.getMerchantId().equals(s.getOrder().getMerchantId())
+                || !s.getMerchantId().equals(s.getCustomer().getMerchantId())
+                || !s.getMerchantId().equals(p.merchantId()) || !s.getOrder().getId().equals(p.orderId())
+                || !s.getId().equals(a.getCallSession().getId()) || a.getAttemptNumber() != s.getAttemptCount()) {
+            return false;
+        }
+        var cmd = outbox.command(s, a);
+        return cmd.providerAccount().equals(p.providerAccount())
+                && cmd.liveIdentity().equals(p.providerCallId())
+                && cmd.room().equals(p.roomName())
+                && outbox.pending(cmd);
     }
 
     private OutcomeDecision unbound(OutcomeProposal p) {
@@ -643,7 +674,8 @@ public class CallingWorkflowService {
         int count = 0;
         for (CallSession session : due) {
             CallingConfiguration cfg = getOrCreateConfigEntity(session.getMerchantId());
-            if (!cfg.isEnabled()) {
+            if (!cfg.isEnabled() || session.getAttemptCount() >= Math.min(session.getMaxAttempts(), cfg.getMaxAttempts())) {
+                session.setNextAttemptAt(now.plusHours(1));
                 continue;
             }
             if (CallingDndPolicy.isInDndWindow(
@@ -653,7 +685,7 @@ public class CallingWorkflowService {
                 sessionRepository.save(session);
                 continue;
             }
-            if (dispatchSessionInternal(session, cfg, false, "QUEUE_SCHEDULER")) {
+            if (dispatchSessionInternal(session, cfg, "QUEUE_SCHEDULER")) {
                 count++;
             }
         }
@@ -677,8 +709,8 @@ public class CallingWorkflowService {
                     .orElse(null);
             if (latestAttempt == null || latestAttempt.getEndedAt() != null
                     || latestAttempt.getAttemptNumber() != session.getAttemptCount()) continue;
-            finishTelephony(session, latestAttempt, getOrCreateConfigEntity(session.getMerchantId()),
-                    CallOutcome.NO_ANSWER, now);
+            if (session.getStatus() == CallSessionStatus.DISPATCHING && outbox.exists(latestAttempt.getId())) continue;
+            DispatchCoordinator.hold(session, latestAttempt, "MISSING_CALLBACK", now);
             recordEvent(session, latestAttempt.getId(), null, "CALL_TIMEOUT_SWEEP", "TIMEOUT_SWEEPER",
                     "No outcome received before timeout", now);
             swept++;
@@ -938,10 +970,9 @@ public class CallingWorkflowService {
     private boolean dispatchSessionInternal(
             CallSession session,
             CallingConfiguration cfg,
-            boolean bypassDnd,
             String actor) {
         OffsetDateTime now = OffsetDateTime.now(clock);
-        if (!bypassDnd && CallingDndPolicy.isInDndWindow(
+        if (CallingDndPolicy.isInDndWindow(
                 now, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst())) {
             OffsetDateTime deferred = CallingDndPolicy.adjustForDnd(
                     now, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst());
@@ -949,155 +980,30 @@ public class CallingWorkflowService {
             sessionRepository.save(session);
             return false;
         }
-
-        int nextAttemptNum = session.getAttemptCount() + 1;
-        String attemptIdempKey = session.getIdempotencyKey() + ":attempt:" + nextAttemptNum;
-        if (attemptRepository.findByIdempotencyKey(attemptIdempKey).isPresent()) {
-            return false;
-        }
-
-        String providerCode = resolveProviderCode(cfg);
-        VoiceCallingProvider provider = providersByCode.getOrDefault(
-                providerCode, providersByCode.get(SandboxVoiceCallingProvider.CODE));
-
-        Order order = session.getOrder();
-        Customer customer = session.getCustomer();
-        List<OrderItem> items = orderItemRepository.findByOrderIdAndMerchantId(order.getId(), session.getMerchantId());
-        int totalUnits = items.stream().mapToInt(OrderItem::getQuantity).sum();
-        String productSummary = items.isEmpty()
-                ? "your order"
-                : items.get(0).getProductName() + (items.size() > 1 ? " and " + (items.size() - 1) + " more item(s)" : "");
-        String merchantName = merchantRepository.findById(session.getMerchantId())
-                .map(Merchant::getBusinessName)
-                .orElse("our store");
-
-        UUID attemptId = UUID.randomUUID();
-        session.setStatus(CallSessionStatus.DISPATCHING);
-        session.setLastAttemptAt(now);
-        sessionRepository.save(session);
-
-        VoiceDispatchCommand command = new VoiceDispatchCommand(
-                session.getMerchantId(),
-                merchantName,
-                session.getId(),
-                attemptId,
-                nextAttemptNum,
-                attemptIdempKey,
-                order.getId(),
-                order.getOrderNumber(),
-                customer.getId(),
-                customer.getFullName(),
-                session.getPhoneNumber(),
-                session.getLanguage(),
-                productSummary,
-                Math.max(1, totalUnits),
-                order.getTotalAmount(),
-                order.getCurrency(),
-                order.getShippingAddress(),
-                "/api/v1/calling/webhooks/provider");
-
-        VoiceDispatchResult result = provider.initiateCall(command);
-
-        if (result.accepted()) {
-            CallAttempt attempt = new CallAttempt(
-                    attemptId,
-                    session.getMerchantId(),
-                    session,
-                    nextAttemptNum,
-                    attemptIdempKey,
-                    provider.providerCode(),
-                    result.providerCallId(),
-                    result.roomName(),
-                    CallAttemptStatus.IN_PROGRESS,
-                    session.getLanguage(),
-                    now);
-            if (result.live()) attempt.bindLiveOrderVersion(order.getVersion());
-            attemptRepository.save(attempt);
-
-            session.setAttemptCount(nextAttemptNum);
-            session.setStatus(CallSessionStatus.IN_PROGRESS);
+        if (session.getAttemptCount() > 0 && !outbox.canRetry(session)) {
+            session.setStatus(CallSessionStatus.ESCALATED);
+            session.setDoNotCallFurther(true);
+            session.setCompletedAt(now);
             session.setNextAttemptAt(null);
-            session.setLastError(null);
-            sessionRepository.save(session);
-
-            recordEvent(
-                    session,
-                    attempt.getId(),
-                    null,
-                    "CALL_INITIATED",
-                    actor,
-                    "Attempt #" + nextAttemptNum + " initiated via " + provider.providerCode()
-                            + " (room=" + result.roomName() + ")",
-                    now);
-            return true;
-        }
-
-        if (result.ambiguousTimeout()) {
-            // Provider HTTP request timed out AFTER sending: call may already be ringing!
-            // Record open attempt and do NOT immediately retry to prevent duplicate calls.
-            CallAttempt ambiguousAttempt = new CallAttempt(
-                    attemptId,
-                    session.getMerchantId(),
-                    session,
-                    nextAttemptNum,
-                    attemptIdempKey,
-                    provider.providerCode(),
-                    null,
-                    null,
-                    CallAttemptStatus.INITIATED,
-                    session.getLanguage(),
-                    now);
-            ambiguousAttempt.setFailureReason(result.errorMessage());
-            attemptRepository.save(ambiguousAttempt);
-
-            session.setAttemptCount(nextAttemptNum);
-            session.setStatus(CallSessionStatus.IN_PROGRESS);
-            session.setLastError(result.errorMessage());
-            sessionRepository.save(session);
-
-            recordEvent(
-                    session,
-                    ambiguousAttempt.getId(),
-                    null,
-                    "DISPATCH_AMBIGUOUS_TIMEOUT",
-                    actor,
-                    result.errorMessage(),
-                    now);
+            session.setLastError("PRIOR_DISPATCH_UNVERIFIED");
+            session.setFinalOutcome(null);
+            recordEvent(session, null, null, "DISPATCH_REVIEW", actor, "Prior dispatch unverified", now);
             return false;
         }
-
-        // Definite pre-placement dispatch rejection -> safe to apply retry backoff
-        CallAttempt failedAttempt = new CallAttempt(
-                attemptId,
-                session.getMerchantId(),
-                session,
-                nextAttemptNum,
-                attemptIdempKey,
-                provider.providerCode(),
-                null,
-                null,
-                CallAttemptStatus.FAILED,
-                session.getLanguage(),
-                now);
-        failedAttempt.setOutcome(CallOutcome.CALL_FAILED);
-        failedAttempt.setFailureReason(result.errorMessage());
-        failedAttempt.setEndedAt(now);
-        attemptRepository.save(failedAttempt);
-
-        session.setAttemptCount(nextAttemptNum);
-        session.setLastError(result.errorMessage());
-        scheduleRetryOrFinalize(session, cfg, CallOutcome.CALL_FAILED, result.errorMessage(), now);
-        sessionRepository.save(session);
-
-        recordEvent(
-                session,
-                failedAttempt.getId(),
-                null,
-                "CALL_DISPATCH_FAILED",
-                actor,
-                "Attempt #" + nextAttemptNum + " failed before placement: " + result.errorMessage(),
-                now);
-        return false;
+        int number = session.getAttemptCount() + 1;
+        UUID id = UUID.randomUUID();
+        session.setStatus(CallSessionStatus.DISPATCHING);
+        session.setAttemptCount(number);
+        session.setLastAttemptAt(null); // The send transaction starts the callback clock.
+        session.setNextAttemptAt(null);
+        session.setFinalOutcome(null);
+        session.setLastError(null);
+        var attempt = attemptRepository.saveAndFlush(new CallAttempt(id, session.getMerchantId(), session,
+                number, "dispatch:" + id, resolveProviderCode(cfg), null, null, CallAttemptStatus.INITIATED,
+                session.getLanguage(), now));
+        outbox.admit(session, attempt);
+        recordEvent(session, id, null, "DISPATCH_READY", actor, "Admission recorded", now);
+        return true;
     }
 
     private void scheduleRetryOrFinalize(

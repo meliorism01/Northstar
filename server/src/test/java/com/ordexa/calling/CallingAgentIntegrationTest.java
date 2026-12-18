@@ -243,7 +243,7 @@ class CallingAgentIntegrationTest extends CallingCallbackFixture {
         var original = fixture();
         var p = original.deepCopy();
         switch (scenario) {
-            case "LEGACY" -> p.remove(List.of("schemaVersion", "merchantId", "orderId", "executionMode", "provider"));
+            case "LEGACY" -> p.remove(List.of("schemaVersion", "merchantId", "orderId", "executionMode", "provider", "providerAccount"));
             case "OPT_OUT" -> p.put("customerOptOut", true);
             case "DISABLED" -> jdbc.update("update calling_configurations set auto_confirm_order_on_yes=false where merchant_id=?",
                     id(p, "merchantId"));
@@ -343,7 +343,8 @@ class CallingAgentIntegrationTest extends CallingCallbackFixture {
         assertThat(workflow.sweepTimedOutActiveSessions(100)).isOne();
         assertThat(signed(p).get("reason").asText()).isEqualTo("ATTEMPT_CLOSED");
         assertThat(confirmations(p)).isZero();
-        assertThat(callAttemptRepository.findById(attemptId).orElseThrow().getOutcome().name()).isEqualTo("NO_ANSWER");
+        assertThat(callAttemptRepository.findById(attemptId).orElseThrow().getOutcome()).isNull();
+        assertThat(callSessionRepository.findById(sessionId).orElseThrow().getStatus().name()).isEqualTo("ESCALATED");
     }
 
     @Test
@@ -362,6 +363,10 @@ class CallingAgentIntegrationTest extends CallingCallbackFixture {
                 .andExpect(jsonPath("$.data.reason").value("UNTRUSTED_CAPTURE"));
         assertThat(orderStatus(other)).isEqualTo("CREATED");
         assertThat(orderStatus(first)).isEqualTo("CREATED");
+        // Unattested spoofing cannot suppress the legitimate attested callback for `other`
+        assertThat(signed(other).get("applied").asBoolean()).isTrue();
+        assertThat(orderStatus(other)).isEqualTo("CONFIRMED");
+        // Once `other`'s eventId is genuinely recorded, reusing it on `first` is an EVENT_CONFLICT
         assertThat(signed(first.put("eventId", other.get("eventId").asText())).get("reason").asText())
                 .isEqualTo("EVENT_CONFLICT");
     }
@@ -388,16 +393,16 @@ class CallingAgentIntegrationTest extends CallingCallbackFixture {
     @Test
     void unattestedDigestIsolationAccountMismatchDisclosedReferenceAndSixTurnClarification() throws Exception {
         var p = fixture();
-        // 1. Unexpected foreign providerAccount fails closed with BINDING_MISMATCH
+        // 1. Foreign or missing providerAccount fails closed with BINDING_MISMATCH
         assertThat(signed(next(p).put("providerAccount", "foreign-acct")).get("reason").asText())
                 .isEqualTo("BINDING_MISMATCH");
+        var missingAccount = next(p);
+        missingAccount.remove("providerAccount");
+        assertThat(signed(missingAccount).get("reason").asText()).isEqualTo("BINDING_MISMATCH");
 
-        // 2. Unattested eventId cannot impersonate a duplicate of a subsequent attested callback
-        assertThat(signed(p, false).get("reason").asText()).isEqualTo("UNTRUSTED_CAPTURE");
-        assertThat(signed(p, true).get("reason").asText()).isEqualTo("EVENT_CONFLICT");
-        assertThat(orderStatus(p)).isEqualTo("CREATED");
-
-        // 3. 6-turn bounded clarification / constructive self-correction succeeds on the open attempt
+        // 2. 6-turn bounded clarification / constructive self-correction, PLUS unattested eventId non-interference:
+        // An unattested v2 delivery is rejected without claiming eventId, so a subsequent legitimate attested
+        // delivery carrying the SAME eventId succeeds cleanly.
         var clarified = next(p);
         String now = OffsetDateTime.now(clock).toString();
         var turns = clarified.putArray("transcriptTurns");
@@ -412,7 +417,9 @@ class CallingAgentIntegrationTest extends CallingCallbackFixture {
             turns.addObject().put("role", i % 2 == 0 ? "AGENT" : "CUSTOMER").put("text", text.get(i))
                     .put("turnIndex", i).put("language", "hi-IN").put("occurredAt", now);
         }
-        var confirmed = signed(clarified);
+        assertThat(signed(clarified, false).get("reason").asText()).isEqualTo("UNTRUSTED_CAPTURE");
+        assertThat(orderStatus(p)).isEqualTo("CREATED");
+        var confirmed = signed(clarified, true);
         assertThat(confirmed.get("applied").asBoolean()).isTrue();
         assertThat(confirmed.get("reason").asText()).isEqualTo("EXPLICIT_CONFIRMATION");
         assertThat(orderStatus(p)).isEqualTo("CONFIRMED");

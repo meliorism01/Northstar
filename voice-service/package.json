@@ -1,7 +1,7 @@
 {
   "name": "northstar-voice-service",
   "version": "1.0.0",
-  "description": "NORTHSTAR Stateless AI Voice Gateway & LiveKit/Sarvam Worker for COD Order Verification",
+  "description": "NORTHSTAR AI Voice Gateway & LiveKit/Sarvam Worker for COD Order Verification",
   "private": true,
   "type": "module",
   "main": "src/server.js",
@@ -16,7 +16,7 @@
     "@livekit/agents-plugin-openai": "^1.2.6",
     "@livekit/agents-plugin-sarvam": "^1.2.6",
     "@livekit/agents-plugin-silero": "^1.2.6",
-    "livekit-server-sdk": "^2.15.1"
+    "livekit-server-sdk": "2.15.1"
   },
   "license": "MIT"
 }
