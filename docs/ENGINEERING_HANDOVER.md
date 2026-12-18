@@ -2,6 +2,7 @@
 
 **Date:** 18 December 2026 (Asia/Kolkata)  
 **Active Branch:** `feat/calling-durable-dispatch-v2`  
+**Latest Verified Phase 2C Code Checkpoint:** `46b9fc6769655b3b6d92148320525e4ade7344ad`  
 **Phase 2B Verified Baseline:** `ea5049ba74adea7d45da856f662d23a4dbb0123c` (handover `1bb87ac`, `feat/calling-outcome-authorization`)  
 **Preserved Phase 2C Draft Branch:** `953d6ee` (`feat/calling-durable-dispatch`, preserved untouched)  
 **Phase 2A Baseline:** `eb1bcfe53445dbb672dfa4e96b10b30af74949f5` (`feat/calling-simulator-isolation`)  
@@ -34,7 +35,7 @@
 | **Phase 1 — Technical Audit** | Complete | 13 audit reports preserved untracked under `docs/audit/`. |
 | **Phase 2A — Simulator Isolation** | Complete (`eb1bcfe`) | Read-only `CallingSimulatorService` (`39/39` branches, 100%), zero external dispatch, zero canonical mutations (including `call_dispatches`), Node `/v1/calls/simulate-callback` retired (`404`). |
 | **Phase 2B — Outcome Authorization** | Complete (`ea5049b`) | `CallingOutcomeAuthorization` (`142/142` branches, 100%), `CallingIntentPolicy` (`118/123` branches, 95.93%; `150/150` multilingual synthetic TSV rows), recipient verification, negation/conditional blocks, unattested `eventId` isolation, human-review gates. |
-| **Phase 2C — Durable Calling Dispatch** | Complete | `360/360` executed Java tests passing (`1` Docker skip; `18` native PostgreSQL `:5433` concurrency/recovery/E2E tests passing), `94.29%` branch / `100.00%` line coverage across Phase 2C dispatch/claim/recovery classes (`93.26%` branch / `100.00%` line across all changed/new Java lines vs Phase 2B), `28/28` Node 24 tests passing (`100%` branch/line on `dispatch-ledger.js`, `90.94%` overall branch), clean `V1`->`V13` disposable DB migration + existing `V13` alignment verified (`checksum = -2107061353`), Vite production build + `22/22` Edge smoke + Calling UI isolation checks passing (`0` errors). |
+| **Phase 2C — Durable Calling Dispatch** | Complete (`46b9fc6`) | `360/360` executed Java tests passing (`1` Docker skip; `18` native PostgreSQL `:5433` concurrency/recovery/E2E tests passing), `94.29%` branch / `100.00%` line coverage across Phase 2C dispatch/claim/recovery classes (`93.26%` branch / `100.00%` line across all changed/new Java lines vs Phase 2B), `28/28` Node 24 tests passing (`100%` branch/line on `dispatch-ledger.js`, `90.94%` overall branch), clean `V1`->`V13` disposable DB migration + existing `V13` alignment verified (`checksum = -2107061353`), Vite production build + `22/22` Edge smoke + Calling UI isolation checks passing (`0` errors). |
 
 ---
 

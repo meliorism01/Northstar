@@ -1,7 +1,8 @@
 # NORTHSTAR — Phase 2C Durable Calling Dispatch Report
 
 **Date:** 18 December 2026 (Asia/Kolkata)  
-**Active Branch:** `feat/calling-durable-dispatch-v2` (branched from verified Phase 2B handover `1bb87ac` / code `ea5049ba74adea7d45da856f662d23a4dbb0123c`)  
+**Active Branch:** `feat/calling-durable-dispatch-v2`  
+**Verified Phase 2C Implementation Commit:** `46b9fc6769655b3b6d92148320525e4ade7344ad` (branched from verified Phase 2B handover `1bb87ac` / code `ea5049ba74adea7d45da856f662d23a4dbb0123c`)  
 **Preserved Draft Reference:** `feat/calling-durable-dispatch` (`953d6ee`, untouched)  
 **Operating Mode:** Offline `SANDBOX` / `DRY_RUN` (`liveCallsEnabled: false`, zero external SIP/PSTN calls)
 
