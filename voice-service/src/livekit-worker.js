@@ -25,6 +25,7 @@ import {
   verificationAgent,
 } from '../profiles/northstar-cod-verify/agent.js';
 import { createStaticPhraseAudioCache } from './lib/phrase-cache.js';
+import { isLikelyAgentEcho } from './lib/intent-recognizer.js';
 import {
   DeterministicFallbackLLM,
   DeterministicStreamingSTT,
@@ -214,6 +215,11 @@ export function sharedPhraseCacheStats() {
  * guaranteed closing playback (bounded by closingTimeoutMs), and room resource cleanup.
  */
 export async function runWorkerEntry(jobCtx, deps = {}) {
+  if (!deps.env) {
+    loadVoiceServiceEnvFile(undefined, process.env, {
+      overrideKeys: ['SARVAM_API_KEY', 'LIVE_BUDGET_LIMIT_INR', 'VOICE_PROVIDER_PROFILE', 'SARVAM_STT_MODEL', 'SARVAM_TTS_MODEL', 'SARVAM_SPEAKER'],
+    });
+  }
   const env = deps.env || process.env;
   const nowMs = deps.nowMs || (() => performance.now());
   const backendBaseUrl = env.NORTHSTAR_BACKEND_URL || 'http://127.0.0.1:8080';
@@ -225,7 +231,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   const maxAudioSeconds = Number(env.LIVE_BUDGET_MAX_AUDIO_SEC ?? 75);
   const maxTtsCharacters = Number(env.LIVE_BUDGET_MAX_TTS_CHARS ?? 1200);
   const maxProviderRetries = Number(env.LIVE_BUDGET_MAX_RETRIES ?? 0);
-  const bargeInRmsThreshold = Number(env.CALLING_BARGE_IN_RMS_THRESHOLD ?? 0.028);
+  const bargeInRmsThreshold = Number(env.CALLING_BARGE_IN_RMS_THRESHOLD ?? 0.012);
+  const echoTailMs = Number(env.CALLING_ECHO_TAIL_MS ?? 120);
   const phraseCache = deps.phraseCache || (env.CALLING_PHRASE_CACHE === 'false' ? null : SHARED_PHRASE_CACHE);
   const send = deps.send || fetch;
   const wait = deps.wait;
@@ -288,11 +295,12 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let consecutiveBargeInFrames = 0;
   let terminationReason = 'IN_PROGRESS';
 
-  // Acoustic self-echo guard: while agent TTS is actively playing (or within a 180 ms room-reverb tail),
-  // suppress weak speaker bleed (< bargeInRmsThreshold) unless >= 2 sustained voiced frames arrive.
+  // Acoustic self-echo guard: ONLY active while agent TTS is actively playing (or within a short 120 ms reverb tail).
+  // Outside active TTS, returns `false` unconditionally so quiet customer speech is never discarded.
+  // During active TTS, suppresses weak speaker bleed (< 0.012 RMS) while permitting sustained (>= 2 frame) human barge-in.
   const shouldSuppressAudioFrame = rms => {
     const agentAudibleOrTail = Boolean(activeSpeech && !activeSpeech.done) ||
-      ((nowMs() - lastTtsEndedAtMs) <= 180);
+      ((nowMs() - lastTtsEndedAtMs) <= echoTailMs);
     if (!agentAudibleOrTail) {
       consecutiveBargeInFrames = 0;
       return false;
@@ -362,6 +370,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     if (!localParticipant || typeof localParticipant.publishData !== 'function') return;
     try {
       const snap = dialogue.snapshot();
+      const labTurns = dialogue.labTranscriptTurns() || [];
+      const lastCustTurn = [...labTurns].reverse().find(t => t.role === 'CUSTOMER') || null;
+      const intCount = snap.interruptionState?.interruptionCount || 0;
       const payload = JSON.stringify({
         type: 'VOICE_LAB_STATE',
         eventKind,
@@ -379,15 +390,29 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
           ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
         },
         dialogueState: snap.state,
+        dialogueTransitions: snap.stateHistory || [],
         language: snap.languagePreference,
         recognizedIntent: snap.latestCustomerIntent?.label || null,
         routingSource: snap.latestCustomerIntent?.source || null,
-        interruptionCount: snap.interruptionState?.interruptionCount || 0,
+        latestSttTranscript: lastCustTurn ? {
+          text: lastCustTurn.text,
+          language: lastCustTurn.language,
+          turnIndex: lastCustTurn.turnIndex,
+          confidence: typeof lastCustTurn.confidence === 'number' ? lastCustTurn.confidence : null,
+          asrConfidenceProvided: typeof lastCustTurn.confidence === 'number',
+        } : null,
+        interruptionCount: intCount,
+        interruptionRecovery: {
+          interruptionCount: intCount,
+          lastStopLatencyMs: snap.interruptionState?.lastStopLatencyMs ?? null,
+          currentlyInterrupted: Boolean(snap.interruptionState?.interrupted),
+          recovered: intCount > 0 && !snap.interruptionState?.interrupted,
+        },
         recipientVerificationStatus: snap.recipientVerification?.status || 'UNVERIFIED',
         recipientVerified: snap.recipientVerification?.status === 'BACKEND_VERIFIED',
         terminationReason,
         finalOutcome: snap.finalAuthorizedOutcome || null,
-        transcriptTurns: dialogue.labTranscriptTurns(),
+        transcriptTurns: labTurns,
         telemetry: dialogue.telemetryReport(),
         usage: usageTracker.snapshot(),
         phraseCache: phraseCache ? phraseCache.stats() : null,
@@ -447,8 +472,11 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       telemetry.markStaticPhraseCacheHit();
       return { audioStream: existing, fromCache: true };
     }
-    // Stream immediately without pre-buffering on first synthesis; warm static cache asynchronously
-    populatePhraseCacheInBackground(text, cacheKind, speakLang, providerKey);
+    // On billable live provider sessions, never fire a duplicate background REST synthesis request
+    // on top of the active WebSocket stream (prevents double-billing static phrases).
+    if (!readiness.liveBillable || env.CALLING_LIVE_PHRASE_CACHE_WARM === 'true') {
+      populatePhraseCacheInBackground(text, cacheKind, speakLang, providerKey);
+    }
     return { audioStream: null, fromCache: false };
   }
 
@@ -486,6 +514,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     const handle = session.say(text, sayOptions);
     const tracker = {
       speechId,
+      text,
       handle,
       interruptible,
       interrupted: false,
@@ -538,9 +567,14 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       return !(tracker.interrupted || Boolean(handle.interrupted));
     } catch {
       tracker.done = true;
+      lastTtsEndedAtMs = nowMs();
       usageTracker.recordRetry('tts');
       return false;
     } finally {
+      tracker.done = true;
+      if (lastTtsEndedAtMs < ttsRequestedAtMs) {
+        lastTtsEndedAtMs = nowMs();
+      }
       if (activeSpeech === tracker) activeSpeech = null;
     }
   }
@@ -711,7 +745,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       }
     });
     session.on('user_input_transcribed', evt => {
-      if (evt?.transcript && String(evt.transcript).trim().length >= 2) {
+      const tr = evt?.transcript ? String(evt.transcript).trim() : '';
+      const activePromptText = activeSpeech?.text || dialogue.snapshot().previousAgentQuestion?.text || '';
+      if (tr.length >= 2 && !isLikelyAgentEcho(tr, activePromptText)) {
         void interruptActiveSpeech(nowMs());
       }
       if (evt?.isFinal) {

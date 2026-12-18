@@ -117,7 +117,8 @@ export function validateSarvamSttConfig(raw = {}) {
     highVadSensitivity: Boolean(raw.highVadSensitivity ?? false),
     flushSignal: raw.flushSignal !== false,
     vadSignals: raw.vadSignals !== false,
-    energyFloorRms: Number(raw.energyFloorRms ?? 0.004),
+    // 0.0005 RMS (~16 Int16 LSBs, -66 dBFS) skips only near-zero digital dead air while preserving quiet human speech
+    energyFloorRms: Number(raw.energyFloorRms ?? 0.0005),
     baseHttpUrl: String(raw.baseHttpUrl || 'https://api.sarvam.ai').replace(/\/+$/, ''),
     baseWsUrl: String(raw.baseWsUrl || 'wss://api.sarvam.ai').replace(/\/+$/, ''),
     shouldSuppressAudioFrame: typeof raw.shouldSuppressAudioFrame === 'function' ? raw.shouldSuppressAudioFrame : null,
@@ -280,9 +281,11 @@ class SarvamSpeechStream extends stt.SpeechStream {
   label = 'northstar.sarvam.SpeechStream';
   #opts;
   #wsFactory;
+  #sttParentRef;
 
   constructor(sttParent, opts, connOptions = DEFAULT_API_CONNECT_OPTIONS, wsFactory = null) {
     super(sttParent, opts.sampleRate, connOptions);
+    this.#sttParentRef = sttParent;
     this.#opts = opts;
     this.#wsFactory = wsFactory || ((url, options) => new WebSocket(url, options));
   }
@@ -483,7 +486,9 @@ class SarvamSpeechStream extends stt.SpeechStream {
 
             for (const chunk of chunks) {
               const rms = computeMonoPcmRms(chunk.data);
+              this.#sttParentRef?.recordFrameMetric(rms);
               if (this.#opts.shouldSuppressAudioFrame?.(rms)) {
+                this.#sttParentRef?.recordEchoSuppressed();
                 continue;
               }
               if (rms >= this.#opts.energyFloorRms) {
@@ -491,8 +496,10 @@ class SarvamSpeechStream extends stt.SpeechStream {
               } else if (trailingHangoverFrames > 0) {
                 trailingHangoverFrames--;
               } else {
+                this.#sttParentRef?.recordSilentSkipped();
                 continue;
               }
+              this.#sttParentRef?.recordForwarded();
               const pcmBuf = Buffer.from(chunk.data.buffer, chunk.data.byteOffset, chunk.data.byteLength);
               ws.send(JSON.stringify({
                 audio: {
@@ -536,6 +543,13 @@ export class SarvamStreamingSTT extends stt.STT {
   label = 'northstar.sarvam.STT';
   #opts;
   #wsFactory;
+  #stats = {
+    framesReceived: 0,
+    framesForwarded: 0,
+    framesSuppressedByEchoGate: 0,
+    silentFramesSkipped: 0,
+    peakRms: 0,
+  };
 
   constructor(rawOpts = {}, { wsFactory = null } = {}) {
     const validated = validateSarvamSttConfig(rawOpts);
@@ -546,6 +560,15 @@ export class SarvamStreamingSTT extends stt.STT {
     this.#opts = validated;
     this.#wsFactory = wsFactory;
   }
+
+  recordFrameMetric(rms) {
+    this.#stats.framesReceived++;
+    if (rms > this.#stats.peakRms) this.#stats.peakRms = Number(rms.toFixed(5));
+  }
+  recordEchoSuppressed() { this.#stats.framesSuppressedByEchoGate++; }
+  recordSilentSkipped() { this.#stats.silentFramesSkipped++; }
+  recordForwarded() { this.#stats.framesForwarded++; }
+  stats() { return { ...this.#stats }; }
 
   get model() { return this.#opts.model; }
   get provider() { return 'sarvam'; }
@@ -574,9 +597,11 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
   #opts;
   #wsFactory;
   #tokenizer;
+  #ttsParentRef;
 
   constructor(ttsParent, opts, connOptions = DEFAULT_API_CONNECT_OPTIONS, wsFactory = null) {
     super(ttsParent, connOptions);
+    this.#ttsParentRef = ttsParent;
     this.#opts = opts;
     this.#wsFactory = wsFactory || ((url, options) => new WebSocket(url, options));
     this.#tokenizer = new tokenize.basic.SentenceTokenizer({ minSentenceLength: 8 }).stream();
@@ -631,6 +656,7 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
             firstFrameSeen = true;
             this.#opts.onFirstFrame?.({ requestId, textLength: totalTextLength, atMs: performance.now() });
           }
+          this.#ttsParentRef?.recordFrameEmitted();
           this.queue.put({ requestId, segmentId, frame: lastFrame, final: isFinal });
           lastFrame = undefined;
         }
@@ -639,6 +665,7 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
       const recvTask = new Promise((resolve, reject) => {
         const onAbortNow = () => {
           aborted = true;
+          this.#ttsParentRef?.recordAbort();
           try { this.input.close(); } catch { /* ignore */ }
           try { this.#tokenizer.close(); } catch { /* ignore */ }
           // Immediate barge-in cancellation: do NOT send flush or wait 1,000 ms!
@@ -833,6 +860,12 @@ export class SarvamStreamingTTS extends tts.TTS {
   #opts;
   #wsFactory;
   #fetchFn;
+  #stats = {
+    wsStreamsOpened: 0,
+    restRequests: 0,
+    framesEmitted: 0,
+    aborts: 0,
+  };
 
   constructor(rawOpts = {}, { wsFactory = null, fetchFn = fetch } = {}) {
     const validated = validateSarvamTtsConfig(rawOpts);
@@ -845,6 +878,10 @@ export class SarvamStreamingTTS extends tts.TTS {
     this.#fetchFn = fetchFn;
   }
 
+  recordFrameEmitted() { this.#stats.framesEmitted++; }
+  recordAbort() { this.#stats.aborts++; }
+  stats() { return { ...this.#stats }; }
+
   get model() { return this.#opts.model; }
   get provider() { return 'sarvam'; }
   get speaker() { return this.#opts.speaker; }
@@ -854,6 +891,7 @@ export class SarvamStreamingTTS extends tts.TTS {
   }
 
   synthesize(text, connOptions, abortSignal) {
+    this.#stats.restRequests++;
     return new SarvamChunkedStream(
       text,
       this,
@@ -865,6 +903,7 @@ export class SarvamStreamingTTS extends tts.TTS {
   }
 
   stream(options = {}) {
+    this.#stats.wsStreamsOpened++;
     return new SarvamSynthesizeStream(
       this,
       this.#opts,

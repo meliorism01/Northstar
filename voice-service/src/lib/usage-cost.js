@@ -308,6 +308,7 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     );
   `);
 
+  let currentSpendingLimitInr = Math.max(0, Number(rawLimits.cumulativeSpendingLimitInr ?? 0));
   const limits = Object.freeze({
     maxConcurrentSessions: Math.max(1, Number(rawLimits.maxConcurrentSessions ?? 1)),
     maxAuthorizedAttempts: Math.max(0, Number(rawLimits.maxAuthorizedAttempts ?? 0)),
@@ -317,7 +318,7 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     maxAudioSeconds: Math.max(5, Number(rawLimits.maxAudioSeconds ?? 75)),
     maxTtsCharacters: Math.max(50, Number(rawLimits.maxTtsCharacters ?? 1200)),
     // Strictly 0.00 INR unless explicitly configured by an authorized operator
-    cumulativeSpendingLimitInr: Math.max(0, Number(rawLimits.cumulativeSpendingLimitInr ?? 0)),
+    get cumulativeSpendingLimitInr() { return currentSpendingLimitInr; },
     defaultSessionReservationInr: Math.max(0.25, Number(rawLimits.defaultSessionReservationInr ?? 3.25)),
   });
 
@@ -360,6 +361,10 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
   return {
     limits,
     status: totals,
+    updateSpendingLimit(nextLimitInr) {
+      currentSpendingLimitInr = Math.max(0, Number(nextLimitInr ?? 0));
+      return currentSpendingLimitInr;
+    },
 
     reserveSession(sessionId, requestedReservationInr = limits.defaultSessionReservationInr, nowSec = Math.floor(Date.now() / 1000)) {
       if (typeof sessionId !== 'string' || !sessionId.trim()) {

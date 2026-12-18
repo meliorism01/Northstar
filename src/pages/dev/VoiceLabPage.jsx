@@ -114,6 +114,7 @@ export function VoiceLabPage() {
   const [selectedMicId, setSelectedMicId] = useState('default');
   const [micPermission, setMicPermission] = useState('prompt');
   const [audioEnabled, setAudioEnabled] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const [connectionState, setConnectionState] = useState('DISCONNECTED');
   const [activeSession, setActiveSession] = useState(null);
@@ -139,6 +140,8 @@ export function VoiceLabPage() {
     trackState: 'inactive',
     playbackProgressedSec: 0,
     firstAudioReceivedAtMs: null,
+    peakInputEnergy: 0,
+    micFramesActive: 0,
     peakOutputEnergy: 0,
   });
 
@@ -234,7 +237,10 @@ export function VoiceLabPage() {
     await cleanupWebRtcResources();
     if (sid) {
       try {
-        await stopVoiceLabSession(sid);
+        const stopRes = await stopVoiceLabSession(sid);
+        if (stopRes?.finalSnapshot) {
+          setBackendSessionDto(stopRes.finalSnapshot);
+        }
       } catch { /* already stopped */ }
     }
     setActiveSession(null);
@@ -275,8 +281,12 @@ export function VoiceLabPage() {
       await audioCtxRef.current.resume();
     }
     setAudioEnabled(true);
+    setAutoplayBlocked(false);
     if (roomRef.current) {
       try { await roomRef.current.startAudio(); } catch { /* ignore */ }
+    }
+    if (remoteAudioElRef.current) {
+      try { await remoteAudioElRef.current.play(); } catch { /* ignore */ }
     }
     return audioCtxRef.current;
   }, []);
@@ -308,6 +318,8 @@ export function VoiceLabPage() {
       trackState: 'inactive',
       playbackProgressedSec: 0,
       firstAudioReceivedAtMs: null,
+      peakInputEnergy: 0,
+      micFramesActive: 0,
       peakOutputEnergy: 0,
     });
 
@@ -374,7 +386,7 @@ export function VoiceLabPage() {
           track.attach(remoteAudioElRef.current);
         }
         el.autoplay = true;
-        el.play?.().catch(() => {});
+        el.play?.().catch(() => { setAutoplayBlocked(true); });
 
         const firstRecvEpochMs = Date.now();
         if (playbackStartAudioCtxTime === null) {
@@ -410,7 +422,11 @@ export function VoiceLabPage() {
       });
 
       await room.connect(created.wsUrl, created.participantToken);
-      try { await room.startAudio(); } catch { /* ignore */ }
+      try {
+        await room.startAudio();
+      } catch {
+        setAutoplayBlocked(true);
+      }
 
       // Publish outbound WebRTC audio track (either real microphone or synthetic WebAudio MediaStreamDestination)
       let outboundMediaTrack = null;
@@ -487,7 +503,15 @@ export function VoiceLabPage() {
           let sum = 0;
           for (let i = 0; i < timeBuf.length; i++) sum += timeBuf[i] * timeBuf[i];
           inRms = Math.sqrt(sum / timeBuf.length);
-          setInputEnergy(Number(inRms.toFixed(4)));
+          const roundedIn = Number(inRms.toFixed(4));
+          setInputEnergy(roundedIn);
+          if (roundedIn > 0.0005) {
+            setWebrtcStats((prev) => ({
+              ...prev,
+              peakInputEnergy: Number(Math.max(prev.peakInputEnergy || 0, roundedIn).toFixed(4)),
+              micFramesActive: (prev.micFramesActive || 0) + 1,
+            }));
+          }
         }
         if (remoteAnalyser) {
           remoteAnalyser.getFloatTimeDomainData(timeBuf);
@@ -910,6 +934,16 @@ export function VoiceLabPage() {
                 <Volume2 className="w-3.5 h-3.5 inline mr-1" />
                 {audioEnabled ? 'Audio Enabled' : 'Enable Audio'}
               </button>
+              {autoplayBlocked && (
+                <button
+                  type="button"
+                  onClick={ensureAudioContext}
+                  data-testid="autoplay-recovery-btn"
+                  className="px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+                >
+                  Resume Browser Audio
+                </button>
+              )}
               <button
                 type="button"
                 disabled={Boolean(activeSession) || loadingStatus}
@@ -1001,8 +1035,21 @@ export function VoiceLabPage() {
                 </span>
                 <span className="font-mono text-slate-600" data-testid="termination-reason">
                   Term: <strong>{terminationReasonDisplay}</strong> · Interrupts: <strong data-testid="interruption-count">{interruptionCount}</strong>
+                  {workerState?.interruptionRecovery?.recovered ? ' (RECOVERED)' : ''}
                 </span>
               </div>
+              {workerState?.dialogueTransitions?.length > 0 && (
+                <div className="col-span-2 text-[10px] font-mono text-slate-600 truncate" data-testid="dialogue-transitions">
+                  Transitions: {workerState.dialogueTransitions.map((tr) => tr.to).join(' → ')}
+                </div>
+              )}
+              {workerState?.latestSttTranscript && (
+                <div className="col-span-2 text-[10px] font-mono text-slate-600" data-testid="latest-stt-confidence">
+                  Last STT Conf: {workerState.latestSttTranscript.asrConfidenceProvided
+                    ? workerState.latestSttTranscript.confidence
+                    : 'null (not reported by STT)'}
+                </div>
+              )}
             </div>
 
             {/* Synthetic Utterance Injector */}
@@ -1083,7 +1130,7 @@ export function VoiceLabPage() {
               <div>packetsReceived: <strong data-testid="rtp-packets-received">{webrtcStats.packetsReceived}</strong></div>
               <div>bytesReceived: <strong data-testid="rtp-bytes-received">{webrtcStats.bytesReceived}</strong></div>
               <div>packetsLost: <strong>{webrtcStats.packetsLost}</strong> · track: <strong>{webrtcStats.trackState}</strong></div>
-              <div>peakAudioEnergy: <strong data-testid="rtp-peak-energy">{webrtcStats.peakOutputEnergy}</strong> · playProgressed: <strong>{webrtcStats.playbackProgressedSec}s</strong></div>
+              <div>peakIn/OutEnergy: <strong data-testid="rtp-peak-energy">{webrtcStats.peakInputEnergy ?? 0} / {webrtcStats.peakOutputEnergy}</strong> · micFrames: <strong>{webrtcStats.micFramesActive ?? 0}</strong> · playProgressed: <strong>{webrtcStats.playbackProgressedSec}s</strong></div>
             </div>
 
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1 font-mono">

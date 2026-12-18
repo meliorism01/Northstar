@@ -35,13 +35,19 @@ export function parseEnvFileKeysOnly(filePath) {
 }
 
 /**
- * Loads `voice-service/.env` (if present) into `targetEnv` without overriding already-set variables.
+ * Loads `voice-service/.env` (if present) into `targetEnv` without overriding already-set variables
+ * unless a key is listed in `overrideKeys` (used for live `.env` hot-reload of `SARVAM_API_KEY` / `LIVE_BUDGET_LIMIT_INR`).
  */
-export function loadVoiceServiceEnvFile(envFilePath = DEFAULT_VOICE_ENV_PATH, targetEnv = process.env) {
+export function loadVoiceServiceEnvFile(
+  envFilePath = DEFAULT_VOICE_ENV_PATH,
+  targetEnv = process.env,
+  { overrideKeys = null } = {},
+) {
   const entries = parseEnvFileKeysOnly(envFilePath);
+  const overrideSet = overrideKeys ? new Set(overrideKeys) : null;
   const loadedKeys = [];
   for (const [key, value] of entries.entries()) {
-    if (targetEnv[key] === undefined || targetEnv[key] === '') {
+    if (targetEnv[key] === undefined || targetEnv[key] === '' || (overrideSet && overrideSet.has(key) && value !== '')) {
       targetEnv[key] = value;
       loadedKeys.push(key);
     }

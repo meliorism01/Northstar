@@ -3,15 +3,18 @@ package com.ordexa.calling;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.AUTHORIZED;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.DUPLICATE;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.REJECTED;
+import static com.ordexa.calling.dto.OutcomeDecision.Category.REQUIRES_CLARIFICATION;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.REQUIRES_HUMAN_REVIEW;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.STALE_OR_CONFLICTING;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.ADDRESS_REVIEW;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.AMBIGUOUS_INTENT;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.ATTEMPT_CLOSED;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.BINDING_MISMATCH;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.CALLBACK_PREFERENCE;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.CANCELLATION_NEEDS_ASSURANCE;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.EVENT_REPLAY;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.EXPLICIT_CONFIRMATION;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.LOW_CONFIDENCE;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.RECIPIENT_UNVERIFIED;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.UNTRUSTED_CAPTURE;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.WRONG_RECIPIENT;
@@ -246,6 +249,56 @@ class VoiceLabAndSpokenReferenceTest {
         var rc = policy.verifyRecipientDialogue(leakedByAgent, "Aarav Patel", "ORD-1001", "en-IN", start, start.plusSeconds(5));
         assertFalse(rc.verified());
         assertEquals(RECIPIENT_UNVERIFIED, rc.failureReason());
+
+        // Phase 3C.2 preflight: missing ASR confidence (`confidence == null`) never bypasses backend safeguards,
+        // and ORD-472951 near-misses are strictly rejected.
+        for (String wrongOrdRef : List.of(
+                "Rohan Verma ORD-472952",
+                "Rohan Verma ORD-472915",
+                "Rohan Verma O R D four seven two nine five zero",
+                "Rohan Verma 472951",
+                "Rohan Verma 2951",
+                "Rohan Verma INV-472951",
+                "Rohan Verma ORD-4729519")) {
+            List<Turn> badRefNullConf = List.of(
+                    new Turn(0, "AGENT", greetingEn, "en-IN", null, start.plusSeconds(1)),
+                    new Turn(1, "CUSTOMER", wrongOrdRef, "en-IN", null, start.plusSeconds(4)),
+                    new Turn(2, "AGENT", codEn, "en-IN", null, start.plusSeconds(7)),
+                    new Turn(3, "CUSTOMER", "Yes, confirm my order.", "en-IN", null, start.plusSeconds(10)));
+            OutcomeDecision d = policy.evaluate(
+                    sampleProposal(badRefNullConf, Intent.CONFIRMED, start.plusSeconds(12)),
+                    "Rohan Verma", "ORD-472951", "en-IN", start, true);
+            assertEquals(REQUIRES_HUMAN_REVIEW, d.decision());
+            assertEquals(RECIPIENT_UNVERIFIED, d.reason());
+        }
+
+        // Bare affirmative, negated cancel, and conditional acceptance with `confidence == null` all fail closed
+        for (String unsafeIntent : List.of(
+                "Yes",
+                "Haan ji",
+                "Order cancel mat karna",
+                "Yes confirm my order if delivered tomorrow morning")) {
+            List<Turn> unsafeNullConf = List.of(
+                    new Turn(0, "AGENT", greetingEn, "en-IN", null, start.plusSeconds(1)),
+                    new Turn(1, "CUSTOMER", "Rohan Verma ORD-472951", "en-IN", null, start.plusSeconds(4)),
+                    new Turn(2, "AGENT", codEn, "en-IN", null, start.plusSeconds(7)),
+                    new Turn(3, "CUSTOMER", unsafeIntent, "en-IN", null, start.plusSeconds(10)));
+            OutcomeDecision d = policy.evaluate(
+                    sampleProposal(unsafeNullConf, Intent.CONFIRMED, start.plusSeconds(12)),
+                    "Rohan Verma", "ORD-472951", "en-IN", start, true);
+            assertEquals(REQUIRES_CLARIFICATION, d.decision());
+            assertEquals(AMBIGUOUS_INTENT, d.reason());
+        }
+
+        // Low explicit ASR confidence (< 0.90) is still vetoed as LOW_CONFIDENCE
+        List<Turn> lowExplicitConf = List.of(
+                new Turn(0, "AGENT", greetingEn, "en-IN", null, start.plusSeconds(1)),
+                new Turn(1, "CUSTOMER", "Rohan Verma ORD-472951", "en-IN", new BigDecimal("0.65"), start.plusSeconds(4)),
+                new Turn(2, "AGENT", codEn, "en-IN", null, start.plusSeconds(7)),
+                new Turn(3, "CUSTOMER", "Yes, confirm my order.", "en-IN", null, start.plusSeconds(10)));
+        assertEquals(LOW_CONFIDENCE, policy.evaluate(
+                sampleProposal(lowExplicitConf, Intent.CONFIRMED, start.plusSeconds(12)),
+                "Rohan Verma", "ORD-472951", "en-IN", start, true).reason());
     }
 
     @Test
@@ -635,9 +688,15 @@ class VoiceLabAndSpokenReferenceTest {
             assertEquals(STALE_OR_CONFLICTING, staleOut.decision());
             assertEquals(ATTEMPT_CLOSED, staleOut.reason());
 
-            // Stop session cleans up room (even if gateway DELETE returns 500); subsequent webhooks fail closed
+            // Stop session returns finalSnapshot for post-cleanup diagnostics and cleans up room; subsequent GET/webhooks fail closed
             nextGwErrorStatus.set(500);
-            controller.stopSession(webrtcSession.sessionId());
+            var stopResp = controller.stopSession(webrtcSession.sessionId()).getBody().data();
+            assertEquals(Boolean.TRUE, stopResp.get("stopped"));
+            LabSessionStatusDto finalSnap = (LabSessionStatusDto) stopResp.get("finalSnapshot");
+            assertNotNull(finalSnap);
+            assertEquals("COMPLETED_CLEANED_UP", finalSnap.status());
+            assertEquals(AUTHORIZED, finalSnap.finalDecision().decision());
+            assertEquals(4, finalSnap.transcriptTurns().size());
             assertEquals(BINDING_MISMATCH, labService.handleLabRecipientContext(ctxReq, true).reason());
             OutcomeProposal mismatchedProposal = new OutcomeProposal(
                     "evt-mismatch", "CALL_COMPLETED", UUID.randomUUID(), webrtcSession.callAttemptId(),

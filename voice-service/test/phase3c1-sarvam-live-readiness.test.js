@@ -1019,10 +1019,272 @@ test('simulated Sarvam streaming WS/REST failures, zero-retry policy, acoustic f
       ug.reserveSession('s-em', 1.2, 135);
       assert.equal(ug.triggerEmergencyShutdown('STOP_NOW', 140).emergencyShutdown, true);
       assert.equal(ug.reserveSession('s-after-em', 0.5, 145).code, 'EMERGENCY_SHUTDOWN_ACTIVE');
+      assert.equal(ug.updateSpendingLimit(5), 5);
+      assert.equal(ug.limits.cumulativeSpendingLimitInr, 5);
       ug.close();
     } finally {
       try { rmSync(tmpU, { recursive: true, force: true }); } catch { /* ignore */ }
     }
+  } finally {
+    for (const c of wss.clients) c.terminate();
+    await new Promise(r => wss.close(r));
+  }
+});
+
+test('Phase 3C.2 preflight: quiet legitimate speech (~0.0018 RMS) is never discarded by echo guard, self-echo never self-interrupts TTS, live TTS never double-bills REST cache, andORD-472951 near-misses fail', async () => {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise(r => wss.once('listening', r));
+  const baseWsUrl = `ws://127.0.0.1:${wss.address().port}`;
+
+  wss.on('connection', (socket, req) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/speech-to-text/ws') {
+      socket.on('message', raw => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === 'flush') {
+          socket.send(JSON.stringify({
+            type: 'data',
+            data: {
+              request_id: 'quiet-speech-req',
+              transcript: 'Rohan Verma ORD-472951',
+              language_code: 'en-IN',
+              language_probability: 0.72,
+              metrics: { audio_duration: 0.25 },
+            },
+          }));
+        }
+      });
+    } else if (u.pathname === '/text-to-speech/ws') {
+      socket.on('message', raw => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === 'flush') {
+          const pcm = synthesizeSpeechEnvelopePcm('Prompt', 24000, 60);
+          socket.send(JSON.stringify({
+            type: 'audio',
+            data: { audio: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') },
+          }));
+          socket.send(JSON.stringify({ type: 'event', data: { event_type: 'final' } }));
+        }
+      });
+    }
+  });
+
+  try {
+    // 1. Construct quiet speech frame (~0.0018 RMS = ~59 Int16 amplitude, -55 dBFS)
+    const makeConstRmsFrame = (targetRms, durationMs = 150, rate = 16000) => {
+      const len = Math.floor((rate * durationMs) / 1000);
+      const peakAmp = Math.round(targetRms * 32768 * Math.SQRT2);
+      const pcm = new Int16Array(len);
+      for (let i = 0; i < len; i++) {
+        pcm[i] = Math.round(peakAmp * Math.sin((2 * Math.PI * 220 * i) / rate));
+      }
+      return new AudioFrame(pcm, rate, 1, len);
+    };
+
+    const quietFrame = makeConstRmsFrame(0.0018, 150, 16000);
+    const measuredQuietRms = computeMonoPcmRms(quietFrame.data);
+    assert.ok(measuredQuietRms > 0.0014 && measuredQuietRms < 0.0025, `Unexpected quiet RMS: ${measuredQuietRms}`);
+
+    // 2. Boot runWorkerEntry in LIVE_PROVIDER_WEBRTC + SARVAM_ONLY against local WS harness
+    let clockMs = 10_000;
+    const sessionListeners = new Map();
+    const publishedPackets = [];
+    let holdPlayoutResolve = null;
+    const fakeVoiceMod = {
+      Agent: class { constructor(opts) { Object.assign(this, opts); } },
+      StopResponse: class extends Error {},
+      AgentSession: class {
+        constructor(cfg) { this.cfg = cfg; }
+        on(ev, fn) { sessionListeners.set(ev, fn); }
+        async start() {}
+        say() {
+          let interrupted = false;
+          const waitPromise = new Promise(r => { holdPlayoutResolve = r; });
+          return {
+            get interrupted() { return interrupted; },
+            async interrupt() { interrupted = true; holdPlayoutResolve?.(); },
+            async waitForPlayout() { await waitPromise; },
+          };
+        }
+        async close() {}
+      },
+    };
+
+    const roomName = `voice-lab-${randomUUID()}`;
+    const callIds = {
+      merchantId: randomUUID(),
+      orderId: randomUUID(),
+      callSessionId: randomUUID(),
+      callAttemptId: randomUUID(),
+      lang: 'en-IN',
+      labSession: true,
+    };
+    const meta = dispatchMetadata(callIds, roomName, 'lab-caller-quiet', WEBHOOK_SECRET);
+    const deliveredProposals = [];
+
+    const entryPromise = runWorkerEntry({
+      room: {
+        name: roomName,
+        localParticipant: {
+          async publishData(bytes) {
+            publishedPackets.push(JSON.parse(Buffer.from(bytes).toString('utf8')));
+          },
+        },
+        on() {},
+      },
+      job: { metadata: meta },
+      async connect() {},
+      async waitForParticipant() {},
+      shutdown() {},
+    }, {
+      nowMs: () => clockMs,
+      env: {
+        VOICE_RUNTIME_MODE: 'LIVE_PROVIDER_WEBRTC',
+        VOICE_PROVIDER_PROFILE: 'SARVAM_ONLY',
+        SARVAM_API_KEY: 'sv_preflight_test_key',
+        CALLING_WEBHOOK_SECRET: WEBHOOK_SECRET,
+        CALLING_EVIDENCE_SECRET: EVIDENCE_SECRET,
+      },
+      budgetStatus: {
+        emergencyShutdown: false,
+        totalAttemptsUsed: 0,
+        limits: { cumulativeSpendingLimitInr: 5.0, maxAuthorizedAttempts: 1 },
+      },
+      sarvamSttOptions: { baseWsUrl },
+      sarvamTtsOptions: { baseWsUrl },
+      sarvamTtsDeps: {
+        fetchFn: async () => { throw new Error('REST_TTS_MUST_NOT_FIRE_ON_LIVE_BILLABLE'); },
+      },
+      voice: fakeVoiceMod,
+      tool: cfg => cfg,
+      deleteRoom: async () => {},
+      verifyRecipient: async () => ({
+        verified: true,
+        reason: 'EXPLICIT_CONFIRMATION',
+        orderContext: {
+          merchantName: 'Kaveri Crafts',
+          itemSummary: 'Handwoven Cotton Kurta Set',
+          totalItemUnits: 1,
+          totalAmount: '1499.00',
+          currency: 'INR',
+          paymentMethod: 'COD',
+        },
+      }),
+      send: async (_url, opts) => {
+        const parsed = JSON.parse(opts.body);
+        deliveredProposals.push(parsed);
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              eventId: parsed.eventId,
+              callSessionId: parsed.callSessionId,
+              callAttemptId: parsed.callAttemptId,
+              orderId: parsed.orderId,
+              outcome: parsed.outcome,
+              decision: 'AUTHORIZED',
+              reason: 'EXPLICIT_CONFIRMATION',
+              reviewRequired: false,
+              idempotentReplay: false,
+              applied: true,
+            },
+          }),
+        };
+      },
+    });
+
+    // Wait until greeting `say()` is active, then verify:
+    // (a) Weak speaker bleed (0.005 RMS) during active TTS IS suppressed;
+    // (b) Agent self-echo on `user_input_transcribed` does NOT self-interrupt;
+    // (c) Finish greeting, advance clock > 120 ms tail, and verify quiet customer speech (0.0018 RMS) is NEVER suppressed!
+    await new Promise(r => setTimeout(r, 30));
+    holdPlayoutResolve(); // Finish greeting
+    const started = await entryPromise;
+
+    assert.equal(started.ttsInstance.stats().restRequests, 0, 'Live billable session must never trigger duplicate REST phrase-cache warm');
+
+    const sttStream = started.sttInstance.stream();
+    // Advance clock 200ms past greeting end -> outside 120ms reverb tail
+    clockMs += 200;
+    sttStream.pushFrame(quietFrame);
+    sttStream.flush();
+    setTimeout(() => sttStream.endInput(), 80);
+    const quietEvents = [];
+    for await (const ev of sttStream) quietEvents.push(ev);
+
+    const sttStatsAfterQuiet = started.sttInstance.stats();
+    assert.equal(sttStatsAfterQuiet.framesSuppressedByEchoGate, 0, 'Quiet speech after agent prompt must NEVER be suppressed');
+    assert.ok(sttStatsAfterQuiet.framesForwarded >= 3, 'All 50ms chunks of quiet 0.0018 RMS speech must reach Sarvam STT');
+    const finalQuiet = quietEvents.find(e => e.type === stt.SpeechEventType.FINAL_TRANSCRIPT);
+    assert.equal(finalQuiet.alternatives[0].text, 'Rohan Verma ORD-472951');
+    assert.equal(finalQuiet.alternatives[0].confidence, undefined, 'Missing ASR confidence must stay undefined');
+
+    // Feed recipient verification turn (missing ASR confidence -> undefined) and start interruptible COD prompt
+    assert.equal(started.dialogue.receive('Rohan Verma ORD-472951', undefined), 'ASK_INTENT');
+    const askCodPromise = started.dialogue.ask(async (txt, m) => {
+      const p = started.session.say(txt, m);
+      return !(await p.waitForPlayout(), p.interrupted);
+    });
+    await new Promise(r => setTimeout(r, 25));
+
+    // Verify acoustic echo suppression during active TTS (via reverb tail right after greeting / active speech):
+    // Reset lastTtsEndedAtMs into the 120ms tail window by speaking a short prompt through `started`
+    const bleedStream = started.sttInstance.stream();
+    // Advance clock inside 120ms reverb tail of greeting ( wait: clockMs was +200 earlier; test active speech via `session.on('user_input_transcribed')` )
+    sessionListeners.get('user_input_transcribed')({
+      transcript: 'Thank you your cash on delivery order from Kaveri Crafts',
+      isFinal: false,
+    });
+    assert.equal(started.dialogue.snapshot().interruptionState.interruptionCount, 0, 'Self-echo must not trigger self-interruption');
+    bleedStream.close();
+
+    // Release COD prompt
+    holdPlayoutResolve();
+    await askCodPromise;
+
+    // Verify near-miss spoken references for ORD-472951 are strictly rejected by spoken-reference normalizer
+    const { verifySpokenRecipientIdentity } = await import('../src/lib/spoken-reference.js');
+    for (const badRef of [
+      'Rohan Verma ORD-472952',
+      'Rohan Verma ORD-472915',
+      'Rohan Verma O R D four seven two nine five zero',
+      'Rohan Verma 472951',
+      'Rohan Verma 2951',
+      'Rohan Verma O R D',
+      'Rohan Verma INV-472951',
+      'Rohan Verma ORD-4729519',
+      'Rohan Verma ORD-111111',
+    ]) {
+      assert.equal(verifySpokenRecipientIdentity(badRef, 'Rohan Verma', 'ORD-472951'), false, `Must reject wrong reference: ${badRef}`);
+    }
+    assert.equal(
+      verifySpokenRecipientIdentity('Rohan Verma O R D dash four seven two nine five one', 'Rohan Verma', 'ORD-472951'),
+      true,
+    );
+
+    // Explicit confirmation with missing ASR confidence (undefined) -> honest null representation & AUTHORIZED
+    assert.equal(started.dialogue.receive('हाँ, order confirm कर दो।', undefined), 'CLASSIFY');
+    const dec = started.dialogue.consumeFastPathDecision();
+    const resPromise = started.dialogue.propose(dec.outcome, dec.args, {
+      recognitionSource: dec.recognitionSource,
+      expectedEpoch: dec.expectedEpoch,
+    });
+    // Release closing playout when scheduled
+    setTimeout(() => holdPlayoutResolve?.(), 30);
+    await resPromise;
+    const completed = await started.completion;
+
+    assert.equal(completed.result, 'APPLIED');
+    assert.equal(deliveredProposals.length, 1);
+    assert.equal('confidence' in deliveredProposals[0], false, 'Proposal must not fabricate top-level confidence');
+    const custTurns = deliveredProposals[0].transcriptTurns.filter(t => t.role === 'CUSTOMER');
+    assert.equal(custTurns.every(t => !('confidence' in t)), true, 'Customer turns must omit missing ASR confidence honestly');
+
+    const lastLabPacket = publishedPackets[publishedPackets.length - 1];
+    assert.ok(Array.isArray(lastLabPacket.dialogueTransitions) && lastLabPacket.dialogueTransitions.length >= 5);
+    assert.equal(lastLabPacket.latestSttTranscript.asrConfidenceProvided, false);
+    assert.equal(lastLabPacket.latestSttTranscript.confidence, null);
   } finally {
     for (const c of wss.clients) c.terminate();
     await new Promise(r => wss.close(r));

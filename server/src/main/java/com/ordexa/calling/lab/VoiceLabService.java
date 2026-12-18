@@ -324,7 +324,7 @@ public class VoiceLabService {
             OffsetDateTime now = OffsetDateTime.now(clock);
             String pairLang = activeSession.turns.get(activeSession.turns.size() - 1).language();
             activeSession.turns.add(new Turn(
-                    activeSession.turns.size(), "CUSTOMER", request.customerUtterance().strip(), pairLang, new BigDecimal("0.98"), now));
+                    activeSession.turns.size(), "CUSTOMER", request.customerUtterance().strip(), pairLang, null, now));
             if (request.language() != null && !request.language().isBlank()) {
                 activeSession.currentLanguage = request.language();
             }
@@ -409,14 +409,20 @@ public class VoiceLabService {
             if (activeSession != null && activeSession.sessionId.equals(sessionId)
                     && activeSession.merchantId.equals(merchantId)) {
                 toClose = activeSession;
-                toClose.status = "STOPPED";
+                toClose.status = "COMPLETED".equals(toClose.status) ? "COMPLETED_CLEANED_UP" : "STOPPED";
                 activeSession = null;
             }
         }
         if (toClose != null && toClose.mode != LabMode.OFFLINE_DETERMINISTIC && toClose.roomName != null) {
             deleteGatewayRoomBestEffort(toClose.roomName);
         }
-        return Map.of("sessionId", sessionId.toString(), "stopped", true);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sessionId", sessionId.toString());
+        result.put("stopped", true);
+        if (toClose != null) {
+            result.put("finalSnapshot", toStatusDto(toClose));
+        }
+        return result;
     }
 
     public boolean isLabRoom(String roomName) {

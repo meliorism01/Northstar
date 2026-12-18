@@ -10,7 +10,7 @@
  */
 import { resolve } from 'node:path';
 import { dispatchMetadata } from '../../profiles/northstar-cod-verify/agent.js';
-import { inspectCredentialReadiness } from './env-loader.js';
+import { inspectCredentialReadiness, loadVoiceServiceEnvFile } from './env-loader.js';
 import {
   PROVIDER_COMPATIBILITY_MATRIX,
   ProviderReadinessError,
@@ -97,6 +97,12 @@ export function createVoiceLabGatewayHandler({
     },
 
     async handle(method, pathname, bodyObj = null) {
+      if (env === process.env) {
+        loadVoiceServiceEnvFile(undefined, process.env, {
+          overrideKeys: ['SARVAM_API_KEY', 'LIVE_BUDGET_LIMIT_INR', 'VOICE_PROVIDER_PROFILE', 'SARVAM_STT_MODEL', 'SARVAM_TTS_MODEL', 'SARVAM_SPEAKER'],
+        });
+        budgetGuard.updateSpendingLimit(Number(process.env.LIVE_BUDGET_LIMIT_INR ?? 0));
+      }
       if (method === 'GET' && pathname === '/v1/dev/voice-lab/readiness') {
         const lk = await probeLiveKitServer();
         const budget = budgetGuard.status();
