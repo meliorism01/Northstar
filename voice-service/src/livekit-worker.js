@@ -1,33 +1,138 @@
 /**
- * NORTHSTAR LiveKit Voice Worker (Sarvam AI Saaras v3 STT + Bulbul v3 TTS + OpenAI LLM).
+ * NORTHSTAR Production LiveKit Voice Worker.
  *
- * Production runtime entry (`runWorkerEntry`) is exported for deterministic provider-free
- * integration testing using streaming speech/LLM/TTS/room adapters without modifying behavior.
+ * Supports:
+ * - Real LiveKit WebRTC rooms (`@livekit/agents@1.2.6` + `@livekit/rtc-node@0.13.25` + Silero ONNX VAD)
+ * - Production cloud providers (Sarvam Saaras v3 STT + Bulbul v3 TTS + OpenAI gpt-4o-mini tool-only Tier-2 LLM)
+ * - Provider-free real WebRTC verification (`DeterministicStreamingSTT` / `DeterministicFallbackLLM` / `DeterministicStreamingTTS`)
+ * - Non-sensitive static phrase audio caching (customer/order grounded prompts are strictly excluded)
+ * - Provider-neutral usage & dated cost accounting + bounded live-budget guardrails
+ * - Duplicate worker process lock & duplicate room admission prevention
  */
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AudioFrame } from '@livekit/rtc-node';
 import {
   closing,
   createDialogue,
   postOutcomeWebhook,
   postRecipientContextWebhook,
   readDispatch,
+  STATIC_ALLOWED_PROMPT_TEXTS,
   verificationAgent,
 } from '../profiles/northstar-cod-verify/agent.js';
+import { createStaticPhraseAudioCache } from './lib/phrase-cache.js';
+import {
+  DeterministicFallbackLLM,
+  DeterministicStreamingSTT,
+  DeterministicStreamingTTS,
+  resolveVoiceRuntimeReadiness,
+  VoiceRuntimeMode,
+} from './lib/providers.js';
 import { createSessionTelemetry } from './lib/telemetry.js';
+import { createSessionUsageTracker } from './lib/usage-cost.js';
+
+const ACTIVE_ROOM_ADMISSIONS = new Set();
+
+const SHARED_PHRASE_CACHE = createStaticPhraseAudioCache({
+  allowedStaticTexts: STATIC_ALLOWED_PROMPT_TEXTS,
+  maxEntries: 64,
+  createFrame: (pcm, sampleRate, channels, samplesPerChannel) =>
+    new AudioFrame(pcm, sampleRate, channels, samplesPerChannel),
+});
 
 function validSecret(secret) {
   return typeof secret === 'string' && secret.length >= 32 && !secret.startsWith('northstar-dev-');
 }
 
-export function buildSTT(lang, plugins, env = process.env) {
-  if (lang === 'en-IN') {
-    return new plugins.openai.STT({ model: env.OPENAI_STT_MODEL || 'gpt-4o-transcribe', language: 'en', detectLanguage: false });
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
-  return new plugins.sarvam.STT({ model: 'saaras:v3', languageCode: lang || 'hi-IN' });
 }
 
-export function buildTTS(lang, plugins, env = process.env) {
-  if ((env.TTS_PROVIDER || 'sarvam').toLowerCase() === 'elevenlabs' && env.ELEVENLABS_VOICE_ID) {
+export function acquireWorkerProcessLock(lockPath, currentPid = process.pid, aliveCheck = isPidAlive) {
+  mkdirSync(dirname(lockPath), { recursive: true });
+  if (existsSync(lockPath)) {
+    const existingPid = Number(readFileSync(lockPath, 'utf8').trim());
+    if (existingPid && existingPid !== currentPid && aliveCheck(existingPid)) {
+      throw new Error(`Duplicate LiveKit worker blocked; existing worker PID ${existingPid} holds ${lockPath}`);
+    }
+  }
+  writeFileSync(lockPath, String(currentPid), 'utf8');
+  return () => {
+    try {
+      if (existsSync(lockPath) && Number(readFileSync(lockPath, 'utf8').trim()) === currentPid) {
+        unlinkSync(lockPath);
+      }
+    } catch {
+      // Best-effort lockfile release
+    }
+  };
+}
+
+export function buildSTT(lang, plugins, env = process.env, options = {}) {
+  const runtimeMode = (env.VOICE_RUNTIME_MODE || 'LIVE_PROVIDER_WEBRTC').toUpperCase();
+  const explicitProvider = env.STT_PROVIDER ? env.STT_PROVIDER.toLowerCase() : null;
+  if (explicitProvider === 'fake' || runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS) {
+    return new DeterministicStreamingSTT({
+      language: lang || 'hi-IN',
+      ...(options.fakeSttOptions || {}),
+    });
+  }
+  const provider = explicitProvider || (lang === 'en-IN' ? 'openai' : 'sarvam');
+  if (provider === 'openai') {
+    const baseStt = new plugins.openai.STT({
+      model: env.OPENAI_STT_MODEL || 'gpt-4o-transcribe',
+      language: lang === 'hi-IN' ? 'hi' : 'en',
+      detectLanguage: false,
+    });
+    if (options.vad && options.sttMod?.StreamAdapter) {
+      return new options.sttMod.StreamAdapter(baseStt, options.vad);
+    }
+    return baseStt;
+  }
+  return new plugins.sarvam.STT({
+    model: 'saaras:v3',
+    languageCode: lang || 'hi-IN',
+    mode: env.SARVAM_STT_MODE || 'codemix',
+  });
+}
+
+export function buildLLM(plugins, env = process.env, options = {}) {
+  const runtimeMode = (env.VOICE_RUNTIME_MODE || 'LIVE_PROVIDER_WEBRTC').toUpperCase();
+  const provider = (env.LLM_PROVIDER || (runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS ? 'fake' : 'openai')).toLowerCase();
+  if (provider === 'fake' || runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS) {
+    return new DeterministicFallbackLLM(options.fakeLlmOptions || {});
+  }
+  const instance = new plugins.openai.LLM({
+    model: env.OPENAI_MODEL || 'gpt-4o-mini',
+    temperature: 0.1,
+    maxCompletionTokens: 90,
+    toolChoice: 'required',
+  });
+  if (typeof instance.prewarm === 'function') {
+    instance.prewarm();
+  }
+  return instance;
+}
+
+export function buildTTS(lang, plugins, env = process.env, options = {}) {
+  const runtimeMode = (env.VOICE_RUNTIME_MODE || 'LIVE_PROVIDER_WEBRTC').toUpperCase();
+  const provider = (env.TTS_PROVIDER || (runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS ? 'fake' : 'sarvam')).toLowerCase();
+  if (provider === 'fake' || runtimeMode === VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS) {
+    return new DeterministicStreamingTTS({
+      sampleRate: Number(env.FAKE_TTS_SAMPLE_RATE || 24000),
+      framePaceMs: Number(env.FAKE_TTS_PACE_MS ?? 12),
+      onFirstFrame: options.onFirstFrame || null,
+    });
+  }
+  if (provider === 'elevenlabs' && env.ELEVENLABS_VOICE_ID) {
     return new plugins.elevenlabs.TTS({
       voiceId: env.ELEVENLABS_VOICE_ID,
       model: env.ELEVENLABS_MODEL || 'eleven_turbo_v2_5',
@@ -37,11 +142,19 @@ export function buildTTS(lang, plugins, env = process.env) {
   }
   return new plugins.sarvam.TTS({
     model: 'bulbul:v3',
-    speaker: env.SARVAM_SPEAKER || 'neha',
+    speaker: env.SARVAM_SPEAKER || 'priya',
     targetLanguageCode: lang || 'hi-IN',
     pace: 1.0,
-    sampleRate: 8000,
+    sampleRate: Number(env.SARVAM_SAMPLE_RATE || 8000),
   });
+}
+
+export function activeRoomCount() {
+  return ACTIVE_ROOM_ADMISSIONS.size;
+}
+
+export function sharedPhraseCacheStats() {
+  return SHARED_PHRASE_CACHE.stats();
 }
 
 /**
@@ -58,45 +171,142 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   const sessionDeadlineMs = deps.sessionDeadlineMs ?? 150_000;
   const classifyTimeoutMs = deps.classifyTimeoutMs ?? 12_000;
   const closingTimeoutMs = deps.closingTimeoutMs ?? 8_000;
+  const phraseCache = deps.phraseCache || (env.CALLING_PHRASE_CACHE === 'false' ? null : SHARED_PHRASE_CACHE);
   const send = deps.send || fetch;
   const wait = deps.wait;
 
   await jobCtx.connect();
   const roomName = jobCtx.room.name;
-  const ctx = readDispatch(jobCtx.job.metadata, roomName, webhookSecret, env.CALLING_PROVIDER_ACCOUNT);
-  await jobCtx.waitForParticipant(ctx.providerCallId);
-  const { lang } = ctx;
+  if (!roomName || ACTIVE_ROOM_ADMISSIONS.has(roomName)) {
+    throw new Error(`Duplicate room admission rejected for room ${roomName || 'unknown'}`);
+  }
+  ACTIVE_ROOM_ADMISSIONS.add(roomName);
 
-  const telemetry = deps.telemetry || createSessionTelemetry(ctx, nowMs);
+  let ctx;
+  try {
+    ctx = readDispatch(jobCtx.job.metadata, roomName, webhookSecret, env.CALLING_PROVIDER_ACCOUNT);
+  } catch (err) {
+    ACTIVE_ROOM_ADMISSIONS.delete(roomName);
+    jobCtx.shutdown?.('invalid_dispatch');
+    throw err;
+  }
+
+  const isLabSession = ctx.labSession === true && roomName.startsWith('voice-lab-');
+  const readiness = deps.readiness || resolveVoiceRuntimeReadiness(
+    { ...env, VOICE_RUNTIME_MODE: env.VOICE_RUNTIME_MODE || (deps.createSession ? 'OFFLINE_DETERMINISTIC' : 'LOCAL_WEBRTC_FAKE_PROVIDERS') },
+    deps.budgetStatus || null,
+  );
+
+  const measurementScope = deps.createSession
+    ? 'OFFLINE_DETERMINISTIC_HARNESS'
+    : (readiness.simulatedProviders ? 'REAL_WEBRTC_FAKE_PROVIDERS' : 'LIVE_WEBRTC_PROVIDERS');
+  const telemetry = deps.telemetry || createSessionTelemetry(ctx, nowMs, { measurementScope });
+  const usageTracker = deps.usageTracker || createSessionUsageTracker({
+    sttModelKey: readiness.sttModelKey,
+    llmModelKey: readiness.llmModelKey,
+    ttsModelKey: readiness.ttsModelKey,
+    livekitTransportKey: 'local:livekit-sfu',
+    telephonyTransportKey: null,
+    nowMs,
+  });
+
+  try {
+    await jobCtx.waitForParticipant(ctx.providerCallId);
+  } catch (err) {
+    ACTIVE_ROOM_ADMISSIONS.delete(roomName);
+    jobCtx.shutdown?.('participant_wait_failed');
+    throw err;
+  }
+
+  const { lang } = ctx;
   const voiceMod = deps.voice;
   const toolFn = deps.tool;
   const plugins = deps.plugins;
+  const vad = jobCtx.proc?.userData?.vad;
+
+  let latestTtsFirstFrameAtMs = null;
+  let sttInstance = null;
+  let llmInstance = null;
+  let ttsInstance = null;
 
   const session = deps.createSession
-    ? deps.createSession({ ctx, lang, vad: jobCtx.proc?.userData?.vad })
-    : new voiceMod.AgentSession({
-      vad: jobCtx.proc.userData.vad,
-      stt: buildSTT(lang, plugins, env),
-      llm: new plugins.openai.LLM({
-        model: env.OPENAI_MODEL || 'gpt-4o-mini',
-        temperature: 0.1,
-        maxTokens: 90,
-        toolChoice: 'required',
-      }),
-      tts: buildTTS(lang, plugins, env),
-      turnDetection: new plugins.livekit.turnDetector.MultilingualModel(),
-      preemptiveGeneration: false,
-      minInterruptionWords: 2,
-    });
+    ? deps.createSession({ ctx, lang, vad })
+    : (() => {
+      sttInstance = buildSTT(lang, plugins, env, {
+        vad,
+        sttMod: deps.sttMod,
+        fakeSttOptions: deps.fakeSttOptions,
+      });
+      llmInstance = buildLLM(plugins, env, { fakeLlmOptions: deps.fakeLlmOptions });
+      ttsInstance = buildTTS(lang, plugins, env, {
+        onFirstFrame: ({ atMs }) => { latestTtsFirstFrameAtMs = atMs ?? nowMs(); },
+      });
+      const useSemanticTurn = env.CALLING_SEMANTIC_TURN_DETECTOR === 'true' && plugins?.livekit?.turnDetector?.MultilingualModel;
+      return new voiceMod.AgentSession({
+        vad,
+        stt: sttInstance,
+        llm: llmInstance,
+        tts: ttsInstance,
+        turnDetection: useSemanticTurn ? new plugins.livekit.turnDetector.MultilingualModel() : 'vad',
+        turnHandling: {
+          endpointing: { minDelay: 0.15, maxDelay: 0.6 },
+        },
+        preemptiveGeneration: false,
+        aecWarmupDuration: Number(env.CALLING_AEC_WARMUP_MS ?? 0),
+        minInterruptionWords: 2,
+      });
+    })();
 
   let activeSpeech = null;
   let speechSeq = 0;
+  let lastSpeechEndedAtMs = null;
   let participantConnected = true;
   let cleanedUp = false;
   let sessionDeadline = null;
   let classifyDeadline = null;
   let resolveCompletion;
   const completionPromise = new Promise(resolve => { resolveCompletion = resolve; });
+
+  async function publishLabState(eventKind) {
+    if (!isLabSession || !participantConnected) return;
+    const localParticipant = jobCtx.room?.localParticipant || jobCtx.agent;
+    if (!localParticipant || typeof localParticipant.publishData !== 'function') return;
+    try {
+      const snap = dialogue.snapshot();
+      const payload = JSON.stringify({
+        type: 'VOICE_LAB_STATE',
+        eventKind,
+        timestampMs: Date.now(),
+        runtimeMode: readiness.mode,
+        simulatedProviders: readiness.simulatedProviders,
+        providerStatus: {
+          stt: readiness.sttModelKey,
+          llm: readiness.llmModelKey,
+          tts: readiness.ttsModelKey,
+          vad: vad ? 'silero:onnx' : 'simulated',
+          sttStats: typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null,
+          ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
+        },
+        dialogueState: snap.state,
+        language: snap.languagePreference,
+        recognizedIntent: snap.latestCustomerIntent?.label || null,
+        routingSource: snap.latestCustomerIntent?.source || null,
+        interruptionCount: snap.interruptionState?.interruptionCount || 0,
+        recipientVerificationStatus: snap.recipientVerification?.status || 'UNVERIFIED',
+        finalOutcome: snap.finalAuthorizedOutcome || null,
+        transcriptTurns: dialogue.labTranscriptTurns(),
+        telemetry: dialogue.telemetryReport(),
+        usage: usageTracker.snapshot(),
+        phraseCache: phraseCache ? phraseCache.stats() : null,
+      });
+      await localParticipant.publishData(new Uint8Array(Buffer.from(payload, 'utf8')), {
+        reliable: true,
+        topic: 'northstar.voice-lab.state',
+      });
+    } catch {
+      // Best-effort lab diagnostic telemetry
+    }
+  }
 
   async function interruptActiveSpeech(detectedAtMs = nowMs()) {
     if (!activeSpeech || !activeSpeech.interruptible || activeSpeech.done) return null;
@@ -111,20 +321,66 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       // Ignore best-effort interruption errors on already-finished handles
     }
     const stoppedAtMs = nowMs();
-    return dialogue.notifyInterrupted(detectedAtMs, stoppedAtMs);
+    const stopMs = dialogue.notifyInterrupted(detectedAtMs, stoppedAtMs);
+    void publishLabState('INTERRUPTED');
+    return stopMs;
+  }
+
+  function populatePhraseCacheInBackground(text, cacheKind, speakLang, providerKey) {
+    if (!ttsInstance || typeof ttsInstance.synthesize !== 'function') return;
+    setImmediate(async () => {
+      try {
+        const collectedFrames = [];
+        const synthStream = ttsInstance.synthesize(text);
+        for await (const packet of synthStream) {
+          if (packet?.frame) collectedFrames.push(packet.frame);
+        }
+        if (collectedFrames.length > 0) {
+          phraseCache.putFrames({ providerKey, lang: speakLang, kind: cacheKind, text, frames: collectedFrames });
+        }
+      } catch {
+        // Background cache warm failure does not affect active speech stream
+      }
+    });
+  }
+
+  async function resolveCachedOrSynthesizedAudio(text, cacheKind, speakLang) {
+    if (!phraseCache || !cacheKind || !phraseCache.canCache(cacheKind, text)) {
+      return { audioStream: null, fromCache: false };
+    }
+    const providerKey = ttsInstance?.label || readiness.ttsModelKey || 'default-tts';
+    const existing = phraseCache.getStream({ providerKey, lang: speakLang, kind: cacheKind, text });
+    if (existing) {
+      telemetry.markStaticPhraseCacheHit();
+      return { audioStream: existing, fromCache: true };
+    }
+    // Stream immediately without pre-buffering on first synthesis; warm static cache asynchronously
+    populatePhraseCacheInBackground(text, cacheKind, speakLang, providerKey);
+    return { audioStream: null, fromCache: false };
   }
 
   async function speak(text, meta = {}) {
     if (!participantConnected) return false;
     const speechId = ++speechSeq;
     const interruptible = Boolean(meta.interruptible);
+    const speakLang = meta.lang || dialogue.activeLanguage();
+    const cacheKind = meta.cacheKind || (meta.kind === 'CLOSING' ? 'CLOSING' : null);
     const ttsRequestedAtMs = nowMs();
+    latestTtsFirstFrameAtMs = null;
     let firstAudioFrameAtMs = null;
     let playoutStartedAtMs = null;
     let browserFirstFrameAtMs = null;
 
-    const handle = session.say(text, {
+    const { audioStream, fromCache } = await resolveCachedOrSynthesizedAudio(text, cacheKind, speakLang);
+    if (fromCache) {
+      firstAudioFrameAtMs = nowMs();
+      playoutStartedAtMs = firstAudioFrameAtMs;
+    }
+
+    const sayOptions = {
       allowInterruptions: interruptible,
+      ...(audioStream ? { audio: audioStream } : {}),
+      // Backward-compatible hooks supported by unit-test session doubles:
       onFirstAudioFrame: ts => {
         firstAudioFrameAtMs = typeof ts === 'number' ? ts : nowMs();
         playoutStartedAtMs = firstAudioFrameAtMs;
@@ -132,18 +388,38 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       onBrowserAudioFrame: ts => {
         browserFirstFrameAtMs = typeof ts === 'number' ? ts : nowMs();
       },
-    });
+    };
 
-    const tracker = { speechId, handle, interruptible, interrupted: false, done: false };
+    const handle = session.say(text, sayOptions);
+    const tracker = {
+      speechId,
+      handle,
+      interruptible,
+      interrupted: false,
+      done: false,
+      markAgentSpeaking: () => {
+        if (firstAudioFrameAtMs === null) {
+          firstAudioFrameAtMs = latestTtsFirstFrameAtMs ?? nowMs();
+          playoutStartedAtMs = firstAudioFrameAtMs;
+        }
+      },
+    };
     activeSpeech = tracker;
+    void publishLabState('SPEECH_STARTED');
     try {
       await handle.waitForPlayout();
       tracker.done = true;
       const playoutCompletedAtMs = nowMs();
       if (firstAudioFrameAtMs === null) {
-        firstAudioFrameAtMs = ttsRequestedAtMs;
-        playoutStartedAtMs = ttsRequestedAtMs;
+        firstAudioFrameAtMs = latestTtsFirstFrameAtMs ?? ttsRequestedAtMs;
+        playoutStartedAtMs = firstAudioFrameAtMs;
       }
+      const durationSec = Math.max(0, (playoutCompletedAtMs - playoutStartedAtMs) / 1000);
+      usageTracker.addTtsUsage({
+        characters: text.length,
+        audioSeconds: durationSec,
+        cached: fromCache,
+      });
       telemetry.recordSpeechPlayout({
         speechId,
         turnEpoch: meta.turnEpoch ?? null,
@@ -153,12 +429,15 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         playoutStartedAtMs,
         playoutCompletedAtMs,
         interrupted: tracker.interrupted || Boolean(handle.interrupted),
+        cachedStaticPhrase: fromCache,
         browserFirstFrameAtMs,
         browserPlaybackMode: browserFirstFrameAtMs !== null ? 'SIMULATED_BROWSER_SINK' : 'UNMEASURED_OFFLINE',
       });
+      void publishLabState('SPEECH_COMPLETED');
       return !(tracker.interrupted || Boolean(handle.interrupted));
     } catch {
       tracker.done = true;
+      usageTracker.recordRetry('tts');
       return false;
     } finally {
       if (activeSpeech === tracker) activeSpeech = null;
@@ -185,8 +464,15 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       await deleteRoom(roomName);
     } catch {
       console.warn('[voice] Room cleanup failed');
+    } finally {
+      ACTIVE_ROOM_ADMISSIONS.delete(roomName);
     }
     telemetry.recordSessionCleanup(cleanupStart, nowMs());
+    try {
+      jobCtx.shutdown?.('session_completed');
+    } catch {
+      // Ignore shutdown signal errors on synthetic contexts
+    }
   }
 
   const verifyRecipient = deps.verifyRecipient !== undefined
@@ -208,18 +494,20 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       // Schedule outside current tool execution so terminal closing playback never deadlocks tool resolution.
       setImmediate(async () => {
         try {
+          await publishLabState('OUTCOME_ACKNOWLEDGED');
           const spoken = outcome !== 'NO_ANSWER' && participantConnected
             ? closing(result, dialogue.activeLanguage(), actionType)
             : '';
           if (spoken) {
             await Promise.race([
-              speak(spoken, { kind: 'CLOSING', interruptible: false }),
+              speak(spoken, { kind: 'CLOSING', cacheKind: 'CLOSING', lang: dialogue.activeLanguage(), interruptible: false }),
               new Promise(r => setTimeout(r, closingTimeoutMs)),
             ]);
           }
         } catch {
           console.warn('[voice] Closing playback failed');
         }
+        await publishLabState('SESSION_CLOSING');
         await cleanupResources();
         resolveCompletion({
           result,
@@ -227,6 +515,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
           actionType,
           snapshot: dialogue.snapshot(),
           telemetry: dialogue.telemetryReport(),
+          usage: usageTracker.snapshot(),
+          phraseCache: phraseCache ? phraseCache.stats() : null,
         });
       });
     },
@@ -260,20 +550,96 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
               actionType: snap.finalAuthorizedOutcome?.actionType || null,
               snapshot: dialogue.snapshot(),
               telemetry: dialogue.telemetryReport(),
+              usage: usageTracker.snapshot(),
+              phraseCache: phraseCache ? phraseCache.stats() : null,
             });
           }
         })();
       }
     });
+
+    if (isLabSession) {
+      jobCtx.room.on('dataReceived', (payloadBytes, participant, _kind, topic) => {
+        if (participant && participant.identity !== ctx.providerCallId) return;
+        if (topic && topic !== 'northstar.voice-lab.cue') return;
+        try {
+          const textJson = Buffer.from(payloadBytes).toString('utf8');
+          const msg = JSON.parse(textJson);
+          if (msg?.type === 'QUEUE_UTTERANCE' && typeof msg.text === 'string' && typeof sttInstance?.enqueueUtterance === 'function') {
+            sttInstance.enqueueUtterance({
+              text: msg.text.slice(0, 500),
+              language: msg.language || dialogue.activeLanguage(),
+              confidence: typeof msg.confidence === 'number' ? msg.confidence : 0.98,
+            });
+          } else if (msg?.type === 'BROWSER_AUDIO_METRIC') {
+            telemetry.recordBrowserWebRtcAudio({
+              speechId: msg.speechId ?? null,
+              turnEpoch: msg.turnEpoch ?? dialogue.currentEpoch(),
+              firstReceivedEpochMs: msg.firstReceivedEpochMs ?? null,
+              playbackProgressedEpochMs: msg.playbackProgressedEpochMs ?? null,
+              packetsReceived: msg.packetsReceived ?? null,
+              bytesReceived: msg.bytesReceived ?? null,
+              audioEnergy: msg.audioEnergy ?? null,
+            });
+            void publishLabState('BROWSER_METRIC_RECORDED');
+          } else if (msg?.type === 'REQUEST_STATE') {
+            void publishLabState('STATE_SYNC');
+          } else if (msg?.type === 'STOP_SESSION') {
+            void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
+          }
+        } catch {
+          // Ignore malformed lab cue frames
+        }
+      });
+    }
   }
 
   if (typeof session.on === 'function') {
+    // Real `@livekit/agents` 1.2.6 event names:
+    session.on('user_state_changed', evt => {
+      if (evt?.newState === 'speaking') {
+        void interruptActiveSpeech(nowMs());
+      } else if (evt?.oldState === 'speaking' && evt?.newState !== 'speaking') {
+        lastSpeechEndedAtMs = nowMs();
+      }
+    });
+    session.on('user_input_transcribed', evt => {
+      if (evt?.transcript && String(evt.transcript).trim().length >= 2) {
+        void interruptActiveSpeech(nowMs());
+      }
+      if (evt?.isFinal) {
+        lastSpeechEndedAtMs = nowMs();
+      }
+    });
+    session.on('agent_state_changed', evt => {
+      if (evt?.newState === 'speaking') {
+        activeSpeech?.markAgentSpeaking?.();
+      }
+    });
+    session.on('metrics_collected', evt => {
+      const m = evt?.metrics || evt;
+      if (m?.type === 'stt_metrics' && typeof m.audioDurationMs === 'number') {
+        usageTracker.addSttAudioSeconds(m.audioDurationMs / 1000);
+      } else if (m?.type === 'llm_metrics') {
+        usageTracker.addLlmUsage({
+          inputTokens: m.promptTokens || 0,
+          outputTokens: m.completionTokens || 0,
+        });
+      }
+    });
+    session.on('error', evt => {
+      const errType = evt?.error?.type || '';
+      if (errType.includes('stt')) usageTracker.recordRetry('stt');
+      else if (errType.includes('llm')) usageTracker.recordRetry('llm');
+      else if (errType.includes('tts')) usageTracker.recordRetry('tts');
+    });
+    // Backward-compatible hook for lightweight unit-test doubles:
     session.on('user_speech_started', evt => {
       void interruptActiveSpeech(evt?.atMs ?? nowMs());
     });
   }
 
-  const agent = verificationAgent(voiceMod, toolFn, dialogue, speak, {
+  const baseAgent = verificationAgent(voiceMod, toolFn, dialogue, speak, {
     classifyTimeoutMs,
     fastPath: env.CALLING_FAST_PATH_ENABLED !== 'false',
     onClassifyArm: timer => {
@@ -282,9 +648,25 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     },
   });
 
+  const origOnUserTurn = baseAgent.onUserTurnCompleted.bind(baseAgent);
+  baseAgent.onUserTurnCompleted = async (chatCtx, message) => {
+    if (activeSpeech && activeSpeech.interruptible && !activeSpeech.done) {
+      await interruptActiveSpeech(nowMs());
+    }
+    if (message && message.speechEndedAtMs === undefined && lastSpeechEndedAtMs !== null) {
+      message.speechEndedAtMs = lastSpeechEndedAtMs;
+      lastSpeechEndedAtMs = null;
+    }
+    try {
+      return await origOnUserTurn(chatCtx, message);
+    } finally {
+      void publishLabState('TURN_PROCESSED');
+    }
+  };
+
   try {
     await session.start({
-      agent,
+      agent: baseAgent,
       room: jobCtx.room,
       record: false,
       inputOptions: { participantIdentity: ctx.providerCallId, textEnabled: false },
@@ -301,10 +683,16 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   }, sessionDeadlineMs);
 
   await dialogue.ask(speak);
+  await publishLabState('GREETING_PLAYED');
+
   return {
     dialogue,
-    agent,
+    agent: baseAgent,
     session,
+    sttInstance,
+    llmInstance,
+    ttsInstance,
+    usageTracker,
     interruptActiveSpeech,
     completion: completionPromise,
   };
@@ -316,34 +704,64 @@ export async function createLiveKitAgentDefinition(loadModules = null) {
     : await Promise.all([
       import('@livekit/agents'),
       import('@livekit/agents-plugin-silero'),
-      import('@livekit/agents-plugin-livekit'),
+      process.env.CALLING_SEMANTIC_TURN_DETECTOR === 'true'
+        ? import('@livekit/agents-plugin-livekit')
+        : Promise.resolve(null),
       import('@livekit/agents-plugin-sarvam'),
       import('@livekit/agents-plugin-elevenlabs'),
       import('@livekit/agents-plugin-openai'),
     ]);
-  const { cli, defineAgent, llm, ServerOptions, voice } = agentsMod;
+  const { cli, defineAgent, llm, ServerOptions, stt, voice } = agentsMod;
   const definition = defineAgent({
     prewarm: async proc => {
-      proc.userData.vad = await silero.VAD.load({ sampleRate: 8000, minSilenceDuration: 400 });
+      proc.userData.vad = await silero.VAD.load({
+        sampleRate: 8000,
+        minSilenceDuration: 0.35,
+        activationThreshold: 0.55,
+      });
     },
     entry: async jobCtx => {
-      await runWorkerEntry(jobCtx, {
+      const started = await runWorkerEntry(jobCtx, {
         voice,
         tool: llm.tool,
+        sttMod: stt,
         plugins: { silero, livekit, sarvam, elevenlabs, openai },
       });
+      await started.completion;
     },
   });
   return { cli, definition, ServerOptions };
 }
 
+// Default export required by `@livekit/agents` child JobProcExecutor (`job_proc_lazy_main.js`)
+const defaultExportDefinition = await (async () => {
+  try {
+    const { definition } = await createLiveKitAgentDefinition();
+    return definition;
+  } catch {
+    return null;
+  }
+})();
+
+export default defaultExportDefinition;
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const lockPath = process.env.VOICE_WORKER_PID_LOCK || resolve(__dirname, '../.data/livekit-worker.pid');
+  const releaseLock = acquireWorkerProcessLock(lockPath);
+  const cleanupLock = () => releaseLock();
+  process.once('exit', cleanupLock);
+  process.once('SIGINT', () => { cleanupLock(); process.exit(0); });
+  process.once('SIGTERM', () => { cleanupLock(); process.exit(0); });
+
   const { cli, ServerOptions } = await createLiveKitAgentDefinition();
   cli.runApp(
     new ServerOptions({
       agent: fileURLToPath(import.meta.url),
       agentName: process.env.LIVEKIT_AGENT_NAME || 'northstar-cod-agent',
       host: process.env.LIVEKIT_AGENT_HTTP_HOST || '127.0.0.1',
+      numIdleProcesses: Number(process.env.LIVEKIT_WORKER_IDLE_PROCS ?? 1),
+      initializeProcessTimeout: 30_000,
     }),
   );
 }

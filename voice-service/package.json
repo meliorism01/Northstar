@@ -7,16 +7,20 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "worker": "node src/livekit-worker.js start"
+    "worker": "node src/livekit-worker.js start",
+    "worker:dev": "node src/livekit-worker.js dev",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@livekit/agents": "^1.2.6",
+    "@livekit/agents": "1.2.6",
     "@livekit/agents-plugin-elevenlabs": "1.2.6",
-    "@livekit/agents-plugin-livekit": "^1.2.6",
-    "@livekit/agents-plugin-openai": "^1.2.6",
-    "@livekit/agents-plugin-sarvam": "^1.2.6",
-    "@livekit/agents-plugin-silero": "^1.2.6",
-    "livekit-server-sdk": "2.15.1"
+    "@livekit/agents-plugin-livekit": "1.2.6",
+    "@livekit/agents-plugin-openai": "1.2.6",
+    "@livekit/agents-plugin-sarvam": "1.2.6",
+    "@livekit/agents-plugin-silero": "1.2.6",
+    "@livekit/rtc-node": "0.13.25",
+    "livekit-server-sdk": "2.15.1",
+    "zod": "3.25.76"
   },
   "license": "MIT"
 }

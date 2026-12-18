@@ -21,6 +21,7 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom', 'zustand'],
           'vendor-charts': ['recharts'],
+          'vendor-livekit': ['livekit-client'],
           'vendor-motion': ['framer-motion'],
           'vendor-icons': ['lucide-react'],
         },

@@ -118,13 +118,15 @@ function mapOutcomeToActionType(outcome, args = {}) {
 }
 
 export function dispatchMetadata(body, roomName, providerCallId, secret) {
-  const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount } = body;
+  const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount, labSession } = body;
   const acct = typeof providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(providerAccount.trim())
     ? providerAccount.trim()
     : undefined;
+  const isLab = labSession === true && typeof roomName === 'string' && roomName.startsWith('voice-lab-');
   const context = JSON.stringify({
     callSessionId, callAttemptId, orderId, merchantId, lang, providerCallId, roomName,
     ...(acct ? { providerAccount: acct } : {}),
+    ...(isLab ? { labSession: true } : {}),
   });
   const ts = Math.floor(Date.now() / 1000);
   return JSON.stringify({ context, ts, signature: signPayload(secret, ts, 'dispatch:' + context) });
@@ -140,8 +142,10 @@ export function readDispatch(metadata, room, secret, expectedAccount = process.e
     : undefined;
   const validCtxAcct = ctx.providerAccount === undefined ||
     (typeof ctx.providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(ctx.providerAccount));
+  const validLabFlag = ctx.labSession === undefined ||
+    (ctx.labSession === true && typeof room === 'string' && room.startsWith('voice-lab-'));
   if (!room || ctx.roomName !== room || !ctx.providerCallId || !ctx.callSessionId || !ctx.callAttemptId ||
-      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(PROMPTS, ctx.lang) || !validCtxAcct ||
+      !ctx.orderId || !ctx.merchantId || !Object.hasOwn(PROMPTS, ctx.lang) || !validCtxAcct || !validLabFlag ||
       (expectedAcct !== undefined && ctx.providerAccount !== expectedAcct)) {
     throw new Error('Invalid call binding');
   }
@@ -308,6 +312,27 @@ export function closing(result, lang, actionType = null) {
   return en ? 'I cannot verify the result. Thank you.' : 'मैं नतीजा सत्यापित नहीं कर सकती। धन्यवाद।';
 }
 
+export const STATIC_ALLOWED_PROMPT_TEXTS = Object.freeze((() => {
+  const set = new Set();
+  for (const lang of ['en-IN', 'hi-IN']) {
+    const p = PROMPTS[lang];
+    for (const key of [
+      'greeting', 'clarifyIdentity', 'preVerifyCallerInfo', 'genericCodConfirm',
+      'deliveryPolicyAnswer', 'paymentPolicyAnswer', 'genericItemAnswer',
+      'clarifyIntent', 'clarifyNegatedCancel', 'clarifyConditional',
+    ]) {
+      set.add(p[key]);
+    }
+    for (const res of ['APPLIED', 'CLARIFICATION', 'REVIEW', 'REJECTED', 'UNKNOWN']) {
+      for (const act of [null, ActionType.CALLBACK_REQUEST, ActionType.ADDRESS_CHANGE_REQUEST, ActionType.OPT_OUT]) {
+        const text = closing(res, lang, act);
+        if (text) set.add(text);
+      }
+    }
+  }
+  return set;
+})());
+
 /**
  * Stateful, session-isolated dialogue engine.
  * The model never supplies evidence, identifiers, URLs, or words for playback.
@@ -332,6 +357,27 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
   let turnEpoch = 0;
   let queuedPrompt = { kind: 'GREETING_IDENTITY', reason: 'INITIAL_GREETING' };
   let pendingFastPath = null;
+  let activeAgentSpeech = null;
+
+  function commitAgentTurn(kind, text, lang) {
+    append('AGENT', text, lang);
+    sessionCtx.previousAgentQuestion = {
+      kind,
+      text,
+      language: lang,
+      turnIndex: turns.length - 1,
+    };
+    if (sessionCtx.state === ConversationState.GREETING_DISCLOSURE ||
+        (sessionCtx.state === ConversationState.CUSTOMER_QUESTION && kind === 'PRE_VERIFY_CALLER_INFO')) {
+      transitionState(sessionCtx, ConversationState.RECIPIENT_VERIFICATION, 'AWAIT_RECIPIENT_IDENTITY', nowMs);
+      sessionCtx.currentObjective = DialogueObjective.VERIFY_RECIPIENT;
+    } else if (sessionCtx.state === ConversationState.ORDER_VERIFICATION ||
+               sessionCtx.state === ConversationState.CUSTOMER_QUESTION) {
+      transitionState(sessionCtx, ConversationState.AWAITING_DECISION, 'AWAIT_COD_DECISION', nowMs);
+      sessionCtx.currentObjective = DialogueObjective.CONFIRM_COD_ORDER;
+    }
+    listening = true;
+  }
 
   function activePromptLang() {
     return turns.length === 0 ? sessionCtx.initialLanguage : sessionCtx.languagePreference;
@@ -497,7 +543,13 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
             sessionCtx.identityRetries++;
             const retryLang = activePromptLang();
             const retryText = resolvePromptText('CLARIFY_IDENTITY', retryLang);
-            const completed = await speak(retryText, { kind: 'CLARIFY_IDENTITY', interruptible: true, turnEpoch });
+            const completed = await speak(retryText, {
+              kind: 'CLARIFY_IDENTITY',
+              cacheKind: 'CLARIFY_IDENTITY',
+              lang: retryLang,
+              interruptible: true,
+              turnEpoch,
+            });
             if (completed === false || reqEpoch !== turnEpoch || isTerminalState(sessionCtx.state) ||
                 sessionCtx.state === ConversationState.CLOSING) {
               return false;
@@ -520,42 +572,40 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
 
       const lang = activePromptLang();
       const text = resolvePromptText(promptSpec.kind, lang);
+      const cacheKind = promptSpec.kind === 'CONFIRM_COD'
+        ? (sessionCtx.authorizedOrderContext ? 'CONFIRM_COD_GROUNDED' : 'CONFIRM_COD_GENERIC')
+        : promptSpec.kind === 'ANSWER_ORDER_DETAIL'
+          ? (sessionCtx.authorizedOrderContext ? 'ANSWER_ORDER_DETAIL_GROUNDED' : 'ANSWER_ORDER_DETAIL_GENERIC')
+          : promptSpec.kind;
       const speakEpoch = turnEpoch;
       const interruptible = promptSpec.kind !== 'GREETING_IDENTITY';
+      const currentSpeechSpec = interruptible
+        ? { kind: promptSpec.kind, text, lang, committed: false }
+        : null;
+      activeAgentSpeech = currentSpeechSpec;
       sessionCtx.interruptionState.agentSpeaking = true;
       sessionCtx.interruptionState.interrupted = false;
 
       let playoutCompleted = true;
       try {
-        const res = await speak(text, { kind: promptSpec.kind, interruptible, turnEpoch: speakEpoch });
+        const res = await speak(text, { kind: promptSpec.kind, cacheKind, lang, interruptible, turnEpoch: speakEpoch });
         if (res === false) playoutCompleted = false;
       } finally {
         sessionCtx.interruptionState.agentSpeaking = false;
+        if (activeAgentSpeech === currentSpeechSpec) {
+          activeAgentSpeech = null;
+        }
       }
 
+      if (currentSpeechSpec?.committed) {
+        return false;
+      }
       if (!playoutCompleted || speakEpoch !== turnEpoch ||
           isTerminalState(sessionCtx.state) || sessionCtx.state === ConversationState.CLOSING) {
         return false;
       }
 
-      append('AGENT', text, lang);
-      sessionCtx.previousAgentQuestion = {
-        kind: promptSpec.kind,
-        text,
-        language: lang,
-        turnIndex: turns.length - 1,
-      };
-
-      if (sessionCtx.state === ConversationState.GREETING_DISCLOSURE ||
-          (sessionCtx.state === ConversationState.CUSTOMER_QUESTION && promptSpec.kind === 'PRE_VERIFY_CALLER_INFO')) {
-        transitionState(sessionCtx, ConversationState.RECIPIENT_VERIFICATION, 'AWAIT_RECIPIENT_IDENTITY', nowMs);
-        sessionCtx.currentObjective = DialogueObjective.VERIFY_RECIPIENT;
-      } else if (sessionCtx.state === ConversationState.ORDER_VERIFICATION ||
-                 sessionCtx.state === ConversationState.CUSTOMER_QUESTION) {
-        transitionState(sessionCtx, ConversationState.AWAITING_DECISION, 'AWAIT_COD_DECISION', nowMs);
-        sessionCtx.currentObjective = DialogueObjective.CONFIRM_COD_ORDER;
-      }
-      listening = true;
+      commitAgentTurn(promptSpec.kind, text, lang);
       return true;
     },
 
@@ -655,7 +705,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
           return 'CLASSIFY';
         }
         if (!sessionCtx.priorOpposingClaim && sessionCtx.identityRetries < maxIdentityRetries &&
-            turns.length + 2 < maxTotalTurns) {
+            turns.length + 4 <= maxTotalTurns) {
           sessionCtx.counters.fastPathDecisions++;
           sessionCtx.identityRetries++;
           if (preliminary.label === IntentLabel.CALLER_IDENTITY_QUESTION) {
@@ -674,7 +724,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       // Post-verification customer questions -> answer concisely from authorized context & resume COD objective
       if ([IntentLabel.DELIVERY_QUESTION, IntentLabel.ORDER_DETAIL_QUESTION, IntentLabel.PAYMENT_MODE_QUESTION]
         .includes(preliminary.label)) {
-        if (sessionCtx.questionsAnswered < maxQuestions && turns.length + 2 < maxTotalTurns) {
+        if (sessionCtx.questionsAnswered < maxQuestions && turns.length + 2 <= maxTotalTurns) {
           sessionCtx.counters.fastPathDecisions++;
           sessionCtx.questionsAnswered++;
           transitionState(sessionCtx, ConversationState.CUSTOMER_QUESTION, preliminary.label, nowMs);
@@ -698,7 +748,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         IntentLabel.CONDITIONAL_CONFIRMATION,
         IntentLabel.NEGATED_CONFIRMATION,
       ].includes(preliminary.label)) {
-        if (sessionCtx.clarificationAttempts < maxClarifications && turns.length + 2 < maxTotalTurns) {
+        if (sessionCtx.clarificationAttempts < maxClarifications && turns.length + 2 <= maxTotalTurns) {
           sessionCtx.counters.fastPathDecisions++;
           sessionCtx.clarificationAttempts++;
           transitionState(sessionCtx, ConversationState.CLARIFICATION, preliminary.label, nowMs);
@@ -748,10 +798,16 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         stoppedAtMs,
       });
       sessionCtx.interruptionState.lastStopLatencyMs = stopMs;
-      // Re-arm listening if an agent turn had already been spoken earlier so user barge-in is accepted cleanly
-      if (!isTerminalState(sessionCtx.state) && sessionCtx.state !== ConversationState.CLOSING &&
-          turns.length > 0 && turns[turns.length - 1].role === 'AGENT') {
-        listening = true;
+      // If an interruptible agent prompt was mid-playback when the caller barged in, record the started
+      // agent turn and arm listening immediately so the caller's barge-in utterance pairs cleanly.
+      if (!isTerminalState(sessionCtx.state) && sessionCtx.state !== ConversationState.CLOSING) {
+        if (activeAgentSpeech && !activeAgentSpeech.committed &&
+            turns.length > 0 && turns[turns.length - 1].role === 'CUSTOMER') {
+          activeAgentSpeech.committed = true;
+          commitAgentTurn(activeAgentSpeech.kind, activeAgentSpeech.text, activeAgentSpeech.lang);
+        } else if (turns.length > 0 && turns[turns.length - 1].role === 'AGENT') {
+          listening = true;
+        }
       }
       return stopMs;
     },
@@ -781,6 +837,11 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
 
     snapshot() {
       return snapshotContext(sessionCtx);
+    },
+
+    labTranscriptTurns() {
+      if (ctx.labSession !== true) return null;
+      return Object.freeze(turns.map(t => Object.freeze({ ...t })));
     },
 
     telemetryReport() {

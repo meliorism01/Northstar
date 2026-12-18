@@ -1,6 +1,7 @@
 # Frontend & voice-service dependencies & build artifacts
 node_modules/
 voice-service/node_modules/
+voice-service/.data/
 dist/
 
 # Environment & secrets (never commit real credentials)

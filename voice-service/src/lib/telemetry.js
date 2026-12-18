@@ -1,6 +1,7 @@
 /**
  * Correlated monotonic performance instrumentation for NORTHSTAR voice conversations.
- * Uses performance.now() and emits zero customer PII.
+ * Uses performance.now() on the worker clock domain, correlates browser WebRTC playback
+ * observations via monotonic epoch offset, and emits zero customer PII.
  */
 
 export function percentile(values, p) {
@@ -11,20 +12,31 @@ export function percentile(values, p) {
   return Number(sorted[idx].toFixed(3));
 }
 
-export function createSessionTelemetry(binding, nowMs = () => performance.now()) {
+export function createSessionTelemetry(binding, nowMs = () => performance.now(), options = {}) {
   const sessionStartedAtMs = nowMs();
+  const epochOriginMs = Date.now() - sessionStartedAtMs;
+  const measurementScope = options.measurementScope || 'OFFLINE_DETERMINISTIC_HARNESS';
   const turns = [];
   const speechSpans = [];
   const interruptions = [];
   const backendCalls = [];
+  const browserFrames = [];
   let activeTurn = null;
   let cleanupSpan = null;
+  let staticPhraseCacheHits = 0;
+
+  function toEpochMs(workerMonoMs) {
+    return typeof workerMonoMs === 'number' && Number.isFinite(workerMonoMs)
+      ? Math.round((epochOriginMs + workerMonoMs) * 1000) / 1000
+      : null;
+  }
 
   function ensureTurn(turnEpoch) {
     if (!activeTurn || activeTurn.turnEpoch !== turnEpoch) {
       activeTurn = {
         turnEpoch,
         speechEndedAtMs: null,
+        speechEndedEpochMs: null,
         finalSttAtMs: null,
         intentClassifiedAtMs: null,
         intentSource: null,
@@ -36,6 +48,8 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
         workerPlayoutStartedAtMs: null,
         workerPlayoutCompletedAtMs: null,
         browserFirstFrameAtMs: null,
+        browserFirstReceivedEpochMs: null,
+        browserPlaybackProgressedEpochMs: null,
         browserPlaybackMode: 'UNMEASURED_OFFLINE',
       };
       turns.push(activeTurn);
@@ -45,11 +59,16 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
 
   return {
     markCustomerSpeechEnded(turnEpoch, atMs = nowMs()) {
-      ensureTurn(turnEpoch).speechEndedAtMs = atMs;
+      const t = ensureTurn(turnEpoch);
+      t.speechEndedAtMs = atMs;
+      t.speechEndedEpochMs = toEpochMs(atMs);
     },
     markFinalStt(turnEpoch, atMs = nowMs()) {
       const t = ensureTurn(turnEpoch);
-      if (t.speechEndedAtMs === null) t.speechEndedAtMs = atMs;
+      if (t.speechEndedAtMs === null) {
+        t.speechEndedAtMs = atMs;
+        t.speechEndedEpochMs = toEpochMs(atMs);
+      }
       t.finalSttAtMs = atMs;
     },
     markIntentClassified(turnEpoch, { source, label }, atMs = nowMs()) {
@@ -65,6 +84,34 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
       const t = ensureTurn(turnEpoch);
       if (t.llmFirstChunkAtMs === null) t.llmFirstChunkAtMs = atMs;
     },
+    markStaticPhraseCacheHit() {
+      staticPhraseCacheHits++;
+    },
+    recordBrowserWebRtcAudio({
+      speechId = null,
+      turnEpoch = null,
+      firstReceivedEpochMs = null,
+      playbackProgressedEpochMs = null,
+      packetsReceived = null,
+      bytesReceived = null,
+      audioEnergy = null,
+    } = {}) {
+      browserFrames.push(Object.freeze({
+        speechId,
+        turnEpoch,
+        firstReceivedEpochMs,
+        playbackProgressedEpochMs,
+        packetsReceived,
+        bytesReceived,
+        audioEnergy,
+      }));
+      const target = turnEpoch !== null ? turns.find(item => item.turnEpoch === turnEpoch) : activeTurn;
+      if (target && typeof firstReceivedEpochMs === 'number' && Number.isFinite(firstReceivedEpochMs)) {
+        target.browserFirstReceivedEpochMs = firstReceivedEpochMs;
+        target.browserPlaybackProgressedEpochMs = playbackProgressedEpochMs;
+        target.browserPlaybackMode = 'REAL_WEBRTC_BROWSER_RECEIVER';
+      }
+    },
     recordSpeechPlayout({
       speechId,
       turnEpoch = null,
@@ -74,6 +121,7 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
       playoutStartedAtMs,
       playoutCompletedAtMs,
       interrupted = false,
+      cachedStaticPhrase = false,
       browserFirstFrameAtMs = null,
       browserPlaybackMode = 'UNMEASURED_OFFLINE',
     }) {
@@ -81,12 +129,14 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
         speechId,
         turnEpoch,
         kind,
+        cachedStaticPhrase,
         ttsRequestToFirstFrameMs: firstAudioFrameAtMs !== null && ttsRequestedAtMs !== null
           ? Math.max(0, Number((firstAudioFrameAtMs - ttsRequestedAtMs).toFixed(3)))
           : null,
         workerPlayoutDurationMs: playoutCompletedAtMs !== null && playoutStartedAtMs !== null
           ? Math.max(0, Number((playoutCompletedAtMs - playoutStartedAtMs).toFixed(3)))
           : null,
+        playoutStartedEpochMs: toEpochMs(playoutStartedAtMs),
         interrupted,
         browserPlaybackMode,
       }));
@@ -125,6 +175,7 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
       const llmFirstChunkLatencies = [];
       const audibleResponseLatencies = [];
       const browserAudibleLatencies = [];
+      let detectedBrowserMode = 'UNMEASURED_OFFLINE';
       let fastPathCount = 0;
       let llmCount = 0;
 
@@ -145,8 +196,14 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
         if (t.speechEndedAtMs !== null && t.ttsFirstFrameAtMs !== null) {
           audibleResponseLatencies.push(Math.max(0, t.ttsFirstFrameAtMs - t.speechEndedAtMs));
         }
-        if (t.speechEndedAtMs !== null && t.browserFirstFrameAtMs !== null) {
+        if (t.speechEndedEpochMs !== null && t.browserFirstReceivedEpochMs !== null) {
+          browserAudibleLatencies.push(Math.max(0, t.browserFirstReceivedEpochMs - t.speechEndedEpochMs));
+          detectedBrowserMode = 'REAL_WEBRTC_BROWSER_RECEIVER';
+        } else if (t.speechEndedAtMs !== null && t.browserFirstFrameAtMs !== null) {
           browserAudibleLatencies.push(Math.max(0, t.browserFirstFrameAtMs - t.speechEndedAtMs));
+          if (detectedBrowserMode === 'UNMEASURED_OFFLINE') {
+            detectedBrowserMode = t.browserPlaybackMode || 'SIMULATED_BROWSER_SINK';
+          }
         }
       }
 
@@ -163,7 +220,7 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
       const totalClassified = fastPathCount + llmCount;
 
       return Object.freeze({
-        measurementScope: 'OFFLINE_DETERMINISTIC_HARNESS',
+        measurementScope,
         correlation: Object.freeze({
           merchantId: binding.merchantId,
           orderId: binding.orderId,
@@ -174,6 +231,7 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
         turnCount: turns.length,
         fastPathCount,
         llmInvocationCount: llmCount,
+        staticPhraseCacheHits,
         fastPathHitRate: totalClassified > 0 ? Number((fastPathCount / totalClassified).toFixed(4)) : 1,
         sttFinalLatencyMs: Object.freeze({
           p50: percentile(sttLatencies, 50),
@@ -196,7 +254,8 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now())
           p95: percentile(audibleResponseLatencies, 95),
         }),
         browserPlaybackLatencyMs: Object.freeze({
-          mode: browserAudibleLatencies.length > 0 ? 'SIMULATED_BROWSER_SINK' : 'UNMEASURED_OFFLINE',
+          mode: detectedBrowserMode,
+          observations: browserFrames.length,
           p50: percentile(browserAudibleLatencies, 50),
           p95: percentile(browserAudibleLatencies, 95),
         }),

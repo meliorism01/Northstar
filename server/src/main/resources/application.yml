@@ -88,6 +88,9 @@ ordexa:
     dispatch-mode: ${CALLING_DISPATCH_MODE:DRY_RUN}
     evidence-secret: ${CALLING_EVIDENCE_SECRET:}
     simulator-enabled: ${CALLING_SIMULATOR_ENABLED:false}
+    voice-lab:
+      enabled: ${CALLING_VOICE_LAB_ENABLED:false}
+      session-ttl-seconds: ${CALLING_VOICE_LAB_TTL_SECONDS:120}
     voice-service-url: ${CALLING_VOICE_SERVICE_URL:http://127.0.0.1:3104}
     webhook-secret: ${CALLING_WEBHOOK_SECRET:northstar-dev-calling-webhook-signing-secret-min-32b}
     scheduler-enabled: ${CALLING_SCHEDULER_ENABLED:true}

@@ -12,6 +12,7 @@ import com.ordexa.calling.dto.OutcomeProposal;
 import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest;
 import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextResponse;
 import com.ordexa.calling.integration.WebhookSignatureVerifier;
+import com.ordexa.calling.lab.VoiceLabService;
 import com.ordexa.calling.service.CallingWorkflowService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
@@ -24,8 +25,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -51,6 +54,7 @@ public class CallingWebhookController {
     private final Validator validator;
     private final Clock clock;
     private final String evidenceSecret;
+    private final VoiceLabService voiceLabService;
 
     public CallingWebhookController(
             WebhookSignatureVerifier signatureVerifier,
@@ -59,7 +63,21 @@ public class CallingWebhookController {
             Validator validator,
             Clock clock,
             CallingProperties settings,
-            @Value("${ordexa.calling.evidence-secret:}") String evidenceSecret) {
+            String evidenceSecret) {
+        this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret, Optional.empty());
+    }
+
+    @Autowired
+    public CallingWebhookController(
+            WebhookSignatureVerifier signatureVerifier,
+            CallingWorkflowService callingService,
+            ObjectMapper objectMapper,
+            Validator validator,
+            Clock clock,
+            CallingProperties settings,
+            @Value("${ordexa.calling.evidence-secret:}") String evidenceSecret,
+            Optional<VoiceLabService> voiceLabService) {
+        this.voiceLabService = voiceLabService.orElse(null);
         String webhookSecret = settings.webhookSecret();
         this.evidenceSecret = evidenceSecret != null && !evidenceSecret.isBlank()
                 && evidenceSecret.length() >= 32 && !evidenceSecret.startsWith("northstar-dev-")
@@ -122,8 +140,10 @@ public class CallingWebhookController {
         boolean attested = evidenceSecret != null && evidenceSignature != null && MessageDigest.isEqual(
                 WebhookSignatureVerifier.computeSignatureWithSecret(evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody)
                         .getBytes(StandardCharsets.UTF_8), evidenceSignature.getBytes(StandardCharsets.UTF_8));
-        OutcomeDecision result = callingService.processProviderWebhook(
-                payload, attested, signatureVerifier.computeSignature(0, (attested ? "attested:" : "unattested:") + rawBody));
+        String fingerprint = signatureVerifier.computeSignature(0, (attested ? "attested:" : "unattested:") + rawBody);
+        OutcomeDecision result = (voiceLabService != null && voiceLabService.isLabRoom(payload.roomName()))
+                ? voiceLabService.handleLabOutcomeProposal(payload, attested, fingerprint)
+                : callingService.processProviderWebhook(payload, attested, fingerprint);
         if (result != null && result.decision() == OutcomeDecision.Category.PENDING_DISPATCH) {
             return ResponseEntity.accepted().body(ApiResponse.success("Retry identical event", result, clock));
         }
@@ -168,7 +188,9 @@ public class CallingWebhookController {
                 WebhookSignatureVerifier.computeSignatureWithSecret(
                         evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody).getBytes(StandardCharsets.UTF_8),
                 evidenceSignature.getBytes(StandardCharsets.UTF_8));
-        RecipientContextResponse response = callingService.verifyRecipientAndLoadOrderContext(payload, attested);
+        RecipientContextResponse response = (voiceLabService != null && voiceLabService.isLabRoom(payload.roomName()))
+                ? voiceLabService.handleLabRecipientContext(payload, attested)
+                : callingService.verifyRecipientAndLoadOrderContext(payload, attested);
         return ResponseEntity.ok(ApiResponse.success("Recipient verification evaluated", response, clock));
     }
 }

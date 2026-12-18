@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { normalizePhone, isIndianMobile } from './lib/phone.js';
 import { isDnd } from './lib/dnd.js';
 import { signPayload, verifySignature } from './lib/signature.js';
+import { createVoiceLabGatewayHandler } from './lib/voice-lab-gateway.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROFILE = JSON.parse(
@@ -114,7 +115,15 @@ export function liveKitProvider(secret, env = process.env, sdk = () => import('l
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
-export function createGateway({ mode, secret, account, ledgerPath, provider = liveKitProvider(secret) }) {
+export function createGateway({
+  mode,
+  secret,
+  account,
+  ledgerPath,
+  provider = liveKitProvider(secret),
+  env = process.env,
+  voiceLabSdk,
+}) {
   if (!['DRY_RUN', 'LIVE'].includes(mode) || typeof account !== 'string' ||
       !/^[a-z0-9][a-z0-9_-]{1,31}$/.test(account) ||
       typeof ledgerPath !== 'string' || !ledgerPath || ledgerPath === ':memory:' || !secret ||
@@ -122,6 +131,11 @@ export function createGateway({ mode, secret, account, ledgerPath, provider = li
     throw new Error('Invalid gateway configuration');
   }
   const ledger = openLedger(ledgerPath, account, mode, secret);
+  const voiceLab = createVoiceLabGatewayHandler({
+    secret,
+    env,
+    ...(voiceLabSdk ? { sdk: voiceLabSdk } : {}),
+  });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -141,6 +155,26 @@ export function createGateway({ mode, secret, account, ledgerPath, provider = li
 
       if (req.method === 'GET' && url.pathname === '/v1/profiles') {
         return sendJson(res, 200, { ok: true, profiles: [PROFILE] });
+      }
+
+      if (url.pathname.startsWith('/v1/dev/voice-lab/')) {
+        if (!voiceLab.enabled) {
+          return sendJson(res, 404, { ok: false, error: 'Not found' });
+        }
+        const raw = req.method === 'GET' ? '' : await readBody(req);
+        const ts = req.headers['x-northstar-timestamp'];
+        const signature = req.headers['x-northstar-signature'];
+        const signedInput = req.method + ':' + url.pathname + ':' + raw;
+        if (!verifySignature(secret, ts, signature, signedInput)) {
+          return sendJson(res, 401, { error: 'UNAUTHORIZED' });
+        }
+        const parsed = raw ? JSON.parse(raw) : null;
+        const handled = await voiceLab.handle(req.method, url.pathname, parsed);
+        if (!handled) {
+          return sendJson(res, 404, { ok: false, error: 'Not found' });
+        }
+        const [labStatus, labBody] = handled;
+        return sendJson(res, labStatus, labBody);
       }
 
       const lookup = url.pathname === '/v1/calls/status';
@@ -188,7 +222,10 @@ export function createGateway({ mode, secret, account, ledgerPath, provider = li
       return sendJson(res, 500, { ok: false, error: 'Request failed' });
     }
   });
-  server.once('close', ledger.close);
+  server.once('close', () => {
+    ledger.close();
+    voiceLab.close();
+  });
   return server;
 }
 

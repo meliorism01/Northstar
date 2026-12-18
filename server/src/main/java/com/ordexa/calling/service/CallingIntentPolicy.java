@@ -167,8 +167,12 @@ public class CallingIntentPolicy {
             return new RecipientCheck(false, RECIPIENT_UNVERIFIED, -1);
         }
         String lowerRef = cleanRef.toLowerCase(Locale.ROOT);
+        String refSkeleton = SpokenReferenceNormalizer.canonicalSkeleton(cleanRef);
+        boolean checkSkeletonLeak = refSkeleton.length() >= 6 && SpokenReferenceNormalizer.hasDigit(refSkeleton);
         for (int i = 0; i < turns.size(); i += 2) {
-            if (turns.get(i).text().toLowerCase(Locale.ROOT).contains(lowerRef)) {
+            String agentText = turns.get(i).text();
+            if (agentText.toLowerCase(Locale.ROOT).contains(lowerRef)
+                    || (checkSkeletonLeak && SpokenReferenceNormalizer.canonicalSkeleton(agentText).contains(refSkeleton))) {
                 return new RecipientCheck(false, RECIPIENT_UNVERIFIED, -1);
             }
         }
@@ -312,17 +316,11 @@ public class CallingIntentPolicy {
         int nameIdx = Collections.indexOfSubList(uTokens, nameTokens);
         if (nameIdx < 0) return false;
         int afterName = nameIdx + nameTokens.size();
-        String refToken = cleanRef.toLowerCase(Locale.ROOT);
-        int refIdx = -1;
-        for (int i = afterName; i < uTokens.size(); i++) {
-            if (uTokens.get(i).equals(refToken)) {
-                refIdx = i;
-                break;
-            }
-        }
-        if (refIdx < 0) return false;
+        SpokenReferenceNormalizer.SpanMatch refMatch =
+                SpokenReferenceNormalizer.matchTargetReference(uTokens, afterName, cleanRef, IDENTITY_FRAMING_TOKENS);
+        if (refMatch == null) return false;
         for (int i = 0; i < uTokens.size(); i++) {
-            if ((i >= nameIdx && i < afterName) || i == refIdx) continue;
+            if ((i >= nameIdx && i < afterName) || (i >= refMatch.startIndex() && i < refMatch.endIndex())) continue;
             if (!IDENTITY_FRAMING_TOKENS.contains(uTokens.get(i))) return false;
         }
         return true;
@@ -330,7 +328,7 @@ public class CallingIntentPolicy {
 
     private static List<String> tokenize(String raw) {
         List<String> out = new ArrayList<>();
-        for (String part : raw.strip().split("\\s+")) {
+        for (String part : SpokenReferenceNormalizer.replaceDevanagariDigits(raw).strip().split("\\s+")) {
             String cleaned = TOKEN_PUNCT.matcher(part).replaceAll("").toLowerCase(Locale.ROOT);
             if (!cleaned.isEmpty()) out.add(cleaned);
         }

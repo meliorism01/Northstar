@@ -9,6 +9,7 @@
  * Spring Boot's CallingIntentPolicy remains the sole authoritative safety gate.
  */
 import { ConversationState } from './dialogue-state.js';
+import { hasPlausibleSpokenRecipientIdentity } from './spoken-reference.js';
 
 export const ActionType = Object.freeze({
   COD_CONFIRMATION: 'COD_CONFIRMATION',
@@ -170,29 +171,7 @@ export function detectLanguagePreference(raw, currentLang = 'hi-IN') {
 }
 
 export function isPlausibleRecipientIdentity(raw) {
-  if (typeof raw !== 'string' || !raw.trim() || raw.includes('?')) return false;
-  if (/\b(not|no|nahi|nahin|mat|wrong|galat|refuse|cancel)\b|नहीं|मत|गलत|कैंसिल|रद्द/iu.test(raw)) {
-    return false;
-  }
-  const tokens = raw.trim().split(/\s+/)
-    .map(t => t.replace(/^[,.;:!।"'()[\]]+|[,.;:!।"'()[\]]+$/gu, ''))
-    .filter(Boolean);
-  if (tokens.length < 2) return false;
-  const refIndices = [];
-  tokens.forEach((t, idx) => {
-    if (idx > 0 && /^[a-z0-9-]{6,64}$/iu.test(t) && /\d/.test(t)) {
-      refIndices.push(idx);
-    }
-  });
-  if (refIndices.length !== 1) return false;
-  const refIdx = refIndices[0];
-  // Ensure no smuggled intent verbs follow the order reference (e.g. "Test Buyer REF-1001 confirm my order")
-  for (let i = refIdx + 1; i < tokens.length; i++) {
-    if (!IDENTITY_FRAMING.has(tokens[i].toLowerCase())) {
-      return false;
-    }
-  }
-  return true;
+  return hasPlausibleSpokenRecipientIdentity(raw);
 }
 
 export function isOpposingClaim(raw) {
