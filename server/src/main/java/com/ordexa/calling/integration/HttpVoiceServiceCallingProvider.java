@@ -64,28 +64,12 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
             bodyMap.put("profile", "northstar-cod-verify");
             bodyMap.put("idempotencyKey", command.idempotencyKey());
             bodyMap.put("merchantId", command.merchantId().toString());
-            bodyMap.put("merchantName", command.merchantName());
             bodyMap.put("callSessionId", command.callSessionId().toString());
             bodyMap.put("callAttemptId", command.callAttemptId().toString());
             bodyMap.put("attemptNumber", command.attemptNumber());
             bodyMap.put("orderId", command.orderId().toString());
-            bodyMap.put("orderNumber", command.orderNumber());
-            bodyMap.put("customerId", command.customerId().toString());
             bodyMap.put("phone", command.phoneNumber());
             bodyMap.put("lang", command.language());
-            bodyMap.put("callbackWebhookUrl", command.callbackWebhookUrl());
-
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("customer_name", command.customerName());
-            payload.put("order_number", command.orderNumber());
-            payload.put("product_name", command.productSummary());
-            payload.put("quantity", command.totalUnitCount());
-            payload.put("total_amount", command.totalAmount().toPlainString());
-            payload.put("currency", command.currency());
-            payload.put("shipping_address", command.shippingAddress());
-            payload.put("store_name", command.merchantName());
-            bodyMap.put("payload", payload);
-
             String jsonBody = objectMapper.writeValueAsString(bodyMap);
             long ts = Instant.now(clock).getEpochSecond();
             String signature = signatureVerifier.computeSignature(ts, jsonBody);
@@ -104,9 +88,15 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 JsonNode root = objectMapper.readTree(response.body());
-                String providerCallId = root.path("providerCallId").asText(null);
-                String roomName = root.path("roomName").asText(null);
-                return VoiceDispatchResult.accepted(CODE, providerCallId, roomName);
+                String providerCallId = root.path("providerCallId").textValue();
+                String roomName = root.path("roomName").textValue();
+                if (!root.path("accepted").isBoolean() || !root.path("accepted").booleanValue()
+                        || providerCallId == null || providerCallId.isBlank() || providerCallId.length() > 128
+                        || roomName == null || roomName.isBlank() || roomName.length() > 160) {
+                    return VoiceDispatchResult.ambiguousTimeout(CODE, "Incomplete voice dispatch response");
+                }
+                return new VoiceDispatchResult(true, false, CODE, providerCallId, roomName,
+                        "LIVE".equals(root.path("dispatchMode").asText()), null);
             }
 
             log.warn(
@@ -122,11 +112,10 @@ public class HttpVoiceServiceCallingProvider implements VoiceCallingProvider {
             return VoiceDispatchResult.ambiguousTimeout(
                     CODE, "Provider dispatch timed out; awaiting reconciliation before retry");
         } catch (Exception ex) {
-            log.warn(
-                    "[voice-service] Connection failure dispatching order={}: {}",
-                    command.orderNumber(),
-                    ex.getMessage());
-            return VoiceDispatchResult.rejected(CODE, "Voice service unreachable: " + ex.getMessage());
+            log.warn("[voice-service] Dispatch failed for attempt={} type={}",
+                    command.callAttemptId(), ex.getClass().getSimpleName());
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            return VoiceDispatchResult.ambiguousTimeout(CODE, "Dispatch response could not be verified");
         }
     }
 }

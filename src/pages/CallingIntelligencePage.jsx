@@ -1160,18 +1160,9 @@ export function CallingIntelligencePage() {
                     setConfigForm({ ...configForm, autoConfirmOrderOnYes: e.target.checked })
                   }
                 />
-                <span>Automatically transition CREATED → CONFIRMED when buyer confirms on call</span>
+                <span>Confirm eligible COD orders only after recipient and intent checks pass</span>
               </label>
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={configForm.autoCancelOrderOnRequest}
-                  onChange={(e) =>
-                    setConfigForm({ ...configForm, autoCancelOrderOnRequest: e.target.checked })
-                  }
-                />
-                <span>Automatically transition CREATED → CANCELLED when buyer requests cancellation</span>
-              </label>
+              <p>Cancellation requests always require human review.</p>
             </div>
 
             <div className="flex justify-end gap-2.5 pt-3 border-t border-[#EEF0FA]">

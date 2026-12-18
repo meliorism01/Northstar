@@ -1,7 +1,14 @@
 package com.ordexa.calling.controller;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ordexa.calling.dto.CallingDtos.ProviderWebhookPayload;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.type.LogicalType;
+import com.ordexa.calling.config.CallingProperties;
+import com.ordexa.calling.dto.OutcomeDecision;
+import com.ordexa.calling.dto.OutcomeProposal;
 import com.ordexa.calling.integration.WebhookSignatureVerifier;
 import com.ordexa.calling.service.CallingWorkflowService;
 import com.ordexa.common.exception.ErrorCode;
@@ -11,10 +18,13 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Clock;
-import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,25 +48,44 @@ public class CallingWebhookController {
     private final ObjectMapper objectMapper;
     private final Validator validator;
     private final Clock clock;
+    private final String evidenceSecret;
 
     public CallingWebhookController(
             WebhookSignatureVerifier signatureVerifier,
             CallingWorkflowService callingService,
             ObjectMapper objectMapper,
             Validator validator,
-            Clock clock) {
+            Clock clock,
+            CallingProperties settings,
+            @Value("${ordexa.calling.evidence-secret:}") String evidenceSecret) {
+        this.evidenceSecret = !evidenceSecret.isBlank() && evidenceSecret.length() >= 32 && !evidenceSecret.equals(settings.webhookSecret())
+                && settings.webhookSecret().length() >= 32 && !settings.webhookSecret().startsWith("northstar-dev-")
+                ? evidenceSecret : null;
         this.signatureVerifier = signatureVerifier;
         this.callingService = callingService;
-        this.objectMapper = objectMapper;
+        this.objectMapper = objectMapper.copy()
+                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                        DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
+        for (var type : List.of(LogicalType.Integer, LogicalType.Float, LogicalType.Boolean)) {
+            this.objectMapper.coercionConfigFor(type).setCoercion(CoercionInputShape.String, CoercionAction.Fail);
+        }
+        for (var shape : List.of(CoercionInputShape.Integer, CoercionInputShape.Float, CoercionInputShape.Boolean)) {
+            this.objectMapper.coercionConfigFor(LogicalType.Textual).setCoercion(shape, CoercionAction.Fail);
+        }
+        this.objectMapper.coercionConfigFor(LogicalType.Boolean)
+                .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail);
         this.validator = validator;
         this.clock = clock;
     }
 
     @PostMapping("/provider")
     @Operation(summary = "Receive signed call outcome & transcript webhook from the AI Voice Service")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> receiveProviderWebhook(
+    public ResponseEntity<ApiResponse<OutcomeDecision>> receiveProviderWebhook(
             @RequestHeader(value = "X-Northstar-Timestamp", required = false) String timestampHeader,
             @RequestHeader(value = "X-Northstar-Signature", required = false) String signatureHeader,
+            @RequestHeader(value = "X-Northstar-Evidence-Signature", required = false) String evidenceSignature,
             @RequestBody(required = false) String rawBody) {
 
         if (!signatureVerifier.verify(timestampHeader, signatureHeader, rawBody)) {
@@ -66,17 +95,18 @@ public class CallingWebhookController {
                     HttpStatus.UNAUTHORIZED);
         }
 
-        ProviderWebhookPayload payload;
+        OutcomeProposal payload;
         try {
-            payload = objectMapper.readValue(rawBody, ProviderWebhookPayload.class);
+            if (rawBody == null || rawBody.length() > 65536) throw new IllegalArgumentException();
+            payload = java.util.Objects.requireNonNull(objectMapper.readValue(rawBody, OutcomeProposal.class));
         } catch (Exception ex) {
             throw new OrdexaException(
                     "Malformed webhook JSON payload",
-                    ErrorCode.MALFORMED_REQUEST,
+                    ErrorCode.VALIDATION_ERROR,
                     HttpStatus.BAD_REQUEST);
         }
 
-        Set<ConstraintViolation<ProviderWebhookPayload>> violations = validator.validate(payload);
+        Set<ConstraintViolation<OutcomeProposal>> violations = validator.validate(payload);
         if (!violations.isEmpty()) {
             String msg = violations.stream()
                     .map(v -> v.getPropertyPath() + ": " + v.getMessage())
@@ -84,12 +114,11 @@ public class CallingWebhookController {
             throw new OrdexaException(msg, ErrorCode.VALIDATION_ERROR, HttpStatus.BAD_REQUEST);
         }
 
-        boolean applied = callingService.processProviderWebhook(payload);
-        Map<String, Object> result = Map.of(
-                "eventId", payload.eventId(),
-                "applied", applied,
-                "idempotentReplay", !applied);
-
+        boolean attested = evidenceSecret != null && evidenceSignature != null && MessageDigest.isEqual(
+                WebhookSignatureVerifier.computeSignatureWithSecret(evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody)
+                        .getBytes(StandardCharsets.UTF_8), evidenceSignature.getBytes(StandardCharsets.UTF_8));
+        OutcomeDecision result = callingService.processProviderWebhook(
+                payload, attested, signatureVerifier.computeSignature(0, rawBody));
         return ResponseEntity.ok(ApiResponse.success("Webhook processed", result, clock));
     }
 }

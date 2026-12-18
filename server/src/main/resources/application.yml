@@ -84,6 +84,7 @@ ordexa:
   calling:
     enabled: ${CALLING_ENABLED:true}
     provider: ${CALLING_PROVIDER:SANDBOX}
+    evidence-secret: ${CALLING_EVIDENCE_SECRET:}
     simulator-enabled: ${CALLING_SIMULATOR_ENABLED:false}
     voice-service-url: ${CALLING_VOICE_SERVICE_URL:http://127.0.0.1:3104}
     webhook-secret: ${CALLING_WEBHOOK_SECRET:northstar-dev-calling-webhook-signing-secret-min-32b}

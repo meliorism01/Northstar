@@ -2,6 +2,7 @@ package com.ordexa.intervention.assembler;
 
 import com.ordexa.calling.entity.CallAttempt;
 import com.ordexa.calling.entity.CallOutcome;
+import com.ordexa.calling.entity.CallSessionStatus;
 import com.ordexa.calling.entity.CallSession;
 import com.ordexa.calling.entity.CallingConfiguration;
 import com.ordexa.calling.entity.CustomerCallingPreference;
@@ -259,7 +260,10 @@ public class InterventionInputAssembler {
                 && callSession.isDoNotCallFurther()
                 && (lastCallOutcome == CallOutcome.CANCELLATION_REQUESTED
                         || lastCallOutcome == CallOutcome.REJECTED);
-        boolean dncOptedOut = prefOptedOut || sessionOptedOut;
+        // Hold contact for this order during outcome review without declaring a global opt-out.
+        boolean reviewHold = callSession != null && callSession.getStatus() == CallSessionStatus.ESCALATED
+                && callSession.isDoNotCallFurther() && lastCallOutcome == null;
+        boolean dncOptedOut = prefOptedOut || sessionOptedOut || reviewHold;
 
         InterventionCustomerConsent consentEntity = consentRepository
                 .findByMerchantIdAndCustomerId(merchantId, customer.getId())

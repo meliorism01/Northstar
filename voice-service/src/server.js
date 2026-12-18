@@ -7,6 +7,7 @@
  *
  * IMPORTANT: Spring Boot + Supabase PostgreSQL is the sole source of truth.
  */
+import { dispatchMetadata } from '../profiles/northstar-cod-verify/agent.js';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -80,43 +81,23 @@ async function dispatchLiveKitSip(reqBody, phone, roomName) {
   }
 
   const agentName = process.env.LIVEKIT_AGENT_NAME || 'northstar-cod-agent';
+  const providerCallId = 'voice-' + crypto.randomUUID();
   const dispatchClient = new AgentDispatchClient(lkUrl, lkKey, lkSecret);
   await dispatchClient.createDispatch(roomName, agentName, {
-    metadata: JSON.stringify({
-      profile: PROFILE.id,
-      lang: reqBody.lang || 'hi-IN',
-      call_session_id: reqBody.callSessionId,
-      call_attempt_id: reqBody.callAttemptId,
-    }),
+    metadata: dispatchMetadata(reqBody, roomName, providerCallId, WEBHOOK_SECRET),
   });
 
   const sipClient = new SipClient(lkUrl, lkKey, lkSecret);
-  const p = reqBody.payload || {};
-  const sip = await sipClient.createSipParticipant(trunkId, phone, roomName, {
-    participantIdentity: `customer-${reqBody.customerId || 'cod'}`,
-    participantName: p.customer_name || 'Customer',
-    participantAttributes: {
-      profile: PROFILE.id,
-      language: String(reqBody.lang || 'hi-IN'),
-      call_session_id: String(reqBody.callSessionId || ''),
-      call_attempt_id: String(reqBody.callAttemptId || ''),
-      callback_webhook_url: String(reqBody.callbackWebhookUrl || '/api/v1/calling/webhooks/provider'),
-      store_name: String(p.store_name || reqBody.merchantName || ''),
-      customer_name: String(p.customer_name || ''),
-      order_number: String(p.order_number || reqBody.orderNumber || ''),
-      product_name: String(p.product_name || ''),
-      quantity: String(p.quantity || '1'),
-      total_amount: String(p.total_amount || ''),
-      currency: String(p.currency || 'INR'),
-      shipping_address: String(p.shipping_address || ''),
-    },
+  await sipClient.createSipParticipant(trunkId, phone, roomName, {
+    participantIdentity: providerCallId,
+    participantName: 'Customer',
     playRingtone: true,
     ringingTimeout: 30,
     maxCallDuration: 240,
     waitUntilAnswered: false,
   });
 
-  return sip?.sipCallId || sip?.sip_call_id || `lk-sip-${crypto.randomUUID().slice(0, 12)}`;
+  return providerCallId;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -163,18 +144,18 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 422, { ok: false, error: 'Unroutable E.164 phone number' });
       }
 
-      const slug = String(body.orderNumber || 'order').replace(/[^A-Za-z0-9-]/g, '');
-      const roomName = `northstar-cod-${slug}-att${body.attemptNumber || 1}-${Date.now()}`;
-
+      const roomName = 'northstar-cod-' + crypto.randomUUID();
       let providerCallId;
       if (DISPATCH_MODE === 'LIVE') {
+        if (!['hi-IN', 'en-IN'].includes(body.lang) || !body.callSessionId || !body.callAttemptId ||
+            !body.orderId || !body.merchantId || !process.env.CALLING_WEBHOOK_SECRET ||
+            WEBHOOK_SECRET.length < 32 || WEBHOOK_SECRET.startsWith('northstar-dev-')) {
+          return sendJson(res, 422, { ok: false, error: 'Invalid live dispatch configuration' });
+        }
         providerCallId = await dispatchLiveKitSip(body, normalizedPhone, roomName);
       } else {
         // Safe DRY_RUN default: never dials real customer numbers!
         providerCallId = `dryrun-${crypto.randomUUID().slice(0, 12)}`;
-        console.log(
-          `[northstar-voice] DRY_RUN accepted order=${body.orderNumber} attempt=${body.attemptNumber} lang=${body.lang} room=${roomName}`
-        );
       }
 
       const result = {
@@ -190,8 +171,8 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 404, { ok: false, error: 'Not found' });
   } catch (err) {
-    console.error('[northstar-voice] Request error:', err?.message || err);
-    return sendJson(res, 500, { ok: false, error: 'Internal voice service error' });
+    console.error('[northstar-voice] Request failed');
+    return sendJson(res, 500, { ok: false, error: 'Request failed' });
   }
 });
 

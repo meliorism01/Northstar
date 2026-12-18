@@ -79,6 +79,15 @@ public class CallAttempt {
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
+    @Column(name = "live_order_version", updatable = false)
+    private Long liveOrderVersion;
+
+    public Long getLiveOrderVersion() { return liveOrderVersion; }
+
+    public void bindLiveOrderVersion(long orderVersion) {
+        this.liveOrderVersion = orderVersion;
+    }
+
     protected CallAttempt() {
     }
 

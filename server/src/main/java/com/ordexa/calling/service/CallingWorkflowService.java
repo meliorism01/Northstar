@@ -1,5 +1,13 @@
 package com.ordexa.calling.service;
 
+import static com.ordexa.calling.dto.OutcomeDecision.Category.DUPLICATE;
+import static com.ordexa.calling.dto.OutcomeDecision.Category.REJECTED;
+import static com.ordexa.calling.dto.OutcomeDecision.Category.STALE_OR_CONFLICTING;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.BINDING_MISMATCH;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.EVENT_CONFLICT;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.EVENT_REPLAY;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.TELEPHONY_RESULT;
+
 import com.ordexa.auth.entity.AuditLog;
 import com.ordexa.auth.token.AuditLogRepository;
 import com.ordexa.calling.config.CallingProperties;
@@ -12,10 +20,10 @@ import com.ordexa.calling.dto.CallingDtos.CallingConfigurationDto;
 import com.ordexa.calling.dto.CallingDtos.CallingOverviewDto;
 import com.ordexa.calling.dto.CallingDtos.ManualCallActionRequest;
 import com.ordexa.calling.dto.CallingDtos.OrderLineBriefDto;
-import com.ordexa.calling.dto.CallingDtos.ProviderWebhookPayload;
 import com.ordexa.calling.dto.CallingDtos.SyncEligibleOrdersResponse;
-import com.ordexa.calling.dto.CallingDtos.TranscriptTurnPayload;
 import com.ordexa.calling.dto.CallingDtos.UpdateCallingConfigurationRequest;
+import com.ordexa.calling.dto.OutcomeDecision;
+import com.ordexa.calling.dto.OutcomeProposal;
 import com.ordexa.calling.entity.CallAttempt;
 import com.ordexa.calling.entity.CallAttemptStatus;
 import com.ordexa.calling.entity.CallEvent;
@@ -25,9 +33,7 @@ import com.ordexa.calling.entity.CallSessionStatus;
 import com.ordexa.calling.entity.CallTranscript;
 import com.ordexa.calling.entity.CallingConfiguration;
 import com.ordexa.calling.entity.CustomerCallingPreference;
-import com.ordexa.calling.entity.TranscriptSpeakerRole;
 import com.ordexa.calling.events.OrderCreatedForCallingEvent;
-import com.ordexa.calling.integration.HttpVoiceServiceCallingProvider;
 import com.ordexa.calling.integration.SandboxVoiceCallingProvider;
 import com.ordexa.calling.integration.VoiceCallingProvider;
 import com.ordexa.calling.integration.VoiceDispatchCommand;
@@ -47,7 +53,6 @@ import com.ordexa.customer.entity.Customer;
 import com.ordexa.customer.intelligence.entity.CustomerBehaviouralEvent;
 import com.ordexa.customer.intelligence.entity.CustomerBehaviouralEventType;
 import com.ordexa.customer.intelligence.repository.CustomerBehaviouralEventRepository;
-import com.ordexa.customer.repository.CustomerRepository;
 import com.ordexa.merchant.entity.Merchant;
 import com.ordexa.merchant.repository.MerchantRepository;
 import com.ordexa.order.entity.Order;
@@ -62,6 +67,8 @@ import com.ordexa.risk.RtoRiskAssessmentDto;
 import com.ordexa.risk.RtoRiskScoringService;
 import com.ordexa.tenant.context.TenantContext;
 import com.ordexa.tenant.context.TenantContextHolder;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
 import java.time.Clock;
@@ -111,7 +118,8 @@ public class CallingWorkflowService {
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final OrderStatusHistoryRepository statusHistoryRepository;
-    private final CustomerRepository customerRepository;
+    private final EntityManager entityManager;
+    private final CallingOutcomeAuthorization authorization;
     private final MerchantRepository merchantRepository;
     private final CustomerBehaviouralEventRepository behaviouralEventRepository;
     private final AuditLogRepository auditLogRepository;
@@ -130,7 +138,8 @@ public class CallingWorkflowService {
             OrderRepository orderRepository,
             OrderItemRepository orderItemRepository,
             OrderStatusHistoryRepository statusHistoryRepository,
-            CustomerRepository customerRepository,
+            EntityManager entityManager,
+            CallingOutcomeAuthorization authorization,
             MerchantRepository merchantRepository,
             CustomerBehaviouralEventRepository behaviouralEventRepository,
             AuditLogRepository auditLogRepository,
@@ -147,7 +156,8 @@ public class CallingWorkflowService {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.statusHistoryRepository = statusHistoryRepository;
-        this.customerRepository = customerRepository;
+        this.entityManager = entityManager;
+        this.authorization = authorization;
         this.merchantRepository = merchantRepository;
         this.behaviouralEventRepository = behaviouralEventRepository;
         this.auditLogRepository = auditLogRepository;
@@ -367,9 +377,9 @@ public class CallingWorkflowService {
         CallSession session = sessionRepository.findByIdAndMerchantIdWithDetails(sessionId, ctx.merchantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Call session not found in active merchant workspace"));
 
-        if (session.isDoNotCallFurther() && session.getFinalOutcome() == CallOutcome.CANCELLATION_REQUESTED) {
+        if (session.isDoNotCallFurther()) {
             throw new OrdexaException(
-                    "Cannot place further calls: customer already requested order cancellation",
+                    "Further calls stopped or under review",
                     ErrorCode.CALL_ACTION_NOT_ALLOWED,
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
@@ -525,44 +535,101 @@ public class CallingWorkflowService {
      * Enforces strict webhook_event_id deduplication and merchant/session validation.
      */
     @Transactional
-    public boolean processProviderWebhook(ProviderWebhookPayload payload) {
-        if (eventRepository.existsByWebhookEventId(payload.eventId())) {
-            log.info("[calling-webhook] Idempotent replay ignored for eventId={}", payload.eventId());
-            return false;
+    public OutcomeDecision processProviderWebhook(OutcomeProposal p, boolean attested, String fingerprint) {
+        if (p.callSessionId() == null || p.callAttemptId() == null) return unbound(p);
+        CallSession session = sessionRepository.lockById(p.callSessionId()).orElse(null);
+        if (session == null) return unbound(p);
+        CallAttempt attempt = attemptRepository.findById(p.callAttemptId()).orElse(null);
+        // The session lock serializes terminal decisions. Lock current business state before reading it.
+        entityManager.find(Order.class, session.getOrder().getId(), LockModeType.PESSIMISTIC_WRITE);
+        entityManager.find(Customer.class, session.getCustomer().getId(), LockModeType.PESSIMISTIC_READ);
+        if (!authorization.matches(p, session, attempt)) return unbound(p);
+        var prior = eventRepository.findByWebhookEventId(p.eventId());
+        if (prior.isPresent()) {
+            CallEvent event = prior.get();
+            boolean same = attempt.getId().equals(event.getCallAttemptId())
+                    && event.getDetails() != null && event.getDetails().endsWith(" digest=" + fingerprint);
+            return OutcomeDecision.of(p, same ? DUPLICATE : STALE_OR_CONFLICTING,
+                    same ? EVENT_REPLAY : EVENT_CONFLICT);
         }
-
-        CallAttempt attempt = null;
-        if (payload.callAttemptId() != null) {
-            attempt = attemptRepository.findById(payload.callAttemptId()).orElse(null);
+        var cfg = configRepository.lockForOutcome(session.getMerchantId()).orElse(null);
+        boolean optedOut = preferenceRepository.findByMerchantIdAndCustomerId(
+                session.getMerchantId(), session.getCustomer().getId())
+                .map(CustomerCallingPreference::isOptedOut).orElse(false);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        OutcomeDecision decision = authorization.decide(p, session, attempt, cfg, attested, optedOut, now);
+        if (decision.reviewRequired()) {
+            attempt.setStatus(CallAttemptStatus.COMPLETED);
+            attempt.setEndedAt(now);
+            session.setStatus(CallSessionStatus.ESCALATED);
+            session.setDoNotCallFurther(true);
+            session.setCompletedAt(now);
+            session.setNextAttemptAt(null);
+            session.setFinalOutcome(null);
+            session.setRecommendedAction("Manual review: " + p.outcome() + " / " + decision.reason());
+        } else if (decision.applied()) {
+            confirm(session, attempt, now);
+        } else if (decision.reason() == TELEPHONY_RESULT) {
+            finishTelephony(session, attempt, cfg, CallOutcome.valueOf(p.outcome().name()), now);
         }
-        if (attempt == null && payload.providerCallId() != null && !payload.providerCallId().isBlank()) {
-            attempt = attemptRepository.findByProviderCallId(payload.providerCallId()).orElse(null);
+        if (decision.reviewRequired() || decision.applied() || decision.reason() == TELEPHONY_RESULT) {
+            attempt.setDurationSeconds(p.durationSeconds());
         }
+        recordEvent(session, attempt.getId(), p.eventId(), "DECISION_" + decision.decision(), "VOICE_WEBHOOK",
+                "policy=COD_V2 proposal=" + p.outcome() + " reason=" + decision.reason()
+                        + " applied=" + decision.applied() + " review=" + decision.reviewRequired()
+                        + " callback=" + p.callbackPreference() + " digest=" + fingerprint, now);
+        return decision;
+    }
 
-        UUID resolvedSessionId = payload.callSessionId() != null
-                ? payload.callSessionId()
-                : (attempt != null ? attempt.getCallSession().getId() : null);
-        if (resolvedSessionId == null) {
-            throw new ResourceNotFoundException("Unable to resolve call session for webhook event " + payload.eventId());
+    private OutcomeDecision unbound(OutcomeProposal p) {
+        log.warn("[calling-webhook] decision=REJECTED reason=BINDING_MISMATCH session={} attempt={} proposal={}",
+                p.callSessionId(), p.callAttemptId(), p.outcome());
+        return OutcomeDecision.of(p, REJECTED, BINDING_MISMATCH);
+    }
+
+    private void confirm(CallSession session, CallAttempt attempt, OffsetDateTime now) {
+        Order order = session.getOrder();
+        order.setOrderStatus(OrderStatus.CONFIRMED);
+        statusHistoryRepository.save(new OrderStatusHistory(UUID.randomUUID(), session.getMerchantId(), order,
+                OrderStatus.CREATED, OrderStatus.CONFIRMED, "NORTHSTAR AI Calling Agent",
+                "Explicit COD confirmation under COD_V2, attempt " + attempt.getId()));
+        behaviouralEventRepository.save(new CustomerBehaviouralEvent(UUID.randomUUID(), session.getMerchantId(),
+                session.getCustomer().getId(), order.getId(), CustomerBehaviouralEventType.CALL_VERIFICATION_CONFIRMED,
+                "COD order confirmed", "Recipient explicitly accepted COD delivery.", now));
+        session.setStatus(CallSessionStatus.COMPLETED);
+        session.setFinalOutcome(CallOutcome.CONFIRMED);
+        session.setCompletedAt(now);
+        session.setNextAttemptAt(null);
+        session.setLastError(null);
+        attempt.setStatus(CallAttemptStatus.COMPLETED);
+        attempt.setOutcome(CallOutcome.CONFIRMED);
+        attempt.setEndedAt(now);
+        updateRisk(session);
+    }
+
+    private void finishTelephony(CallSession session, CallAttempt attempt, CallingConfiguration cfg,
+                                 CallOutcome outcome, OffsetDateTime now) {
+        attempt.setOutcome(outcome);
+        attempt.setStatus(mapAttemptStatus(outcome));
+        attempt.setEndedAt(now);
+        if (outcome == CallOutcome.INVALID_NUMBER) {
+            session.setStatus(CallSessionStatus.COMPLETED);
+            session.setFinalOutcome(outcome);
+            session.setDoNotCallFurther(true);
+            session.setCompletedAt(now);
+            session.setNextAttemptAt(null);
+        } else {
+            scheduleRetryOrFinalize(session, cfg, outcome, null, now);
         }
+        updateRisk(session);
+    }
 
-        CallSession session = sessionRepository.findByIdWithDetails(resolvedSessionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Call session not found: " + resolvedSessionId));
-
-        if (attempt != null && !attempt.getCallSession().getId().equals(session.getId())) {
-            throw new OrdexaException(
-                    "Call attempt does not belong to target call session",
-                    ErrorCode.VALIDATION_ERROR,
-                    HttpStatus.BAD_REQUEST);
-        }
-
-        if (attempt == null) {
-            attempt = attemptRepository.findFirstByCallSession_IdOrderByAttemptNumberDesc(session.getId())
-                    .orElse(null);
-        }
-
-        applyWebhookOutcomeInternal(session, attempt, payload, "VOICE_WEBHOOK");
-        return true;
+    private void updateRisk(CallSession session) {
+        var risk = rtoRiskScoringService.assessOrder(session.getOrder(), session.getCustomer(), session);
+        session.setUpdatedRtoRiskScore(risk.totalRiskScore());
+        session.setUpdatedRtoRiskBand(risk.riskBand());
+        session.setRecommendedAction(risk.recommendedAction());
     }
 
     @Transactional
@@ -608,25 +675,13 @@ public class CallingWorkflowService {
             CallAttempt latestAttempt = attemptRepository
                     .findFirstByCallSession_IdOrderByAttemptNumberDesc(session.getId())
                     .orElse(null);
-            ProviderWebhookPayload timeoutPayload = new ProviderWebhookPayload(
-                    "timeout-sweep-" + session.getId() + "-att" + session.getAttemptCount(),
-                    "CALL_TIMEOUT_SWEEP",
-                    session.getId(),
-                    latestAttempt != null ? latestAttempt.getId() : null,
-                    latestAttempt != null ? latestAttempt.getProviderCallId() : null,
-                    latestAttempt != null ? latestAttempt.getRoomName() : null,
-                    CallOutcome.NO_ANSWER,
-                    0,
-                    null,
-                    "Call attempt timed out without customer pickup or webhook completion.",
-                    "Unanswered (Timeout)",
-                    false,
-                    "Call ring/session timeout exceeded",
-                    Collections.emptyList());
-            if (!eventRepository.existsByWebhookEventId(timeoutPayload.eventId())) {
-                applyWebhookOutcomeInternal(session, latestAttempt, timeoutPayload, "TIMEOUT_SWEEPER");
-                swept++;
-            }
+            if (latestAttempt == null || latestAttempt.getEndedAt() != null
+                    || latestAttempt.getAttemptNumber() != session.getAttemptCount()) continue;
+            finishTelephony(session, latestAttempt, getOrCreateConfigEntity(session.getMerchantId()),
+                    CallOutcome.NO_ANSWER, now);
+            recordEvent(session, latestAttempt.getId(), null, "CALL_TIMEOUT_SWEEP", "TIMEOUT_SWEEPER",
+                    "No outcome received before timeout", now);
+            swept++;
         }
         return swept;
     }
@@ -956,6 +1011,7 @@ public class CallingWorkflowService {
                     CallAttemptStatus.IN_PROGRESS,
                     session.getLanguage(),
                     now);
+            if (result.live()) attempt.bindLiveOrderVersion(order.getVersion());
             attemptRepository.save(attempt);
 
             session.setAttemptCount(nextAttemptNum);
@@ -1042,216 +1098,6 @@ public class CallingWorkflowService {
                 "Attempt #" + nextAttemptNum + " failed before placement: " + result.errorMessage(),
                 now);
         return false;
-    }
-
-    private void applyWebhookOutcomeInternal(
-            CallSession session,
-            CallAttempt attempt,
-            ProviderWebhookPayload payload,
-            String actor) {
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        UUID merchantId = session.getMerchantId();
-        CallingConfiguration cfg = getOrCreateConfigEntity(merchantId);
-
-        if (attempt != null && payload.transcriptTurns() != null) {
-            for (TranscriptTurnPayload turn : payload.transcriptTurns()) {
-                if (transcriptRepository.findByCallAttemptIdAndTurnIndex(attempt.getId(), turn.turnIndex()).isPresent()) {
-                    continue;
-                }
-                TranscriptSpeakerRole role = parseSpeakerRole(turn.role());
-                transcriptRepository.save(new CallTranscript(
-                        UUID.randomUUID(),
-                        merchantId,
-                        session.getId(),
-                        attempt.getId(),
-                        turn.turnIndex(),
-                        role,
-                        turn.text() != null ? turn.text() : "",
-                        turn.language() != null ? turn.language() : session.getLanguage(),
-                        turn.confidence(),
-                        turn.occurredAt() != null ? turn.occurredAt() : now));
-            }
-        }
-
-        CallOutcome outcome = payload.outcome();
-        if (outcome == null) {
-            recordEvent(
-                    session,
-                    attempt != null ? attempt.getId() : null,
-                    payload.eventId(),
-                    payload.eventType(),
-                    actor,
-                    "Progress webhook processed (" + payload.eventType() + ")",
-                    now);
-            return;
-        }
-
-        if (attempt != null) {
-            attempt.setOutcome(outcome);
-            attempt.setStatus(mapAttemptStatus(outcome));
-            if (payload.durationSeconds() != null) {
-                attempt.setDurationSeconds(payload.durationSeconds());
-            }
-            if (payload.recordingUrl() != null && !payload.recordingUrl().isBlank()) {
-                attempt.setRecordingUrl(payload.recordingUrl());
-            }
-            if (payload.failureReason() != null && !payload.failureReason().isBlank()) {
-                attempt.setFailureReason(payload.failureReason());
-            }
-            if (attempt.getAnsweredAt() == null && outcome != CallOutcome.NO_ANSWER
-                    && outcome != CallOutcome.BUSY && outcome != CallOutcome.CALL_FAILED
-                    && outcome != CallOutcome.INVALID_NUMBER) {
-                attempt.setAnsweredAt(attempt.getStartedAt().plusSeconds(4));
-            }
-            attempt.setEndedAt(now);
-            attemptRepository.save(attempt);
-        }
-
-        if (payload.aiSummary() != null && !payload.aiSummary().isBlank()) {
-            session.setAiSummary(payload.aiSummary().trim());
-        }
-        if (payload.customerIntent() != null && !payload.customerIntent().isBlank()) {
-            session.setCustomerIntent(payload.customerIntent().trim());
-        }
-
-        if (Boolean.TRUE.equals(payload.customerOptOut())) {
-            CustomerCallingPreference pref = preferenceRepository
-                    .findByMerchantIdAndCustomerId(merchantId, session.getCustomer().getId())
-                    .orElseGet(() -> new CustomerCallingPreference(merchantId, session.getCustomer().getId()));
-            pref.markOptedOut("Customer requested opt-out during AI verification call", now);
-            preferenceRepository.save(pref);
-            session.setDoNotCallFurther(true);
-        }
-
-        Order order = session.getOrder();
-        Customer customer = session.getCustomer();
-
-        switch (outcome) {
-            case CONFIRMED -> {
-                session.setStatus(CallSessionStatus.COMPLETED);
-                session.setFinalOutcome(CallOutcome.CONFIRMED);
-                session.setCompletedAt(now);
-                session.setNextAttemptAt(null);
-                session.setLastError(null);
-
-                if (cfg.isAutoConfirmOrderOnYes() && order.getOrderStatus() == OrderStatus.CREATED) {
-                    OrderStatus prev = order.getOrderStatus();
-                    order.setOrderStatus(OrderStatus.CONFIRMED);
-                    orderRepository.save(order);
-                    statusHistoryRepository.save(new OrderStatusHistory(
-                            UUID.randomUUID(),
-                            merchantId,
-                            order,
-                            prev,
-                            OrderStatus.CONFIRMED,
-                            "NORTHSTAR AI Calling Agent",
-                            "Customer confirmed COD order details and delivery availability on voice call"));
-                }
-
-                behaviouralEventRepository.save(new CustomerBehaviouralEvent(
-                        UUID.randomUUID(),
-                        merchantId,
-                        customer.getId(),
-                        order.getId(),
-                        CustomerBehaviouralEventType.CALL_VERIFICATION_CONFIRMED,
-                        "COD order confirmed on AI call (" + order.getOrderNumber() + ")",
-                        "Customer confirmed order items, address, and COD payment readiness.",
-                        now));
-            }
-            case REJECTED -> {
-                session.setStatus(CallSessionStatus.COMPLETED);
-                session.setFinalOutcome(CallOutcome.REJECTED);
-                session.setDoNotCallFurther(true);
-                session.setCompletedAt(now);
-                session.setNextAttemptAt(null);
-
-                behaviouralEventRepository.save(new CustomerBehaviouralEvent(
-                        UUID.randomUUID(),
-                        merchantId,
-                        customer.getId(),
-                        order.getId(),
-                        CustomerBehaviouralEventType.CALL_VERIFICATION_REJECTED,
-                        "Buyer denied placing COD order (" + order.getOrderNumber() + ")",
-                        "Customer explicitly denied placing this order during AI verification call.",
-                        now));
-            }
-            case CANCELLATION_REQUESTED -> {
-                session.setStatus(CallSessionStatus.COMPLETED);
-                session.setFinalOutcome(CallOutcome.CANCELLATION_REQUESTED);
-                session.setDoNotCallFurther(true);
-                session.setCompletedAt(now);
-                session.setNextAttemptAt(null);
-
-                if (cfg.isAutoCancelOrderOnRequest() && order.getOrderStatus().canTransitionTo(OrderStatus.CANCELLED)) {
-                    OrderStatus prev = order.getOrderStatus();
-                    order.setOrderStatus(OrderStatus.CANCELLED);
-                    customer.deductCancelledOrDeletedOrder(order.getTotalAmount());
-                    customerRepository.save(customer);
-                    orderRepository.save(order);
-                    statusHistoryRepository.save(new OrderStatusHistory(
-                            UUID.randomUUID(),
-                            merchantId,
-                            order,
-                            prev,
-                            OrderStatus.CANCELLED,
-                            "NORTHSTAR AI Calling Agent",
-                            "Order cancelled pre-dispatch per customer request on AI verification call"));
-                }
-
-                behaviouralEventRepository.save(new CustomerBehaviouralEvent(
-                        UUID.randomUUID(),
-                        merchantId,
-                        customer.getId(),
-                        order.getId(),
-                        CustomerBehaviouralEventType.CALL_CANCELLATION_REQUESTED,
-                        "Customer requested cancellation on AI call (" + order.getOrderNumber() + ")",
-                        "Buyer asked to cancel the COD order; automated calls stopped immediately.",
-                        now));
-            }
-            case HUMAN_ESCALATION -> {
-                session.setStatus(CallSessionStatus.ESCALATED);
-                session.setFinalOutcome(CallOutcome.HUMAN_ESCALATION);
-                session.setDoNotCallFurther(true);
-                session.setCompletedAt(now);
-                session.setNextAttemptAt(null);
-
-                behaviouralEventRepository.save(new CustomerBehaviouralEvent(
-                        UUID.randomUUID(),
-                        merchantId,
-                        customer.getId(),
-                        order.getId(),
-                        CustomerBehaviouralEventType.CALL_HUMAN_ESCALATION,
-                        "Customer requested human support agent (" + order.getOrderNumber() + ")",
-                        "AI calling session escalated to merchant support queue.",
-                        now));
-            }
-            case INVALID_NUMBER -> {
-                session.setStatus(CallSessionStatus.COMPLETED);
-                session.setFinalOutcome(CallOutcome.INVALID_NUMBER);
-                session.setDoNotCallFurther(true);
-                session.setCompletedAt(now);
-                session.setNextAttemptAt(null);
-            }
-            case NO_ANSWER, BUSY, UNCERTAIN, CALL_FAILED ->
-                    scheduleRetryOrFinalize(session, cfg, outcome, payload.failureReason(), now);
-        }
-
-        RtoRiskAssessmentDto updatedRisk = rtoRiskScoringService.assessOrder(order, customer, session);
-        session.setUpdatedRtoRiskScore(updatedRisk.totalRiskScore());
-        session.setUpdatedRtoRiskBand(updatedRisk.riskBand());
-        session.setRecommendedAction(updatedRisk.recommendedAction());
-        sessionRepository.save(session);
-
-        recordEvent(
-                session,
-                attempt != null ? attempt.getId() : null,
-                payload.eventId(),
-                "OUTCOME_" + outcome.name(),
-                actor,
-                "Recorded call outcome " + outcome.name()
-                        + " (sessionStatus=" + session.getStatus()
-                        + ", updatedRtoScore=" + updatedRisk.totalRiskScore() + "/" + updatedRisk.riskBand() + ")",
-                now);
     }
 
     private void scheduleRetryOrFinalize(
@@ -1427,16 +1273,6 @@ public class CallingWorkflowService {
                 cfg.getDndResumeMinuteIst(),
                 cfg.isAutoConfirmOrderOnYes(),
                 cfg.isAutoCancelOrderOnRequest());
-    }
-
-    private static TranscriptSpeakerRole parseSpeakerRole(String raw) {
-        if (raw == null) return TranscriptSpeakerRole.SYSTEM;
-        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
-            case "ASSISTANT", "AGENT" -> TranscriptSpeakerRole.AGENT;
-            case "USER", "CUSTOMER" -> TranscriptSpeakerRole.CUSTOMER;
-            case "TOOL" -> TranscriptSpeakerRole.TOOL;
-            default -> TranscriptSpeakerRole.SYSTEM;
-        };
     }
 
     private static CallAttemptStatus mapAttemptStatus(CallOutcome outcome) {

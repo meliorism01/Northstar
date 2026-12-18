@@ -186,32 +186,6 @@ public final class CallingDtos {
             List<SimulatedTurnDto> transcript
     ) {}
 
-    public record TranscriptTurnPayload(
-            int turnIndex,
-            String role,
-            String text,
-            String language,
-            BigDecimal confidence,
-            OffsetDateTime occurredAt
-    ) {}
-
-    public record ProviderWebhookPayload(
-            @NotBlank String eventId,
-            @NotBlank String eventType,
-            UUID callSessionId,
-            UUID callAttemptId,
-            String providerCallId,
-            String roomName,
-            CallOutcome outcome,
-            Integer durationSeconds,
-            String recordingUrl,
-            String aiSummary,
-            String customerIntent,
-            Boolean customerOptOut,
-            String failureReason,
-            List<TranscriptTurnPayload> transcriptTurns
-    ) {}
-
     public record SyncEligibleOrdersResponse(
             int newlyEnrolledCount,
             int alreadyEnrolledCount,
