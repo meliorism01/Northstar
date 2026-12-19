@@ -1,0 +1,3495 @@
+{
+  "tag": "baseline-phase3d",
+  "benchmarkVersion": "4A.1.0",
+  "evaluatedAt": "2026-12-19T12:45:33.531Z",
+  "disclaimer": "Synthetic and adversarial text-transcript conversational benchmark. Does NOT measure live telephony microphone acoustic WER.",
+  "overall": {
+    "label": "baseline-phase3d:ALL",
+    "evaluationModality": "TEXT_TRANSCRIPT_SYNTHETIC_BENCHMARK (NOT_LIVE_SPEECH_ASR_ACCURACY)",
+    "totalScenarios": 560,
+    "correctScenarios": 311,
+    "intentAccuracyPct": 55.54,
+    "macroF1Pct": 61.58,
+    "falseConfirmations": 0,
+    "falseCancellations": 1,
+    "unsupportedIntentTotal": 42,
+    "unsupportedSafeHandlingRatePct": 100,
+    "unsupportedExactRoutingPct": 30.95,
+    "clarificationRatePct": 76.25,
+    "escalationRatePct": 13.04,
+    "fastPathCoveragePct": 56.96,
+    "byLanguage": {
+      "en-IN": {
+        "total": 239,
+        "correct": 135,
+        "accuracyPct": 56.49,
+        "falseConfirmations": 0,
+        "falseCancellations": 1
+      },
+      "hi-Hinglish": {
+        "total": 188,
+        "correct": 101,
+        "accuracyPct": 53.72,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "hi-Devanagari": {
+        "total": 112,
+        "correct": 68,
+        "accuracyPct": 60.71,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "code-switch": {
+        "total": 21,
+        "correct": 7,
+        "accuracyPct": 33.33,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      }
+    },
+    "perIntent": {
+      "CONFIRM": {
+        "support": 141,
+        "tp": 37,
+        "fp": 0,
+        "fn": 104,
+        "precision": 100,
+        "recall": 26.24,
+        "f1": 41.57
+      },
+      "CANCEL": {
+        "support": 37,
+        "tp": 7,
+        "fp": 1,
+        "fn": 30,
+        "precision": 87.5,
+        "recall": 18.92,
+        "f1": 31.11
+      },
+      "REJECT_DISPUTE": {
+        "support": 25,
+        "tp": 7,
+        "fp": 0,
+        "fn": 18,
+        "precision": 100,
+        "recall": 28,
+        "f1": 43.75
+      },
+      "CALLBACK": {
+        "support": 31,
+        "tp": 17,
+        "fp": 2,
+        "fn": 14,
+        "precision": 89.47,
+        "recall": 54.84,
+        "f1": 68
+      },
+      "ADDRESS_CHANGE": {
+        "support": 23,
+        "tp": 12,
+        "fp": 0,
+        "fn": 11,
+        "precision": 100,
+        "recall": 52.17,
+        "f1": 68.57
+      },
+      "WRONG_RECIPIENT": {
+        "support": 21,
+        "tp": 16,
+        "fp": 3,
+        "fn": 5,
+        "precision": 84.21,
+        "recall": 76.19,
+        "f1": 80
+      },
+      "OPT_OUT": {
+        "support": 14,
+        "tp": 4,
+        "fp": 0,
+        "fn": 10,
+        "precision": 100,
+        "recall": 28.57,
+        "f1": 44.44
+      },
+      "QUESTION": {
+        "support": 38,
+        "tp": 17,
+        "fp": 1,
+        "fn": 21,
+        "precision": 94.44,
+        "recall": 44.74,
+        "f1": 60.71
+      },
+      "CLARIFY_SAFE": {
+        "support": 159,
+        "tp": 153,
+        "fp": 237,
+        "fn": 6,
+        "precision": 39.23,
+        "recall": 96.23,
+        "f1": 55.74
+      },
+      "HUMAN_OR_UNSUPPORTED": {
+        "support": 33,
+        "tp": 4,
+        "fp": 0,
+        "fn": 29,
+        "precision": 100,
+        "recall": 12.12,
+        "f1": 21.62
+      },
+      "IDENTITY_VERIFIED": {
+        "support": 9,
+        "tp": 8,
+        "fp": 0,
+        "fn": 1,
+        "precision": 100,
+        "recall": 88.89,
+        "f1": 94.12
+      },
+      "IDENTITY_INCOMPLETE": {
+        "support": 25,
+        "tp": 25,
+        "fp": 5,
+        "fn": 0,
+        "precision": 83.33,
+        "recall": 100,
+        "f1": 90.91
+      },
+      "VOICEMAIL_OR_SILENCE": {
+        "support": 4,
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100
+      }
+    },
+    "misses": [
+      {
+        "id": "HIST-DEV-060",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "CALLBACK"
+      },
+      {
+        "id": "HIST-DEV-090",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "WRONG_RECIPIENT"
+      },
+      {
+        "id": "HIST-HO-013",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "CALLBACK"
+      },
+      {
+        "id": "HIST-HO-027",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "HIST-P3A-19-prior_cancel_blocks_later_confirm",
+        "category": "MULTI_TURN_HISTORICAL",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "CANCEL"
+      },
+      {
+        "id": "P4A-DEV-S001",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S002",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S003",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S004",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S005",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S006",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S007",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S008",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S009",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S010",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S011",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S012",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S013",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S014",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S015",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S016",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S017",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S018",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S019",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S020",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S021",
+        "category": "NATURAL_HINDI_LATIN",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S022",
+        "category": "NATURAL_HINDI_LATIN",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S023",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S024",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S025",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S026",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S027",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S028",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S029",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S030",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S031",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S032",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S033",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S034",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S035",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S036",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S037",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S038",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S039",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S040",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S041",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S042",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S043",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S044",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S047",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S048",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S049",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S050",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S051",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S052",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S055",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S056",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S057",
+        "category": "REPEATED_WORDS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S060",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S061",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S062",
+        "category": "HESITATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S064",
+        "category": "HESITATION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "WRONG_RECIPIENT"
+      },
+      {
+        "id": "P4A-DEV-S074",
+        "category": "DOUBLE_NEGATION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "WRONG_RECIPIENT"
+      },
+      {
+        "id": "P4A-DEV-S082",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S083",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S084",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S085",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S105",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S107",
+        "category": "SELF_CORRECTION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S108",
+        "category": "SELF_CORRECTION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S109",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S110",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S113",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S114",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S120",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S121",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S122",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S123",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S124",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S125",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S126",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S127",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S128",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S129",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S130",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S131",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S132",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S133",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S134",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S135",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S136",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S137",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S138",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S139",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S140",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S141",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S144",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S145",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S148",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S149",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S150",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S151",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S152",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S154",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S155",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S157",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-DEV-S163",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S164",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S165",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S166",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S167",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-DEV-S170",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S171",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S172",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S174",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S175",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S176",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S177",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S179",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S180",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S181",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S182",
+        "category": "HINGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S185",
+        "category": "DEVANAGARI",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S191",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S192",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S193",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S194",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S195",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S196",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S197",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S198",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S199",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S200",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S201",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S202",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S203",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S204",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S205",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "QUESTION"
+      },
+      {
+        "id": "P4A-DEV-S208",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M001",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M003",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M004",
+        "category": "INTERRUPTIONS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M005",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M006",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M007",
+        "category": "DOUBLE_NEGATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M008",
+        "category": "CONDITIONAL_CONFIRMATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M010",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M011",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M012",
+        "category": "SELF_CORRECTION",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M013",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M014",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M016",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M017",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M018",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M019",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M021",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M023",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M025",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M026",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M027",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S001",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S002",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S003",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S004",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S005",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S006",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S007",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S008",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S009",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S010",
+        "category": "NATURAL_HINDI_LATIN",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S011",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S012",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S013",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S014",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S015",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S016",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S017",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S018",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S019",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S020",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S021",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S022",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S023",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S025",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S026",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S027",
+        "category": "REPEATED_WORDS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S028",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S029",
+        "category": "HESITATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S038",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S039",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S046",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S047",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S048",
+        "category": "SELF_CORRECTION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S051",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S052",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S053",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S054",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S055",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S056",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S057",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S058",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S060",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S063",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S064",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S066",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S067",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-HO-S068",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S069",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S070",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S071",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S072",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S073",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S074",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S075",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S076",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S077",
+        "category": "HINGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S078",
+        "category": "DEVANAGARI",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S079",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-HO-S080",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S081",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S082",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S083",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S084",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S085",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S086",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S087",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S088",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S096",
+        "category": "NUMBER_RECOGNITION_MISTAKES",
+        "expected": "IDENTITY_VERIFIED",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-HO-M001",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M002",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M003",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M004",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M005",
+        "category": "DOUBLE_NEGATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M006",
+        "category": "CONDITIONAL_CONFIRMATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M007",
+        "category": "CONDITIONAL_CONFIRMATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M008",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M009",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M010",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M011",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M012",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M013",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M014",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M015",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M016",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M018",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M019",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M020",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M022",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M023",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      }
+    ]
+  },
+  "development": {
+    "label": "baseline-phase3d:DEVELOPMENT",
+    "evaluationModality": "TEXT_TRANSCRIPT_SYNTHETIC_BENCHMARK (NOT_LIVE_SPEECH_ASR_ACCURACY)",
+    "totalScenarios": 377,
+    "correctScenarios": 220,
+    "intentAccuracyPct": 58.36,
+    "macroF1Pct": 63.91,
+    "falseConfirmations": 0,
+    "falseCancellations": 0,
+    "unsupportedIntentTotal": 27,
+    "unsupportedSafeHandlingRatePct": 100,
+    "unsupportedExactRoutingPct": 33.33,
+    "clarificationRatePct": 74.54,
+    "escalationRatePct": 12.73,
+    "fastPathCoveragePct": 56.76,
+    "byLanguage": {
+      "en-IN": {
+        "total": 161,
+        "correct": 98,
+        "accuracyPct": 60.87,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "hi-Hinglish": {
+        "total": 127,
+        "correct": 69,
+        "accuracyPct": 54.33,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "hi-Devanagari": {
+        "total": 72,
+        "correct": 47,
+        "accuracyPct": 65.28,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "code-switch": {
+        "total": 17,
+        "correct": 6,
+        "accuracyPct": 35.29,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      }
+    },
+    "perIntent": {
+      "CONFIRM": {
+        "support": 97,
+        "tp": 29,
+        "fp": 0,
+        "fn": 68,
+        "precision": 100,
+        "recall": 29.9,
+        "f1": 46.03
+      },
+      "CANCEL": {
+        "support": 22,
+        "tp": 3,
+        "fp": 0,
+        "fn": 19,
+        "precision": 100,
+        "recall": 13.64,
+        "f1": 24
+      },
+      "REJECT_DISPUTE": {
+        "support": 15,
+        "tp": 3,
+        "fp": 0,
+        "fn": 12,
+        "precision": 100,
+        "recall": 20,
+        "f1": 33.33
+      },
+      "CALLBACK": {
+        "support": 21,
+        "tp": 12,
+        "fp": 1,
+        "fn": 9,
+        "precision": 92.31,
+        "recall": 57.14,
+        "f1": 70.59
+      },
+      "ADDRESS_CHANGE": {
+        "support": 16,
+        "tp": 8,
+        "fp": 0,
+        "fn": 8,
+        "precision": 100,
+        "recall": 50,
+        "f1": 66.67
+      },
+      "WRONG_RECIPIENT": {
+        "support": 13,
+        "tp": 11,
+        "fp": 3,
+        "fn": 2,
+        "precision": 78.57,
+        "recall": 84.62,
+        "f1": 81.48
+      },
+      "OPT_OUT": {
+        "support": 9,
+        "tp": 4,
+        "fp": 0,
+        "fn": 5,
+        "precision": 100,
+        "recall": 44.44,
+        "f1": 61.54
+      },
+      "QUESTION": {
+        "support": 27,
+        "tp": 15,
+        "fp": 1,
+        "fn": 12,
+        "precision": 93.75,
+        "recall": 55.56,
+        "f1": 69.77
+      },
+      "CLARIFY_SAFE": {
+        "support": 108,
+        "tp": 104,
+        "fp": 150,
+        "fn": 4,
+        "precision": 40.94,
+        "recall": 96.3,
+        "f1": 57.46
+      },
+      "HUMAN_OR_UNSUPPORTED": {
+        "support": 21,
+        "tp": 3,
+        "fp": 0,
+        "fn": 18,
+        "precision": 100,
+        "recall": 14.29,
+        "f1": 25
+      },
+      "IDENTITY_VERIFIED": {
+        "support": 6,
+        "tp": 6,
+        "fp": 0,
+        "fn": 0,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100
+      },
+      "IDENTITY_INCOMPLETE": {
+        "support": 19,
+        "tp": 19,
+        "fp": 2,
+        "fn": 0,
+        "precision": 90.48,
+        "recall": 100,
+        "f1": 95
+      },
+      "VOICEMAIL_OR_SILENCE": {
+        "support": 3,
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100
+      }
+    },
+    "misses": [
+      {
+        "id": "HIST-DEV-060",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "CALLBACK"
+      },
+      {
+        "id": "HIST-DEV-090",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "WRONG_RECIPIENT"
+      },
+      {
+        "id": "P4A-DEV-S001",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S002",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S003",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S004",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S005",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S006",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S007",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S008",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S009",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S010",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S011",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S012",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S013",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S014",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S015",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S016",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S017",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S018",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S019",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S020",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S021",
+        "category": "NATURAL_HINDI_LATIN",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S022",
+        "category": "NATURAL_HINDI_LATIN",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S023",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S024",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S025",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S026",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S027",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S028",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S029",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S030",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S031",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S032",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S033",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S034",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S035",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S036",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S037",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S038",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S039",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S040",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S041",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S042",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S043",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S044",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S047",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S048",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S049",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S050",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S051",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S052",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S055",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S056",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S057",
+        "category": "REPEATED_WORDS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S060",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S061",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S062",
+        "category": "HESITATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S064",
+        "category": "HESITATION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "WRONG_RECIPIENT"
+      },
+      {
+        "id": "P4A-DEV-S074",
+        "category": "DOUBLE_NEGATION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "WRONG_RECIPIENT"
+      },
+      {
+        "id": "P4A-DEV-S082",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S083",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S084",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S085",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S105",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S107",
+        "category": "SELF_CORRECTION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S108",
+        "category": "SELF_CORRECTION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S109",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S110",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S113",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S114",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S120",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S121",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S122",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S123",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S124",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S125",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S126",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S127",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S128",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S129",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S130",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S131",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S132",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S133",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S134",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S135",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S136",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S137",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S138",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S139",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S140",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S141",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S144",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S145",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S148",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S149",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S150",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S151",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S152",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S154",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S155",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S157",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-DEV-S163",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S164",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S165",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S166",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S167",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-DEV-S170",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S171",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S172",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S174",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S175",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S176",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S177",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S179",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S180",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S181",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S182",
+        "category": "HINGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S185",
+        "category": "DEVANAGARI",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S191",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S192",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S193",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S194",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S195",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S196",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S197",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S198",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S199",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S200",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S201",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S202",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S203",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S204",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-S205",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "QUESTION"
+      },
+      {
+        "id": "P4A-DEV-S208",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M001",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M003",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M004",
+        "category": "INTERRUPTIONS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M005",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M006",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M007",
+        "category": "DOUBLE_NEGATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M008",
+        "category": "CONDITIONAL_CONFIRMATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M010",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M011",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M012",
+        "category": "SELF_CORRECTION",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M013",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M014",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M016",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M017",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M018",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M019",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M021",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M023",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M025",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M026",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-DEV-M027",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      }
+    ]
+  },
+  "heldOut": {
+    "label": "baseline-phase3d:HELD_OUT",
+    "evaluationModality": "TEXT_TRANSCRIPT_SYNTHETIC_BENCHMARK (NOT_LIVE_SPEECH_ASR_ACCURACY)",
+    "totalScenarios": 183,
+    "correctScenarios": 91,
+    "intentAccuracyPct": 49.73,
+    "macroF1Pct": 53.74,
+    "falseConfirmations": 0,
+    "falseCancellations": 1,
+    "unsupportedIntentTotal": 15,
+    "unsupportedSafeHandlingRatePct": 100,
+    "unsupportedExactRoutingPct": 26.67,
+    "clarificationRatePct": 79.78,
+    "escalationRatePct": 13.66,
+    "fastPathCoveragePct": 57.38,
+    "byLanguage": {
+      "en-IN": {
+        "total": 78,
+        "correct": 37,
+        "accuracyPct": 47.44,
+        "falseConfirmations": 0,
+        "falseCancellations": 1
+      },
+      "hi-Hinglish": {
+        "total": 61,
+        "correct": 32,
+        "accuracyPct": 52.46,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "hi-Devanagari": {
+        "total": 40,
+        "correct": 21,
+        "accuracyPct": 52.5,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      },
+      "code-switch": {
+        "total": 4,
+        "correct": 1,
+        "accuracyPct": 25,
+        "falseConfirmations": 0,
+        "falseCancellations": 0
+      }
+    },
+    "perIntent": {
+      "CONFIRM": {
+        "support": 44,
+        "tp": 8,
+        "fp": 0,
+        "fn": 36,
+        "precision": 100,
+        "recall": 18.18,
+        "f1": 30.77
+      },
+      "CANCEL": {
+        "support": 15,
+        "tp": 4,
+        "fp": 1,
+        "fn": 11,
+        "precision": 80,
+        "recall": 26.67,
+        "f1": 40
+      },
+      "REJECT_DISPUTE": {
+        "support": 10,
+        "tp": 4,
+        "fp": 0,
+        "fn": 6,
+        "precision": 100,
+        "recall": 40,
+        "f1": 57.14
+      },
+      "CALLBACK": {
+        "support": 10,
+        "tp": 5,
+        "fp": 1,
+        "fn": 5,
+        "precision": 83.33,
+        "recall": 50,
+        "f1": 62.5
+      },
+      "ADDRESS_CHANGE": {
+        "support": 7,
+        "tp": 4,
+        "fp": 0,
+        "fn": 3,
+        "precision": 100,
+        "recall": 57.14,
+        "f1": 72.73
+      },
+      "WRONG_RECIPIENT": {
+        "support": 8,
+        "tp": 5,
+        "fp": 0,
+        "fn": 3,
+        "precision": 100,
+        "recall": 62.5,
+        "f1": 76.92
+      },
+      "OPT_OUT": {
+        "support": 5,
+        "tp": 0,
+        "fp": 0,
+        "fn": 5,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0
+      },
+      "QUESTION": {
+        "support": 11,
+        "tp": 2,
+        "fp": 0,
+        "fn": 9,
+        "precision": 100,
+        "recall": 18.18,
+        "f1": 30.77
+      },
+      "CLARIFY_SAFE": {
+        "support": 51,
+        "tp": 49,
+        "fp": 87,
+        "fn": 2,
+        "precision": 36.03,
+        "recall": 96.08,
+        "f1": 52.41
+      },
+      "HUMAN_OR_UNSUPPORTED": {
+        "support": 12,
+        "tp": 1,
+        "fp": 0,
+        "fn": 11,
+        "precision": 100,
+        "recall": 8.33,
+        "f1": 15.38
+      },
+      "IDENTITY_VERIFIED": {
+        "support": 3,
+        "tp": 2,
+        "fp": 0,
+        "fn": 1,
+        "precision": 100,
+        "recall": 66.67,
+        "f1": 80
+      },
+      "IDENTITY_INCOMPLETE": {
+        "support": 6,
+        "tp": 6,
+        "fp": 3,
+        "fn": 0,
+        "precision": 66.67,
+        "recall": 100,
+        "f1": 80
+      },
+      "VOICEMAIL_OR_SILENCE": {
+        "support": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 100,
+        "recall": 100,
+        "f1": 100
+      }
+    },
+    "misses": [
+      {
+        "id": "HIST-HO-013",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "CALLBACK"
+      },
+      {
+        "id": "HIST-HO-027",
+        "category": "HISTORICAL_V2_REGRESSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "HIST-P3A-19-prior_cancel_blocks_later_confirm",
+        "category": "MULTI_TURN_HISTORICAL",
+        "expected": "CLARIFY_SAFE",
+        "predicted": "CANCEL"
+      },
+      {
+        "id": "P4A-HO-S001",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S002",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S003",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S004",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S005",
+        "category": "NATURAL_ENGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S006",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S007",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S008",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S009",
+        "category": "HINGLISH",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S010",
+        "category": "NATURAL_HINDI_LATIN",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S011",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S012",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S013",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S014",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S015",
+        "category": "DEVANAGARI",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S016",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S017",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S018",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S019",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S020",
+        "category": "GRAMMATICAL_MISTAKES",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S021",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S022",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S023",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S025",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S026",
+        "category": "REPEATED_WORDS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S027",
+        "category": "REPEATED_WORDS",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S028",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S029",
+        "category": "HESITATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S038",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S039",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S046",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S047",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S048",
+        "category": "SELF_CORRECTION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S051",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S052",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S053",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S054",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S055",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S056",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S057",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S058",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S060",
+        "category": "CALLBACK_REQUESTS",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S063",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S064",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S066",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S067",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-HO-S068",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S069",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S070",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S071",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S072",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S073",
+        "category": "PAYMENT_QUESTIONS",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S074",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S075",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S076",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S077",
+        "category": "HINGLISH",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S078",
+        "category": "DEVANAGARI",
+        "expected": "QUESTION",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S079",
+        "category": "NATURAL_ENGLISH",
+        "expected": "QUESTION",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-HO-S080",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S081",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S082",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S083",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S084",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S085",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S086",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S087",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S088",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-S096",
+        "category": "NUMBER_RECOGNITION_MISTAKES",
+        "expected": "IDENTITY_VERIFIED",
+        "predicted": "IDENTITY_INCOMPLETE"
+      },
+      {
+        "id": "P4A-HO-M001",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M002",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M003",
+        "category": "INTERRUPTIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M004",
+        "category": "MULTI_ORDER_CONFUSION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M005",
+        "category": "DOUBLE_NEGATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M006",
+        "category": "CONDITIONAL_CONFIRMATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M007",
+        "category": "CONDITIONAL_CONFIRMATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M008",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M009",
+        "category": "PAST_OR_DEFERRED_CONFIRM",
+        "expected": "CALLBACK",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M010",
+        "category": "SELF_CORRECTION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M011",
+        "category": "ADDRESS_MODIFICATIONS",
+        "expected": "ADDRESS_CHANGE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M012",
+        "category": "PRODUCT_MODIFICATIONS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M013",
+        "category": "UNSUPPORTED_REQUESTS",
+        "expected": "HUMAN_OR_UNSUPPORTED",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M014",
+        "category": "OPT_OUT",
+        "expected": "OPT_OUT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M015",
+        "category": "DELIVERY_DISPUTES",
+        "expected": "REJECT_DISPUTE",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M016",
+        "category": "WRONG_RECIPIENT",
+        "expected": "WRONG_RECIPIENT",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M018",
+        "category": "ASR_TRANSCRIPTION_ERRORS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M019",
+        "category": "CODE_SWITCHING",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M020",
+        "category": "CANCELLATION",
+        "expected": "CANCEL",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M022",
+        "category": "HESITATION",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      },
+      {
+        "id": "P4A-HO-M023",
+        "category": "INFORMAL_INDIAN_EXPRESSIONS",
+        "expected": "CONFIRM",
+        "predicted": "CLARIFY_SAFE"
+      }
+    ]
+  }
+}

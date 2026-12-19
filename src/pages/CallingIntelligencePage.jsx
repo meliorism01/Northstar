@@ -406,7 +406,7 @@ export function CallingIntelligencePage() {
       await refreshAfterActionExecution(
         updated,
         'Callback Scheduled',
-        `Scheduled TRAI-compliant callback (${updated.callbackPreference || callbackWindowDraft}) for ${updated.orderNumber}.`
+        `Scheduled callback (${updated.callbackPreference || callbackWindowDraft}) for ${updated.orderNumber} within merchant calling window.`
       );
     } catch (err) {
       addToast({ title: 'Callback scheduling blocked', message: err?.message || 'Error', tone: 'danger' });
@@ -633,7 +633,7 @@ export function CallingIntelligencePage() {
         }
       />
 
-      {/* Universal COD Invariant & TRAI Compliance Strip */}
+      {/* Universal COD Invariant & Quiet-Hours Window Strip */}
       <div className="rescale-card px-5 py-3.5 border border-[#DFE1F5] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <IconTile icon={ShieldCheck} tone="emerald" size="sm" />
@@ -654,8 +654,8 @@ export function CallingIntelligencePage() {
             }`}
           >
             {overview?.inDndWindowNow
-              ? 'TRAI DND Window Active (Deferring to 09:05 IST)'
-              : 'TRAI Calling Window Open (09:05–21:00 IST)'}
+              ? 'Quiet-Hours Window Active (Deferring to Next Open Slot)'
+              : 'Merchant Calling Window Open (09:05–21:00)'}
           </span>
         </div>
       </div>
@@ -1710,7 +1710,7 @@ export function CallingIntelligencePage() {
             {canOperate && selectedAction.status === 'PENDING_REVIEW' && (
               <div className="space-y-3.5 pt-1">
                 {selectedAction.actionType === 'CALLBACK_REQUEST' && (
-                  <Field label="Preferred TRAI-Safe Callback Window (IST)">
+                  <Field label="Preferred Callback Window (Merchant Timezone)">
                     <select
                       data-testid="callback-window-select"
                       value={callbackWindowDraft}
@@ -1895,7 +1895,7 @@ export function CallingIntelligencePage() {
         open={configOpen}
         onClose={() => setConfigOpen(false)}
         title="Merchant AI Calling Policy"
-        subtitle="Configure voice provider, retry intervals, TRAI calling hours, and order automation."
+        subtitle="Configure voice provider, retry intervals, merchant quiet hours, and order automation."
       >
         {configForm && (
           <form onSubmit={handleSaveConfig} className="space-y-4">

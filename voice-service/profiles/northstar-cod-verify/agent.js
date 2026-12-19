@@ -23,38 +23,84 @@ import { createSessionTelemetry } from '../../src/lib/telemetry.js';
 
 const CAPTURE_SEAL = Symbol('northstar.trustedCapture');
 
+function formatIndianInteger(digitsStr) {
+  const clean = String(digitsStr || '0').replace(/^0+(?=\d)/, '');
+  if (clean.length <= 3) return clean;
+  const lastThree = clean.slice(-3);
+  const leading = clean.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return `${leading},${lastThree}`;
+}
+
+/**
+ * Normalizes prompt text immediately prior to TTS synthesis so currency codes (`INR 1499.00`),
+ * paise, quantities, and acronyms (`COD`) are pronounced naturally in Indian English and Hindi
+ * without altering canonical transcript structure.
+ */
+export function formatTextForSpeechSynthesis(text, lang = 'hi-IN') {
+  if (typeof text !== 'string' || !text) return '';
+  const hi = lang === 'hi-IN';
+  let spoken = text.replace(/\bINR\s+([0-9]+)(?:\.([0-9]{1,2}))?\b/g, (_m, rupees, paise) => {
+    const formattedRupees = formatIndianInteger(rupees);
+    const paiseNum = paise ? Number(paise.padEnd(2, '0')) : 0;
+    if (paiseNum > 0) {
+      return hi
+        ? `${formattedRupees} रुपये ${paiseNum} पैसे`
+        : `${formattedRupees} rupees and ${paiseNum} paise`;
+    }
+    return hi ? `${formattedRupees} रुपये` : `${formattedRupees} rupees`;
+  });
+  spoken = spoken.replace(/\b([2-9]|[1-9][0-9]+)\s*x\s+/gi, (_m, qty) =>
+    hi ? `${qty} पीस ` : `${qty} units of `,
+  );
+  if (hi) {
+    spoken = spoken.replace(/\bCOD\b/g, 'कैश ऑन डिलीवरी');
+  } else {
+    spoken = spoken.replace(/\bCOD\b/g, 'cash on delivery');
+  }
+  return spoken;
+}
+
+function formatItemWithUnits(itemSummary, totalItemUnits, lang) {
+  const summary = typeof itemSummary === 'string' ? itemSummary.trim() : 'COD Order';
+  const units = Number.isInteger(totalItemUnits) && totalItemUnits > 1 ? totalItemUnits : 1;
+  if (units <= 1 || /\b\d+\s*(?:x|units?|pieces?|pcs|पीस)\b/iu.test(summary)) {
+    return summary;
+  }
+  return lang === 'hi-IN' ? `${summary} (${units} पीस)` : `${units} units of ${summary}`;
+}
+
 const PROMPTS = Object.freeze({
   'en-IN': Object.freeze({
-    greeting: "Hello, I am Northstar's automated assistant. This call may be recorded. Please share your full name followed by your order reference. Never share OTPs or payment details.",
-    clarifyIdentity: 'Please state both your full name and your order reference, in that order.',
-    preVerifyCallerInfo: 'I am an automated verification assistant. For your privacy, I can share order details only after you state your full name and order reference, in that order.',
+    greeting: "Hello, I am Northstar's automated assistant. This call may be recorded. Please share your full name and order reference. Never share OTPs.",
+    clarifyIdentity: 'Please share your full name and your order reference.',
+    preVerifyCallerInfo: "I am Northstar's automated assistant. For your privacy, please share your full name and order reference before I share order details.",
     genericCodConfirm: 'Do you want to confirm that order and accept cash on delivery? Please state your decision explicitly.',
-    groundedCodConfirm: ({ merchantName, itemSummary, currency, totalAmount }) =>
-      `Thank you. Your cash-on-delivery order from ${merchantName} for ${itemSummary} totals ${currency} ${totalAmount}. Would you like to confirm this order for cash on delivery?`,
-    deliveryPolicyAnswer: 'Exact delivery timing is shared via tracking updates once your order is confirmed and dispatched; I cannot promise a specific delivery date on this call. Would you like to confirm this cash-on-delivery order?',
-    paymentPolicyAnswer: 'This call only verifies cash on delivery and cannot take payments or links; please never share OTPs or payment details. Would you like to confirm cash on delivery, or have our team review?',
-    genericItemAnswer: 'This call is for your cash-on-delivery order; itemized amount details remain as shown in your order summary. Would you like to confirm this cash-on-delivery order?',
-    groundedItemAnswer: ({ merchantName, itemSummary, currency, totalAmount }) =>
-      `This cash-on-delivery order from ${merchantName} is for ${itemSummary}, with ${currency} ${totalAmount} payable on delivery and no extra discount changes available on this call. Would you like to confirm this order?`,
-    clarifyIntent: 'Please state your decision in full words: say confirm my order, or tell us if you need our team to review.',
-    clarifyNegatedCancel: 'Understood, I will not request cancellation. To confirm cash on delivery, please say confirm my order, or ask for team review.',
-    clarifyConditional: 'I cannot promise custom delivery dates or conditions on this call. Would you like to confirm standard cash on delivery by saying confirm my order, or have our team review?',
+    groundedCodConfirm: ({ merchantName, itemSummary, totalItemUnits, currency, totalAmount }) =>
+      `Thank you. Your COD order from ${merchantName} for ${formatItemWithUnits(itemSummary, totalItemUnits, 'en-IN')} totals ${currency} ${totalAmount}. Would you like to confirm this order?`,
+    deliveryPolicyAnswer: "Delivery timing is shared by tracking link once dispatched; I can't promise a fixed date on this call. Would you like to confirm this COD order?",
+    paymentPolicyAnswer: 'This call only verifies cash on delivery—please never share OTPs or payment details. Would you like to confirm COD, or have our team review?',
+    genericItemAnswer: 'This call is for your COD order; itemized amount details match your order summary. Would you like to confirm this order?',
+    groundedItemAnswer: ({ merchantName, itemSummary, totalItemUnits, currency, totalAmount }) =>
+      `Your COD order from ${merchantName} is for ${formatItemWithUnits(itemSummary, totalItemUnits, 'en-IN')}, with ${currency} ${totalAmount} payable on delivery and no call-side discount changes. Would you like to confirm this order?`,
+    clarifyIntent: "Please tell me clearly: say 'confirm my order', 'cancel my order', or ask for team review.",
+    clarifyNegatedCancel: "Got it, I will not request cancellation. To confirm COD, please say 'confirm my order', or ask for team review.",
+    clarifyConditional: "I can't promise custom delivery dates or conditions on this call. For standard COD, please say 'confirm my order', or ask for team review.",
   }),
   'hi-IN': Object.freeze({
-    greeting: 'नमस्ते, मैं नॉर्थस्टार की स्वचालित सहायक हूँ। यह कॉल रिकॉर्ड हो सकती है। कृपया अपना पूरा नाम और फिर ऑर्डर नंबर बताइए। ओटीपी या पेमेंट की जानकारी न दें।',
-    clarifyIdentity: 'कृपया अपना पूरा नाम और फिर अपना ऑर्डर नंबर दोनों बताइए।',
-    preVerifyCallerInfo: 'मैं एक स्वचालित सत्यापन सहायक हूँ। आपकी सुरक्षा के लिए ऑर्डर की जानकारी बताने से पहले कृपया अपना पूरा नाम और फिर ऑर्डर नंबर बताइए।',
+    greeting: 'नमस्ते, मैं नॉर्थस्टार की स्वचालित सहायक हूँ। यह कॉल रिकॉर्ड हो सकती है। कृपया अपना पूरा नाम और ऑर्डर नंबर बताइए। ओटीपी न बताएँ।',
+    clarifyIdentity: 'कृपया पहले अपना पूरा नाम और फिर ऑर्डर नंबर बताइए।',
+    preVerifyCallerInfo: 'मैं नॉर्थस्टार की स्वचालित सहायक हूँ। आपकी सुरक्षा के लिए ऑर्डर का विवरण बताने से पहले कृपया अपना पूरा नाम और ऑर्डर नंबर बताइए।',
     genericCodConfirm: 'क्या आप उसी ऑर्डर को कन्फर्म करके डिलीवरी पर नकद भुगतान करना चाहते हैं? अपना निर्णय साफ़ बताइए।',
-    groundedCodConfirm: ({ merchantName, itemSummary, currency, totalAmount }) =>
-      `धन्यवाद। ${merchantName} से ${itemSummary} के आपके कैश-ऑन-डिलीवरी ऑर्डर की कुल राशि ${currency} ${totalAmount} है। क्या आप इस ऑर्डर को कन्फर्म करना चाहते हैं?`,
-    deliveryPolicyAnswer: 'सटीक डिलीवरी समय ऑर्डर कन्फर्म और डिस्पैच होने के बाद ट्रैकिंग अपडेट में साझा किया जाता है; मैं इस कॉल पर कोई निश्चित तारीख़ का वादा नहीं कर सकती। क्या आप इस कैश-ऑन-डिलीवरी ऑर्डर को कन्फर्म करना चाहते हैं?',
-    paymentPolicyAnswer: 'इस कॉल पर केवल कैश-ऑन-डिलीवरी सत्यापित होती है और कोई पेमेंट लिंक नहीं लिया जाता; कृपया ओटीपी साझा न करें। क्या आप कैश-ऑन-डिलीवरी कन्फर्म करना चाहते हैं, या टीम से जाँच करवाना चाहते हैं?',
-    genericItemAnswer: 'यह कॉल आपके कैश-ऑन-डिलीवरी ऑर्डर के लिए है; वस्तु और राशि का विवरण आपके ऑर्डर सारांश के अनुसार ही है। क्या आप इस ऑर्डर को कन्फर्म करना चाहते हैं?',
-    groundedItemAnswer: ({ merchantName, itemSummary, currency, totalAmount }) =>
-      `${merchantName} का यह कैश-ऑन-डिलीवरी ऑर्डर ${itemSummary} के लिए है, जिसमें डिलीवरी पर ${currency} ${totalAmount} देय हैं और इस कॉल पर कोई अतिरिक्त छूट उपलब्ध नहीं है। क्या आप इस ऑर्डर को कन्फर्म करना चाहते हैं?`,
-    clarifyIntent: 'कृपया अपना निर्णय पूरे शब्दों में साफ़ बताइए, या बताइए यदि आप हमारी टीम से बात करना चाहते हैं।',
-    clarifyNegatedCancel: 'समझ गई, मैं कैंसिल अनुरोध दर्ज नहीं करूँगी। कैश-ऑन-डिलीवरी कन्फर्म करने के लिए कृपया कहें ऑर्डर कन्फर्म कर दो, या टीम समीक्षा बताइए।',
-    clarifyConditional: 'मैं इस कॉल पर विशेष डिलीवरी समय या शर्त का वादा नहीं कर सकती। क्या आप सामान्य कैश-ऑन-डिलीवरी के लिए ऑर्डर कन्फर्म कर दो कहना चाहते हैं, या टीम समीक्षा चाहते हैं?',
+    groundedCodConfirm: ({ merchantName, itemSummary, totalItemUnits, currency, totalAmount }) =>
+      `धन्यवाद। ${merchantName} से ${formatItemWithUnits(itemSummary, totalItemUnits, 'hi-IN')} का आपका कैश-ऑन-डिलीवरी ऑर्डर ${currency} ${totalAmount} का है। क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?`,
+    deliveryPolicyAnswer: 'डिलीवरी समय डिस्पैच के बाद ट्रैकिंग अपडेट में मिलेगा; मैं इस कॉल पर निश्चित तारीख़ का वादा नहीं कर सकती। क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?',
+    paymentPolicyAnswer: 'इस कॉल पर केवल कैश-ऑन-डिलीवरी की पुष्टि होती है—कृपया ओटीपी साझा न करें। क्या आप ऑर्डर कन्फर्म करना चाहते हैं, या टीम से बात करना चाहते हैं?',
+    genericItemAnswer: 'यह कॉल आपके कैश-ऑन-डिलीवरी ऑर्डर के लिए है; सामान और राशि आपके ऑर्डर सारांश के अनुसार हैं। क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?',
+    groundedItemAnswer: ({ merchantName, itemSummary, totalItemUnits, currency, totalAmount }) =>
+      `${merchantName} से आपका ऑर्डर ${formatItemWithUnits(itemSummary, totalItemUnits, 'hi-IN')} के लिए है, जिसमें डिलीवरी पर ${currency} ${totalAmount} देय हैं और कॉल पर कोई अतिरिक्त छूट उपलब्ध नहीं है। क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?`,
+    clarifyIntent: "कृपया अपना निर्णय साफ़ बताइए—'मेरा ऑर्डर कन्फर्म कर दो' कहें, या हमारी टीम से बात करने के लिए कहें।",
+    clarifyNegatedCancel: "समझ गई, मैं कैंसिल अनुरोध दर्ज नहीं करूँगी। कन्फर्म करने के लिए कृपया 'ऑर्डर कन्फर्म कर दो' कहें, या टीम समीक्षा बताएँ।",
+    clarifyConditional: "मैं इस कॉल पर विशेष डिलीवरी समय या शर्त का वादा नहीं कर सकती। सामान्य कैश-ऑन-डिलीवरी के लिए 'ऑर्डर कन्फर्म कर दो' कहें, या टीम समीक्षा बताएँ।",
   }),
 });
 
@@ -309,8 +355,18 @@ export function closing(result, lang, actionType = null) {
     }
     if (actionType === ActionType.OPT_OUT) {
       return en
-        ? 'Your contact preference has been noted for review and this call will end now. Thank you.'
-        : 'आपकी संपर्क प्राथमिकता समीक्षा के लिए दर्ज कर ली गई है। धन्यवाद।';
+        ? 'Understood. Automated calls to your number are paused immediately, and your preference is noted for review. Thank you.'
+        : 'समझ गई। आपके नंबर पर स्वचालित कॉल तुरंत रोक दी गई हैं और आपकी प्राथमिकता दर्ज कर ली गई है। धन्यवाद।';
+    }
+    if (actionType === ActionType.CANCELLATION_REQUEST) {
+      return en
+        ? 'Your cancellation request has been noted for our merchant team to review. Thank you.'
+        : 'आपका कैंसिल अनुरोध हमारी टीम की समीक्षा के लिए दर्ज कर लिया गया है। धन्यवाद।';
+    }
+    if (actionType === ActionType.HUMAN_ASSISTANCE) {
+      return en
+        ? 'I have noted your request for our support team to assist you. Thank you.'
+        : 'मैंने आपकी सहायता के लिए यह अनुरोध हमारी टीम को भेज दिया है। धन्यवाद।';
     }
     return en ? 'This needs human review. Thank you.' : 'इसकी जाँच हमारी टीम को करनी होगी। धन्यवाद।';
   }
@@ -333,7 +389,14 @@ export const STATIC_ALLOWED_PROMPT_TEXTS = Object.freeze((() => {
       set.add(p[key]);
     }
     for (const res of ['APPLIED', 'CLARIFICATION', 'REVIEW', 'REJECTED', 'UNKNOWN']) {
-      for (const act of [null, ActionType.CALLBACK_REQUEST, ActionType.ADDRESS_CHANGE_REQUEST, ActionType.OPT_OUT]) {
+      for (const act of [
+        null,
+        ActionType.CALLBACK_REQUEST,
+        ActionType.ADDRESS_CHANGE_REQUEST,
+        ActionType.OPT_OUT,
+        ActionType.CANCELLATION_REQUEST,
+        ActionType.HUMAN_ASSISTANCE,
+      ]) {
         const text = closing(res, lang, act);
         if (text) set.add(text);
       }

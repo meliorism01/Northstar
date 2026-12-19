@@ -13,6 +13,7 @@ import com.ordexa.calling.integration.VoiceCallingProvider;
 import com.ordexa.calling.integration.VoiceDispatchCommand;
 import com.ordexa.calling.integration.VoiceDispatchResult;
 import com.ordexa.calling.repository.CallAttemptRepository;
+import com.ordexa.calling.repository.CallBusinessActionRepository;
 import com.ordexa.calling.repository.CallSessionRepository;
 import com.ordexa.calling.repository.CallingConfigurationRepository;
 import com.ordexa.calling.repository.CustomerCallingPreferenceRepository;
@@ -50,6 +51,7 @@ public class DispatchCoordinator {
     private final CallAttemptRepository attempts;
     private final CallingConfigurationRepository configs;
     private final CustomerCallingPreferenceRepository preferences;
+    private final CallBusinessActionRepository businessActions;
     private final EntityManager em;
     private final CallingProperties settings;
     private final Map<String, VoiceCallingProvider> providers;
@@ -58,11 +60,21 @@ public class DispatchCoordinator {
     public DispatchCoordinator(DispatchOutbox outbox, CallSessionRepository sessions, CallAttemptRepository attempts,
                                CallingConfigurationRepository configs, CustomerCallingPreferenceRepository preferences,
                                EntityManager em, CallingProperties settings, List<VoiceCallingProvider> providers, Clock clock) {
+        this(outbox, sessions, attempts, configs, preferences, null, em, settings, providers, clock);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DispatchCoordinator(DispatchOutbox outbox, CallSessionRepository sessions, CallAttemptRepository attempts,
+                               CallingConfigurationRepository configs, CustomerCallingPreferenceRepository preferences,
+                               @org.springframework.beans.factory.annotation.Autowired(required = false)
+                               CallBusinessActionRepository businessActions,
+                               EntityManager em, CallingProperties settings, List<VoiceCallingProvider> providers, Clock clock) {
         this.outbox = outbox;
         this.sessions = sessions;
         this.attempts = attempts;
         this.configs = configs;
         this.preferences = preferences;
+        this.businessActions = businessActions;
         this.em = em;
         this.settings = settings;
         this.providers = providers.stream().collect(Collectors.toMap(VoiceCallingProvider::providerCode, Function.identity()));
@@ -99,8 +111,12 @@ public class DispatchCoordinator {
             return Optional.empty();
         }
         var now = OffsetDateTime.now(clock);
-        var allowed = CallingDndPolicy.adjustForDnd(now, cfg.getDndStartHourIst(),
-                cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst());
+        var allowed = CallingDndPolicy.adjustForDnd(
+                now,
+                CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone()),
+                cfg.getDndStartHourIst(),
+                cfg.getDndEndHourIst(),
+                cfg.getDndResumeMinuteIst());
         if (allowed.isAfter(now)) {
             outbox.move(row, READY, "DND_DEFERRED", null, outbox.now().plus(Duration.between(now, allowed)));
             s.setNextAttemptAt(allowed);
@@ -135,7 +151,10 @@ public class DispatchCoordinator {
                 && order.getFulfillmentStatus() == FulfillmentStatus.UNFULFILLED
                 && s.getPhoneNumber().equals(CallingDndPolicy.normalizeToE164(customer.getPhoneNumber()))
                 && !preferences.findByMerchantIdAndCustomerId(s.getMerchantId(), customer.getId())
-                        .map(CustomerCallingPreference::isOptedOut).orElse(false);
+                        .map(CustomerCallingPreference::isOptedOut).orElse(false)
+                && (businessActions == null || !businessActions
+                        .existsByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(
+                                s.getMerchantId(), customer.getId()));
     }
 
     public boolean finish(Claim claim, VoiceDispatchResult result) {

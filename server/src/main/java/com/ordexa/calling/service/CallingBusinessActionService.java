@@ -8,9 +8,11 @@ import com.ordexa.calling.dto.CallBusinessActionDtos.ApproveOptOutActionRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.AssignEscalationActionRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionDto;
 import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionSummaryDto;
+import com.ordexa.calling.dto.CallBusinessActionDtos.CustomerContactEligibilityDto;
 import com.ordexa.calling.dto.CallBusinessActionDtos.HumanEscalationResolutionOutcome;
 import com.ordexa.calling.dto.CallBusinessActionDtos.RejectBusinessActionRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.ResolveEscalationActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.RestoreCustomerContactRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.ScheduleCallbackActionRequest;
 import com.ordexa.calling.dto.OutcomeDecision;
 import com.ordexa.calling.dto.OutcomeProposal;
@@ -26,6 +28,7 @@ import com.ordexa.calling.entity.CallSession;
 import com.ordexa.calling.entity.CallSessionStatus;
 import com.ordexa.calling.entity.CallingConfiguration;
 import com.ordexa.calling.entity.CustomerCallingPreference;
+import com.ordexa.calling.entity.OptOutScope;
 import com.ordexa.calling.repository.CallBusinessActionRepository;
 import com.ordexa.calling.repository.CallEventRepository;
 import com.ordexa.calling.repository.CallSessionRepository;
@@ -90,14 +93,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Authoritative Spring Boot business-action execution service for Phase 3D.
+ * Authoritative Spring Boot business-action execution service.
  *
  * Enforces:
  *   1. Durable persistence of every post-call business action proposal and auto-applied confirmation.
- *   2. TRAI-DND-compliant callback scheduling bounded by {@code maxAttempts}.
+ *   2. Merchant quiet-hours & timezone callback scheduling bounded by {@code maxAttempts} and expiry limits.
  *   3. Optimistic-locked ({@code expectedOrderVersion}) operator approval/rejection workflows for
  *      order cancellation and shipping address updates.
- *   4. Workspace-wide customer Do-Not-Call opt-out enforcement across Calling, NBIE, and WhatsApp.
+ *   4. Immediate provisional voice opt-out suppression and channel-scoped ({@code VOICE_ONLY} vs
+ *      {@code ALL_CHANNELS}) communication opt-out enforcement with ADMIN-authorized restoration.
  *   5. Human specialist escalation assignment, SLA tracking, and auditable resolution.
  *   6. Synchronous RTO V2 and NBIE post-call intelligence refresh on every state transition.
  */
@@ -106,6 +110,9 @@ public class CallingBusinessActionService {
 
     private static final Set<CallBusinessActionStatus> OPEN_STATUSES =
             EnumSet.of(CallBusinessActionStatus.PENDING_REVIEW, CallBusinessActionStatus.SCHEDULED);
+    private static final java.util.regex.Pattern ALL_CHANNEL_OPT_OUT_PATTERN = java.util.regex.Pattern.compile(
+            "(?iu)\\b(whatsapp|whats\\s*app|sms|message|messages|text\\s+me|email|any\\s+channel|all\\s+channel|all\\s+contact|stop\\s+contacting|never\\s+contact)\\b"
+                    + "|(मैसेज|संदेश|व्हाट्सएप|व्हाट्सऐप|ईमेल|किसी\\s+भी\\s+माध्यम|कोई\\s+संपर्क\\s+मत)");
 
     private final CallBusinessActionRepository actionRepository;
     private final CallSessionRepository sessionRepository;
@@ -251,10 +258,170 @@ public class CallingBusinessActionService {
                 meta,
                 now);
 
+        if (actionType == CallBusinessActionType.OPT_OUT) {
+            OptOutScope detectedScope = classifyOptOutScope(proposal);
+            entity.activateProvisionalOptOut(detectedScope, now);
+            applyImmediateProvisionalCustomerOptOut(session, detectedScope, now);
+        }
+
         if (intel != null) {
             entity.linkIntelligence(intel.rtoAssessmentId(), intel.nbieRecommendationId(), now);
         }
-        return actionRepository.save(entity);
+        return actionRepository.saveAndFlush(entity);
+    }
+
+    @Transactional
+    public CallBusinessAction linkActionIntelligence(
+            CallBusinessAction action,
+            PostCallSyncResult intel,
+            OffsetDateTime when) {
+        if (action == null || intel == null) {
+            return action;
+        }
+        action.linkIntelligence(intel.rtoAssessmentId(), intel.nbieRecommendationId(), when);
+        return actionRepository.save(action);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isVoiceCallingSuppressed(UUID merchantId, UUID customerId) {
+        if (merchantId == null || customerId == null) {
+            return false;
+        }
+        boolean confirmed = preferenceRepository
+                .findByMerchantIdAndCustomerId(merchantId, customerId)
+                .map(CustomerCallingPreference::isOptedOut)
+                .orElse(false);
+        return confirmed
+                || actionRepository.existsByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(merchantId, customerId);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isAllChannelOptedOut(UUID merchantId, UUID customerId) {
+        if (merchantId == null || customerId == null) {
+            return false;
+        }
+        boolean confirmedAll = preferenceRepository
+                .findByMerchantIdAndCustomerId(merchantId, customerId)
+                .map(CustomerCallingPreference::blocksNonVoiceOutreach)
+                .orElse(false);
+        if (confirmedAll) {
+            return true;
+        }
+        return actionRepository.findByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(merchantId, customerId)
+                .stream()
+                .anyMatch(a -> a.getOptOutScope() == OptOutScope.ALL_CHANNELS);
+    }
+
+    public static OptOutScope classifyOptOutScope(OutcomeProposal proposal) {
+        if (proposal == null || proposal.transcriptTurns() == null) {
+            return OptOutScope.VOICE_ONLY;
+        }
+        for (OutcomeProposal.Turn turn : proposal.transcriptTurns()) {
+            if (turn != null && "CUSTOMER".equals(turn.role()) && turn.text() != null
+                    && ALL_CHANNEL_OPT_OUT_PATTERN.matcher(turn.text()).find()) {
+                return OptOutScope.ALL_CHANNELS;
+            }
+        }
+        return OptOutScope.VOICE_ONLY;
+    }
+
+    private void applyImmediateProvisionalCustomerOptOut(
+            CallSession triggeringSession,
+            OptOutScope scope,
+            OffsetDateTime now) {
+        UUID merchantId = triggeringSession.getMerchantId();
+        UUID customerId = triggeringSession.getCustomer().getId();
+
+        // Immediately cancel all READY outbox dispatches and halt sibling open/scheduled sessions
+        List<CallSession> customerSessions =
+                sessionRepository.findByMerchantIdAndCustomer_IdOrderByCreatedAtDesc(merchantId, customerId);
+        for (CallSession cs : customerSessions) {
+            outbox.cancelReadyForSession(cs.getId(), now, "PROVISIONAL_OPT_OUT_SUPPRESSED");
+            cs.setDoNotCallFurther(true);
+            cs.setNextAttemptAt(null);
+            if (!cs.getId().equals(triggeringSession.getId()) && !cs.getStatus().isTerminal()) {
+                cs.setStatus(CallSessionStatus.STOPPED);
+                cs.setCompletedAt(now);
+                cs.setRecommendedAction("Provisionally suppressed due to authenticated customer opt-out (" + scope + ").");
+                recordCallEvent(cs, null, "PROVISIONAL_OPT_OUT_SUPPRESSED", "VOICE_WEBHOOK",
+                        "scope=" + scope + " sourceSession=" + triggeringSession.getId(), now);
+            }
+            sessionRepository.save(cs);
+        }
+
+        // Cancel any previously scheduled callbacks across all orders of this customer
+        List<CallBusinessAction> scheduledActions = actionRepository.findByMerchantIdAndCustomerIdAndStatusIn(
+                merchantId, customerId, List.of(CallBusinessActionStatus.SCHEDULED));
+        for (CallBusinessAction sa : scheduledActions) {
+            sa.markResolved(
+                    CallBusinessActionStatus.CANCELLED,
+                    "PROVISIONAL_OPT_OUT_SUPPRESSED",
+                    "Scheduled callback cancelled immediately upon authenticated customer opt-out",
+                    null,
+                    "SYSTEM",
+                    null,
+                    now);
+            actionRepository.save(sa);
+        }
+
+        if (scope == OptOutScope.ALL_CHANNELS) {
+            InterventionCustomerConsent consent = consentRepository
+                    .findByMerchantIdAndCustomerId(merchantId, customerId)
+                    .orElse(null);
+            if (consent == null) {
+                consent = new InterventionCustomerConsent(
+                        merchantId,
+                        customerId,
+                        ConsentStatus.DENIED,
+                        "NONE",
+                        "PROVISIONAL_ALL_CHANNEL_OPT_OUT",
+                        null,
+                        now);
+            } else {
+                consent.updateConsent(
+                        ConsentStatus.DENIED, "NONE", "PROVISIONAL_ALL_CHANNEL_OPT_OUT", null, now);
+            }
+            consentRepository.save(consent);
+        }
+    }
+
+    @Transactional
+    public boolean expireOverdueScheduledCallbacks(
+            CallSession session,
+            OffsetDateTime expiryCutoff,
+            OffsetDateTime now) {
+        List<CallBusinessAction> scheduled = actionRepository.findByMerchantIdAndOrderIdAndStatusIn(
+                session.getMerchantId(),
+                session.getOrder().getId(),
+                List.of(CallBusinessActionStatus.SCHEDULED));
+        boolean expiredAny = false;
+        for (CallBusinessAction cb : scheduled) {
+            if (cb.getScheduledCallbackAt() != null && cb.getScheduledCallbackAt().isBefore(expiryCutoff)) {
+                cb.markResolved(
+                        CallBusinessActionStatus.CANCELLED,
+                        "CALLBACK_WINDOW_EXPIRED",
+                        "Scheduled callback expired before execution; routed to operator review",
+                        null,
+                        "QUEUE_SCHEDULER",
+                        null,
+                        now);
+                actionRepository.save(cb);
+                expiredAny = true;
+            }
+        }
+        if (expiredAny) {
+            outbox.cancelReadyForSession(session.getId(), now, "CALLBACK_WINDOW_EXPIRED");
+            session.setStatus(CallSessionStatus.ESCALATED);
+            session.setDoNotCallFurther(true);
+            session.setNextAttemptAt(null);
+            session.setCompletedAt(now);
+            session.setRecommendedAction("Scheduled callback window expired before dispatch; review before dialing.");
+            sessionRepository.save(session);
+            postCallIntelligence.synchronize(session, null, "QUEUE_SCHEDULER", null, false);
+            recordCallEvent(session, null, "CALLBACK_WINDOW_EXPIRED", "QUEUE_SCHEDULER",
+                    "cutoff=" + expiryCutoff, now);
+        }
+        return expiredAny;
     }
 
     @Transactional
@@ -488,12 +655,9 @@ public class CallingBusinessActionService {
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
 
-        CustomerCallingPreference pref = preferenceRepository
-                .findByMerchantIdAndCustomerId(ctx.merchantId(), customer.getId())
-                .orElse(null);
-        if (pref != null && pref.isOptedOut()) {
+        if (isVoiceCallingSuppressed(ctx.merchantId(), customer.getId())) {
             throw new OrdexaException(
-                    "Cannot schedule callback: customer has an active Do-Not-Call opt-out",
+                    "Cannot schedule callback: customer has an active or provisional voice opt-out",
                     ErrorCode.CALL_ACTION_NOT_ALLOWED,
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
@@ -546,6 +710,7 @@ public class CallingBusinessActionService {
 
         OffsetDateTime resolvedSlot = CallingDndPolicy.resolveCallbackSlot(
                 now,
+                CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone()),
                 effectivePref,
                 explicitSlot,
                 cfg.getRetryBackoffMinutes1(),
@@ -718,16 +883,14 @@ public class CallingBusinessActionService {
         if (Boolean.TRUE.equals(request.scheduleVerificationCallback())
                 && CallingEnrollmentService.isEligibleForInitialVerification(order)) {
             CallingConfiguration cfg = configRepository.findByMerchantId(ctx.merchantId()).orElse(null);
-            boolean optedOut = preferenceRepository
-                    .findByMerchantIdAndCustomerId(ctx.merchantId(), customer.getId())
-                    .map(CustomerCallingPreference::isOptedOut)
-                    .orElse(false);
+            boolean optedOut = isVoiceCallingSuppressed(ctx.merchantId(), customer.getId());
             String normPhone = CallingDndPolicy.normalizeToE164(customer.getPhoneNumber());
             if (cfg != null && cfg.isEnabled() && !optedOut && normPhone != null
                     && session.getAttemptCount() < Math.min(session.getMaxAttempts(), cfg.getMaxAttempts())
                     && outbox.canScheduleCallback(session)) {
                 OffsetDateTime slot = CallingDndPolicy.resolveCallbackSlot(
                         now,
+                        CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone()),
                         CallbackPreference.LATER,
                         null,
                         cfg.getRetryBackoffMinutes1(),
@@ -800,19 +963,24 @@ public class CallingBusinessActionService {
         Customer customer = bundle.customer();
         OffsetDateTime now = OffsetDateTime.now(clock);
 
+        OptOutScope effectiveScope = (request != null && request.scope() != null)
+                ? request.scope()
+                : (action.getOptOutScope() != null ? action.getOptOutScope() : OptOutScope.VOICE_ONLY);
         String reason = (request != null && request.note() != null && !request.note().isBlank())
                 ? request.note().trim()
-                : "Customer Do-Not-Call opt-out verified from voice call";
+                : "Customer opt-out verified from voice call (" + effectiveScope + ")";
 
-        enforceWorkspaceCustomerOptOut(ctx.merchantId(), customer.getId(), ctx.userId(), reason, now);
+        enforceWorkspaceCustomerOptOut(ctx.merchantId(), customer.getId(), ctx.userId(), reason, effectiveScope, now);
 
         session.setStatus(CallSessionStatus.STOPPED);
         session.setDoNotCallFurther(true);
         session.setNextAttemptAt(null);
         session.setCompletedAt(now);
-        session.setRecommendedAction("Customer Do-Not-Call opt-out enforced across workspace.");
+        session.setRecommendedAction("Customer opt-out (" + effectiveScope + ") enforced across workspace.");
         sessionRepository.save(session);
 
+        action.setOptOutScope(effectiveScope);
+        action.clearProvisionalOptOut(now);
         action.markResolved(
                 CallBusinessActionStatus.APPROVED,
                 "CUSTOMER_OPT_OUT_ENFORCED",
@@ -828,9 +996,9 @@ public class CallingBusinessActionService {
         CallBusinessAction saved = actionRepository.save(action);
 
         recordCallEvent(session, action.getCallAttemptId(), "CUSTOMER_OPT_OUT_ENFORCED", ctx.fullName(),
-                "scope=MERCHANT_CUSTOMER channelsPermitted=NONE", now);
+                "scope=" + effectiveScope, now);
         recordAudit(ctx, "CALL_OPT_OUT_APPROVED", saved.getId(),
-                "Enforced customer DNC opt-out for order " + order.getOrderNumber(), clientIp);
+                "Enforced customer opt-out (" + effectiveScope + ") for order " + order.getOrderNumber(), clientIp);
 
         return toDtosBatch(ctx.merchantId(), List.of(saved)).get(0);
     }
@@ -842,28 +1010,66 @@ public class CallingBusinessActionService {
             UUID actorUserId,
             String reason,
             OffsetDateTime now) {
+        enforceWorkspaceCustomerOptOut(merchantId, customerId, actorUserId, reason, OptOutScope.ALL_CHANNELS, now);
+    }
+
+    @Transactional
+    public void enforceWorkspaceCustomerOptOut(
+            UUID merchantId,
+            UUID customerId,
+            UUID actorUserId,
+            String reason,
+            OptOutScope scope,
+            OffsetDateTime now) {
+        OptOutScope resolvedScope = scope != null ? scope : OptOutScope.ALL_CHANNELS;
         CustomerCallingPreference pref = preferenceRepository
                 .findByMerchantIdAndCustomerId(merchantId, customerId)
                 .orElseGet(() -> new CustomerCallingPreference(merchantId, customerId));
-        pref.markOptedOut(reason, now);
+        pref.markOptedOut(reason, resolvedScope, now);
         preferenceRepository.save(pref);
+
+        for (CallBusinessAction prov : actionRepository
+                .findByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(merchantId, customerId)) {
+            prov.clearProvisionalOptOut(now);
+            actionRepository.save(prov);
+        }
 
         InterventionCustomerConsent consent = consentRepository
                 .findByMerchantIdAndCustomerId(merchantId, customerId)
                 .orElse(null);
-        if (consent == null) {
-            consent = new InterventionCustomerConsent(
-                    merchantId,
-                    customerId,
-                    ConsentStatus.DENIED,
-                    "NONE",
-                    "VOICE_CALL_OPT_OUT_VERIFIED",
-                    actorUserId,
-                    now);
-        } else {
-            consent.updateConsent(ConsentStatus.DENIED, "NONE", "VOICE_CALL_OPT_OUT_VERIFIED", actorUserId, now);
+        if (resolvedScope == OptOutScope.ALL_CHANNELS) {
+            if (consent == null) {
+                consent = new InterventionCustomerConsent(
+                        merchantId,
+                        customerId,
+                        ConsentStatus.DENIED,
+                        "NONE",
+                        "ALL_CHANNEL_OPT_OUT_VERIFIED",
+                        actorUserId,
+                        now);
+            } else {
+                consent.updateConsent(ConsentStatus.DENIED, "NONE", "ALL_CHANNEL_OPT_OUT_VERIFIED", actorUserId, now);
+            }
+            consentRepository.save(consent);
+        } else if (consent != null) {
+            // VOICE_ONLY: strip VOICE_SANDBOX while retaining any separately consented non-voice channels (e.g., WHATSAPP_LINK)
+            List<String> retainedNonVoice = java.util.Arrays.stream(
+                            consent.getPermittedChannels() != null ? consent.getPermittedChannels().split(",") : new String[0])
+                    .map(String::trim)
+                    .filter(ch -> !ch.isEmpty() && !"NONE".equalsIgnoreCase(ch) && !"VOICE_SANDBOX".equalsIgnoreCase(ch))
+                    .toList();
+            if (consent.getConsentStatus() == ConsentStatus.GRANTED && !retainedNonVoice.isEmpty()) {
+                consent.updateConsent(
+                        ConsentStatus.GRANTED,
+                        String.join(",", retainedNonVoice),
+                        "VOICE_OPT_OUT_NON_VOICE_RETAINED",
+                        actorUserId,
+                        now);
+            } else {
+                consent.updateConsent(ConsentStatus.DENIED, "NONE", "VOICE_CALL_OPT_OUT_VERIFIED", actorUserId, now);
+            }
+            consentRepository.save(consent);
         }
-        consentRepository.save(consent);
 
         // Stop all active/scheduled calling sessions and outbox dispatches for this customer in this workspace
         List<CallSession> customerSessions =
@@ -875,7 +1081,7 @@ public class CallingBusinessActionService {
             if (!cs.getStatus().isTerminal()) {
                 cs.setStatus(CallSessionStatus.STOPPED);
                 cs.setCompletedAt(now);
-                cs.setRecommendedAction("Suppressed due to workspace customer Do-Not-Call opt-out.");
+                cs.setRecommendedAction("Suppressed due to workspace customer opt-out (" + resolvedScope + ").");
             }
             sessionRepository.save(cs);
         }
@@ -887,13 +1093,90 @@ public class CallingBusinessActionService {
             sa.markResolved(
                     CallBusinessActionStatus.CANCELLED,
                     "CUSTOMER_OPTED_OUT",
-                    "Scheduled callback cancelled due to customer DNC opt-out",
+                    "Scheduled callback cancelled due to customer opt-out",
                     actorUserId,
                     "SYSTEM",
                     null,
                     now);
             actionRepository.save(sa);
         }
+    }
+
+    @Transactional
+    public CustomerContactEligibilityDto restoreCustomerContactEligibility(
+            UUID customerId,
+            RestoreCustomerContactRequest request,
+            String clientIp) {
+        TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
+        Customer customer = customerRepository.findByIdAndMerchantId(customerId, ctx.merchantId())
+                .orElseThrow(() -> new ResourceNotFoundException("Customer not found in active merchant workspace"));
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        String reason = request.reason().trim();
+
+        CustomerCallingPreference pref = preferenceRepository
+                .findByMerchantIdAndCustomerId(ctx.merchantId(), customer.getId())
+                .orElseGet(() -> new CustomerCallingPreference(ctx.merchantId(), customer.getId()));
+        pref.restoreContactEligibility(ctx.userId(), reason, now);
+        preferenceRepository.save(pref);
+
+        List<CallBusinessAction> provActions = actionRepository
+                .findByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(ctx.merchantId(), customer.getId());
+        for (CallBusinessAction prov : provActions) {
+            prov.clearProvisionalOptOut(now);
+            prov.getSanitizedMetadata().put("restoredByUserId", ctx.userId().toString());
+            prov.getSanitizedMetadata().put("restoredAt", now.toString());
+            actionRepository.save(prov);
+        }
+
+        if (Boolean.TRUE.equals(request.restoreNonVoiceConsent())) {
+            consentRepository.findByMerchantIdAndCustomerId(ctx.merchantId(), customer.getId())
+                    .ifPresent(c -> {
+                        if (c.getConsentStatus() == ConsentStatus.DENIED) {
+                            c.updateConsent(
+                                    ConsentStatus.GRANTED,
+                                    "WHATSAPP_SANDBOX",
+                                    "ADMIN_AUTHORIZED_RESTORATION",
+                                    ctx.userId(),
+                                    now);
+                            consentRepository.save(c);
+                        }
+                    });
+        }
+
+        behaviouralEventRepository.save(new CustomerBehaviouralEvent(
+                UUID.randomUUID(),
+                ctx.merchantId(),
+                customer.getId(),
+                null,
+                CustomerBehaviouralEventType.CUSTOMER_PROFILE_UPDATED,
+                "Automated voice contact eligibility restored by ADMIN",
+                reason,
+                now));
+
+        List<CallSession> customerSessions =
+                sessionRepository.findByMerchantIdAndCustomer_IdOrderByCreatedAtDesc(ctx.merchantId(), customer.getId());
+        if (!customerSessions.isEmpty()) {
+            recordCallEvent(customerSessions.get(0), null, "CONTACT_ELIGIBILITY_RESTORED", ctx.fullName(),
+                    "reason=" + reason, now);
+        }
+
+        auditLogRepository.save(new AuditLog(
+                ctx.merchantId(),
+                ctx.userId(),
+                "CALL_OPT_OUT_RESTORED",
+                "CUSTOMER",
+                customer.getId().toString(),
+                "Restored automated contact eligibility for customer " + customer.getId() + ": " + reason,
+                clientIp));
+
+        return new CustomerContactEligibilityDto(
+                customer.getId(),
+                false,
+                false,
+                false,
+                null,
+                "Automated voice contact eligibility restored by authorized administrator.",
+                now);
     }
 
     // ── 5. Human Escalation Assignment & Resolution ──────────────────────────
@@ -1117,6 +1400,11 @@ public class CallingBusinessActionService {
         OffsetDateTime now = OffsetDateTime.now(clock);
         String note = request.note().trim();
 
+        if (action.getActionType() == CallBusinessActionType.OPT_OUT && action.isProvisionalOptOutActive()) {
+            // Preserve provisional automated calling suppression until an ADMIN executes explicit restoration
+            action.getSanitizedMetadata().put("requiresAdminRestoration", true);
+        }
+
         action.markResolved(
                 CallBusinessActionStatus.REJECTED,
                 "OPERATOR_REJECTED_PROPOSAL",
@@ -1268,10 +1556,7 @@ public class CallingBusinessActionService {
             RtoRiskAssessmentRecord rto = a.getRtoAssessmentId() != null ? rtoById.get(a.getRtoAssessmentId()) : null;
             InterventionRecommendation rec = a.getNbieRecommendationId() != null ? recById.get(a.getNbieRecommendationId()) : null;
 
-            boolean optedOut = c != null && preferenceRepository
-                    .findByMerchantIdAndCustomerId(merchantId, c.getId())
-                    .map(CustomerCallingPreference::isOptedOut)
-                    .orElse(false);
+            boolean optedOut = c != null && isVoiceCallingSuppressed(merchantId, c.getId());
 
             Integer rtoScore = rto != null
                     ? rto.getRiskScore()

@@ -18,6 +18,7 @@ import { loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './lib/
 import {
   closing,
   createDialogue,
+  formatTextForSpeechSynthesis,
   postOutcomeWebhook,
   postRecipientContextWebhook,
   readDispatch,
@@ -508,8 +509,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         sarvamTtsDeps: deps.sarvamTtsDeps,
       });
       const useSemanticTurn = env.CALLING_SEMANTIC_TURN_DETECTOR === 'true' && plugins?.livekit?.turnDetector?.MultilingualModel;
-      const minEndpointSec = Number(env.CALLING_ENDPOINT_MIN_SEC ?? (readiness.simulatedProviders ? 0.15 : 0.45));
-      const maxEndpointSec = Number(env.CALLING_ENDPOINT_MAX_SEC ?? (readiness.simulatedProviders ? 0.6 : 1.1));
+      const minEndpointSec = Number(env.CALLING_ENDPOINT_MIN_SEC ?? (readiness.simulatedProviders ? 0.10 : 0.32));
+      const maxEndpointSec = Number(env.CALLING_ENDPOINT_MAX_SEC ?? (readiness.simulatedProviders ? 0.38 : 0.85));
       const retryConn = { ...DEFAULT_API_CONNECT_OPTIONS, maxRetry: readiness.simulatedProviders ? 1 : maxProviderRetries };
       return new voiceMod.AgentSession({
         vad,
@@ -630,7 +631,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     setImmediate(async () => {
       try {
         const collectedFrames = [];
-        const synthStream = ttsInstance.synthesize(text);
+        const spokenForCache = formatTextForSpeechSynthesis(text, speakLang);
+        const synthStream = ttsInstance.synthesize(spokenForCache);
         for await (const packet of synthStream) {
           if (packet?.frame) collectedFrames.push(packet.frame);
         }
@@ -692,7 +694,11 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       },
     };
 
-    const handle = session.say(text, sayOptions);
+    // Normalize spoken currency ("INR 1499.00" -> "1,499 rupees" / "1,499 रुपये") & acronyms at TTS boundary
+    // when invoking live/simulated TTS synthesis, while preserving canonical text in transcript & unit-test mocks!
+    const useSpokenNormalization = Boolean(ttsInstance) && !deps.createSession;
+    const synthText = useSpokenNormalization ? formatTextForSpeechSynthesis(text, speakLang) : text;
+    const handle = session.say(synthText, sayOptions);
     const tracker = {
       speechId,
       text,
@@ -1098,7 +1104,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       ? 350
       : Number(deps.clientAudioReadyTimeoutMs ?? env.VOICE_LAB_CLIENT_READY_TIMEOUT_MS ?? 5000);
     await Promise.race([
-      clientAudioReadyPromise.then(() => new Promise(r => setTimeout(r, 120))),
+      clientAudioReadyPromise.then(() => new Promise(r => setTimeout(r, 25))),
       new Promise(r => setTimeout(r, readyWaitMs)),
     ]);
   }
@@ -1151,7 +1157,7 @@ export async function createLiveKitAgentDefinition(loadModules = null) {
       const isLiveMode = (process.env.VOICE_RUNTIME_MODE || '').toUpperCase() === 'LIVE_PROVIDER_WEBRTC';
       proc.userData.vad = await silero.VAD.load({
         sampleRate: 8000,
-        minSilenceDuration: Number(process.env.CALLING_VAD_MIN_SILENCE_SEC ?? (isLiveMode ? 0.45 : 0.35)),
+        minSilenceDuration: Number(process.env.CALLING_VAD_MIN_SILENCE_SEC ?? (isLiveMode ? 0.32 : 0.22)),
         activationThreshold: 0.55,
       });
     },

@@ -4,6 +4,7 @@ import com.ordexa.calling.dto.OutcomeProposal.CallbackPreference;
 import com.ordexa.calling.entity.CallBusinessActionStatus;
 import com.ordexa.calling.entity.CallBusinessActionType;
 import com.ordexa.calling.entity.CallSessionStatus;
+import com.ordexa.calling.entity.OptOutScope;
 import com.ordexa.order.entity.OrderStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -104,7 +105,31 @@ public final class CallBusinessActionDtos {
     ) {}
 
     public record ApproveOptOutActionRequest(
-            @Size(max = 512) String note
+            @Size(max = 512) String note,
+            OptOutScope scope
+    ) {
+        public ApproveOptOutActionRequest(String note) {
+            this(note, null);
+        }
+    }
+
+    public record RestoreCustomerContactRequest(
+            @NotBlank @Size(min = 10, max = 512) String reason,
+            Boolean restoreNonVoiceConsent
+    ) {
+        public RestoreCustomerContactRequest(String reason) {
+            this(reason, false);
+        }
+    }
+
+    public record CustomerContactEligibilityDto(
+            UUID customerId,
+            boolean voiceCallingSuppressed,
+            boolean provisionalSuppressionActive,
+            boolean confirmedOptOut,
+            OptOutScope optOutScope,
+            String statusSummary,
+            OffsetDateTime updatedAt
     ) {}
 
     public record AssignEscalationActionRequest(

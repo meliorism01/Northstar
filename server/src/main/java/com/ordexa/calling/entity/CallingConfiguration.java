@@ -54,6 +54,9 @@ public class CallingConfiguration {
     @Column(name = "dnd_resume_minute_ist", nullable = false)
     private int dndResumeMinuteIst = 5;
 
+    @Column(name = "merchant_timezone", nullable = false, length = 64)
+    private String merchantTimezone = "Asia/Kolkata";
+
     @Column(name = "auto_confirm_order_on_yes", nullable = false)
     private boolean autoConfirmOrderOnYes = true;
 
@@ -119,6 +122,12 @@ public class CallingConfiguration {
     public void setDndEndHourIst(int dndEndHourIst) { this.dndEndHourIst = dndEndHourIst; }
     public int getDndResumeMinuteIst() { return dndResumeMinuteIst; }
     public void setDndResumeMinuteIst(int dndResumeMinuteIst) { this.dndResumeMinuteIst = dndResumeMinuteIst; }
+    public String getMerchantTimezone() { return merchantTimezone != null ? merchantTimezone : "Asia/Kolkata"; }
+    public void setMerchantTimezone(String merchantTimezone) {
+        this.merchantTimezone = (merchantTimezone != null && !merchantTimezone.isBlank())
+                ? merchantTimezone.trim()
+                : "Asia/Kolkata";
+    }
     public boolean isAutoConfirmOrderOnYes() { return autoConfirmOrderOnYes; }
     public void setAutoConfirmOrderOnYes(boolean autoConfirmOrderOnYes) { this.autoConfirmOrderOnYes = autoConfirmOrderOnYes; }
     public boolean isAutoCancelOrderOnRequest() { return autoCancelOrderOnRequest; }

@@ -157,9 +157,30 @@ public final class CallingDtos {
             int dndStartHourIst,
             int dndEndHourIst,
             int dndResumeMinuteIst,
+            String merchantTimezone,
             boolean autoConfirmOrderOnYes,
             boolean autoCancelOrderOnRequest
-    ) {}
+    ) {
+        public CallingConfigurationDto(
+                UUID merchantId,
+                boolean enabled,
+                String provider,
+                String defaultLanguage,
+                List<String> supportedLanguages,
+                int maxAttempts,
+                int retryBackoffMinutes1,
+                int retryBackoffMinutes2,
+                int callTimeoutSeconds,
+                int dndStartHourIst,
+                int dndEndHourIst,
+                int dndResumeMinuteIst,
+                boolean autoConfirmOrderOnYes,
+                boolean autoCancelOrderOnRequest) {
+            this(merchantId, enabled, provider, defaultLanguage, supportedLanguages, maxAttempts,
+                    retryBackoffMinutes1, retryBackoffMinutes2, callTimeoutSeconds, dndStartHourIst,
+                    dndEndHourIst, dndResumeMinuteIst, "Asia/Kolkata", autoConfirmOrderOnYes, autoCancelOrderOnRequest);
+        }
+    }
 
     public record UpdateCallingConfigurationRequest(
             @NotNull Boolean enabled,
@@ -170,11 +191,30 @@ public final class CallingDtos {
             @NotNull @Min(1) @Max(1440) Integer retryBackoffMinutes1,
             @NotNull @Min(1) @Max(2880) Integer retryBackoffMinutes2,
             @NotNull @Min(15) @Max(600) Integer callTimeoutSeconds,
-            @NotNull @Min(18) @Max(23) Integer dndStartHourIst,
-            @NotNull @Min(5) @Max(12) Integer dndEndHourIst,
+            @NotNull @Min(0) @Max(23) Integer dndStartHourIst,
+            @NotNull @Min(0) @Max(23) Integer dndEndHourIst,
             @NotNull Boolean autoConfirmOrderOnYes,
-            @NotNull Boolean autoCancelOrderOnRequest
-    ) {}
+            @NotNull Boolean autoCancelOrderOnRequest,
+            @Size(max = 64) String merchantTimezone
+    ) {
+        public UpdateCallingConfigurationRequest(
+                Boolean enabled,
+                String provider,
+                String defaultLanguage,
+                String supportedLanguages,
+                Integer maxAttempts,
+                Integer retryBackoffMinutes1,
+                Integer retryBackoffMinutes2,
+                Integer callTimeoutSeconds,
+                Integer dndStartHourIst,
+                Integer dndEndHourIst,
+                Boolean autoConfirmOrderOnYes,
+                Boolean autoCancelOrderOnRequest) {
+            this(enabled, provider, defaultLanguage, supportedLanguages, maxAttempts, retryBackoffMinutes1,
+                    retryBackoffMinutes2, callTimeoutSeconds, dndStartHourIst, dndEndHourIst,
+                    autoConfirmOrderOnYes, autoCancelOrderOnRequest, null);
+        }
+    }
 
     public record ManualCallActionRequest(
             String reason,

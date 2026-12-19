@@ -337,7 +337,7 @@ export class DeterministicStreamingSTT extends stt.STT {
     language = 'en-IN',
     energyThreshold = 0.012,
     minVoicedMs = 90,
-    endpointSilenceMs = 200,
+    endpointSilenceMs = 140,
     initialQueue = [],
     fallbackTranscript = null,
     onTranscriptEmitted = null,
@@ -584,6 +584,11 @@ class DeterministicSynthesizeStream extends tts.SynthesizeStream {
         continue;
       }
       buffer += String(chunk);
+      const boundary = buffer.match(/^(.*?[.!?।])\s+(.*)$/su);
+      if (boundary && boundary[1].trim()) {
+        await this.#parent.emitFramesToQueue(boundary[1].trim(), this.queue, this.abortSignal, false);
+        buffer = boundary[2];
+      }
     }
     if (!this.closed && !this.abortSignal.aborted && buffer.trim()) {
       await this.#parent.emitFramesToQueue(buffer, this.queue, this.abortSignal, false);

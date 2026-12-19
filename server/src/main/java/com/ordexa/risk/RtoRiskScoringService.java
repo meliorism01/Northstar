@@ -1,8 +1,12 @@
 package com.ordexa.risk;
 
+import com.ordexa.calling.entity.CallBusinessAction;
+import com.ordexa.calling.entity.CallBusinessActionStatus;
+import com.ordexa.calling.entity.CallBusinessActionType;
 import com.ordexa.calling.entity.CallOutcome;
 import com.ordexa.calling.entity.CallSession;
 import com.ordexa.calling.entity.CallSessionStatus;
+import com.ordexa.calling.repository.CallBusinessActionRepository;
 import com.ordexa.calling.repository.CallSessionRepository;
 import com.ordexa.customer.entity.Customer;
 import com.ordexa.order.entity.Order;
@@ -12,9 +16,12 @@ import com.ordexa.order.repository.OrderRepository;
 import com.ordexa.risk.RtoRiskAssessmentDto.RiskFactorReasonDto;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,10 +31,15 @@ import org.springframework.transaction.annotation.Transactional;
  * Pillars:
  *   1. Existing Behavioural Risk (customer history, repeat deliveries vs cancellations)
  *   2. Order-Related Risk (COD vs prepaid, order value exposure, shipping address completeness)
- *   3. Calling Outcome Signal (AI COD call confirmation, denial, cancellation intent, or unanswered state)
+ *   3. Calling Outcome Signal (evidence-backed buyer confirmation, denial, cancellation, or neutral operational status)
  *   4. Historical Customer Confirmation Behaviour (past COD call confirmations vs denials)
  *
- * IMPORTANT: RTO risk is NEVER used to suppress initial COD verification calls.
+ * Key invariants:
+ *   - RTO risk is NEVER used to suppress initial COD verification calls.
+ *   - Generic human escalation, ASR/language uncertainty, provider failures, callbacks, opt-outs,
+ *     and ordinary customer questions are treated as operational uncertainty (0 RTO risk points)
+ *     and never inflate customer risk.
+ *   - All signals are deduplicated by canonical entity ID so repeated events cannot accumulate duplicate risk.
  */
 @Service
 public class RtoRiskScoringService {
@@ -37,12 +49,22 @@ public class RtoRiskScoringService {
 
     private final OrderRepository orderRepository;
     private final CallSessionRepository callSessionRepository;
+    private final CallBusinessActionRepository businessActionRepository;
 
     public RtoRiskScoringService(
             OrderRepository orderRepository,
             CallSessionRepository callSessionRepository) {
+        this(orderRepository, callSessionRepository, null);
+    }
+
+    @Autowired
+    public RtoRiskScoringService(
+            OrderRepository orderRepository,
+            CallSessionRepository callSessionRepository,
+            @Autowired(required = false) CallBusinessActionRepository businessActionRepository) {
         this.orderRepository = orderRepository;
         this.callSessionRepository = callSessionRepository;
+        this.businessActionRepository = businessActionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -52,8 +74,21 @@ public class RtoRiskScoringService {
                 .findByMerchantIdAndCustomerIdOrderByCreatedAtDesc(merchantId, customer.getId());
         List<CallSession> historicalSessions = callSessionRepository
                 .findByMerchantIdAndCustomer_IdOrderByCreatedAtDesc(merchantId, customer.getId());
+        CallBusinessActionType pendingActionType = resolvePendingEvidenceActionType(merchantId, order.getId());
 
-        return computeAssessment(order, customer, customerOrders, activeCallSession, historicalSessions);
+        return computeAssessment(
+                order, customer, customerOrders, activeCallSession, historicalSessions, pendingActionType);
+    }
+
+    public CallBusinessActionType resolvePendingEvidenceActionType(UUID merchantId, UUID orderId) {
+        if (businessActionRepository == null || merchantId == null || orderId == null) {
+            return null;
+        }
+        return businessActionRepository
+                .findFirstByMerchantIdAndOrderIdAndStatusInOrderByCreatedAtDesc(
+                        merchantId, orderId, List.of(CallBusinessActionStatus.PENDING_REVIEW))
+                .map(CallBusinessAction::getActionType)
+                .orElse(null);
     }
 
     public RtoRiskAssessmentDto computeAssessment(
@@ -62,6 +97,16 @@ public class RtoRiskScoringService {
             List<Order> customerOrders,
             CallSession currentCallSession,
             List<CallSession> customerCallHistory) {
+        return computeAssessment(order, customer, customerOrders, currentCallSession, customerCallHistory, null);
+    }
+
+    public RtoRiskAssessmentDto computeAssessment(
+            Order order,
+            Customer customer,
+            List<Order> customerOrders,
+            CallSession currentCallSession,
+            List<CallSession> customerCallHistory,
+            CallBusinessActionType pendingActionType) {
 
         List<RiskFactorReasonDto> reasons = new ArrayList<>();
         int behaviouralPoints = 0;
@@ -71,13 +116,21 @@ public class RtoRiskScoringService {
 
         boolean isCod = order.getPaymentMethod() == PaymentMethod.COD;
 
+        // Deduplicate customerOrders by Order ID so repeated list entries cannot accumulate duplicate risk
+        Map<UUID, Order> uniquePriorOrders = new LinkedHashMap<>();
+        if (customerOrders != null) {
+            for (Order candidate : customerOrders) {
+                if (candidate != null && candidate.getId() != null && !candidate.getId().equals(order.getId())) {
+                    uniquePriorOrders.putIfAbsent(candidate.getId(), candidate);
+                }
+            }
+        }
+
         // ── Pillar 1: Existing Behavioural Risk ─────────────────────────────
-        long cancelledCount = customerOrders.stream()
-                .filter(o -> !o.getId().equals(order.getId()))
+        long cancelledCount = uniquePriorOrders.values().stream()
                 .filter(o -> o.getOrderStatus() == OrderStatus.CANCELLED)
                 .count();
-        long deliveredCount = customerOrders.stream()
-                .filter(o -> !o.getId().equals(order.getId()))
+        long deliveredCount = uniquePriorOrders.values().stream()
                 .filter(o -> o.getOrderStatus() == OrderStatus.DELIVERED)
                 .count();
         int totalOrders = Math.max(1, customer.getTotalOrders());
@@ -218,15 +271,12 @@ public class RtoRiskScoringService {
                             "Invalid / Unreachable Phone Number",
                             "Phone number failed carrier/E.164 validation; courier delivery is likely to fail without correction."));
                 }
-                case HUMAN_ESCALATION, UNCERTAIN -> {
-                    callingPoints += 12;
-                    reasons.add(new RiskFactorReasonDto(
-                            "CALL_REQUIRES_HUMAN_FOLLOWUP",
-                            "CALLING_OUTCOME",
-                            12,
-                            "Requires Human Specialist Follow-Up",
-                            "Call ended inconclusively or customer requested a live support specialist."));
-                }
+                case HUMAN_ESCALATION, UNCERTAIN -> reasons.add(new RiskFactorReasonDto(
+                        "CALL_OPERATIONAL_FOLLOWUP_NEUTRAL",
+                        "CALLING_OUTCOME",
+                        0,
+                        "Operational Specialist Follow-Up (Neutral Risk)",
+                        "Generic escalation, ASR/language uncertainty, or customer question — routed to support without inflating RTO risk."));
                 case NO_ANSWER, BUSY -> {
                     boolean exhausted = currentCallSession.getStatus() == CallSessionStatus.COMPLETED
                             && currentCallSession.getAttemptCount() >= currentCallSession.getMaxAttempts();
@@ -256,24 +306,58 @@ public class RtoRiskScoringService {
                         "Provider transport failure does not penalize customer risk score."));
             }
         } else if (currentCallSession != null && currentCallSession.getStatus() == CallSessionStatus.ESCALATED) {
-            callingPoints += 12;
-            reasons.add(new RiskFactorReasonDto(
-                    "CALL_REQUIRES_HUMAN_FOLLOWUP",
-                    "CALLING_OUTCOME",
-                    12,
-                    "Pending Human Review / Escalation",
-                    "Call session requires operator review before any commercial order mutation."));
+            if (pendingActionType == CallBusinessActionType.DELIVERY_DISPUTE) {
+                callingPoints += 35;
+                reasons.add(new RiskFactorReasonDto(
+                        "CALL_PENDING_DISPUTE_EVIDENCE",
+                        "CALLING_OUTCOME",
+                        35,
+                        "Pending Buyer Order Denial Review",
+                        "Attested call captured explicit buyer order denial awaiting operator confirmation."));
+            } else if (pendingActionType == CallBusinessActionType.CANCELLATION_REQUEST) {
+                callingPoints += 28;
+                reasons.add(new RiskFactorReasonDto(
+                        "CALL_PENDING_CANCELLATION_EVIDENCE",
+                        "CALLING_OUTCOME",
+                        28,
+                        "Pending Buyer Cancellation Review",
+                        "Attested call captured explicit cancellation request awaiting operator confirmation."));
+            } else if (pendingActionType == CallBusinessActionType.WRONG_RECIPIENT) {
+                callingPoints += 20;
+                reasons.add(new RiskFactorReasonDto(
+                        "CALL_WRONG_RECIPIENT_EVIDENCE",
+                        "CALLING_OUTCOME",
+                        20,
+                        "Pending Wrong-Recipient Phone Review",
+                        "Answered recipient stated they are not the buyer; verify contact number before dispatch."));
+            } else {
+                reasons.add(new RiskFactorReasonDto(
+                        "CALL_OPERATIONAL_FOLLOWUP_NEUTRAL",
+                        "CALLING_OUTCOME",
+                        0,
+                        "Operational Review / Uncertainty (Neutral Risk)",
+                        "Operational escalation, ASR/provider uncertainty, callback, address, or opt-out review does not inflate RTO risk."));
+            }
         }
 
         // ── Pillar 4: Historical Customer Confirmation Behaviour ────────────
         if (customerCallHistory != null && !customerCallHistory.isEmpty()) {
             UUID currentSessionId = currentCallSession != null ? currentCallSession.getId() : null;
-            long priorConfirmedCalls = customerCallHistory.stream()
-                    .filter(cs -> !cs.getId().equals(currentSessionId))
+            Map<UUID, CallSession> uniquePriorSessions = new LinkedHashMap<>();
+            for (CallSession cs : customerCallHistory) {
+                if (cs != null && cs.getId() != null && !cs.getId().equals(currentSessionId)) {
+                    UUID dedupKey = cs.getOrder() != null && cs.getOrder().getId() != null
+                            ? cs.getOrder().getId()
+                            : cs.getId();
+                    if (!dedupKey.equals(order.getId())) {
+                        uniquePriorSessions.putIfAbsent(dedupKey, cs);
+                    }
+                }
+            }
+            long priorConfirmedCalls = uniquePriorSessions.values().stream()
                     .filter(cs -> cs.getFinalOutcome() == CallOutcome.CONFIRMED)
                     .count();
-            long priorNegativeCalls = customerCallHistory.stream()
-                    .filter(cs -> !cs.getId().equals(currentSessionId))
+            long priorNegativeCalls = uniquePriorSessions.values().stream()
                     .filter(cs -> cs.getFinalOutcome() == CallOutcome.REJECTED
                             || cs.getFinalOutcome() == CallOutcome.CANCELLATION_REQUESTED)
                     .count();
@@ -309,7 +393,7 @@ public class RtoRiskScoringService {
             band = "LOW";
         }
 
-        String recommendedAction = deriveRecommendedAction(outcome, band, isCod);
+        String recommendedAction = deriveRecommendedAction(outcome, pendingActionType, band, isCod);
         List<String> reasonCodes = reasons.stream().map(RiskFactorReasonDto::code).toList();
 
         return new RtoRiskAssessmentDto(
@@ -324,17 +408,22 @@ public class RtoRiskScoringService {
                 recommendedAction);
     }
 
-    private String deriveRecommendedAction(CallOutcome outcome, String band, boolean isCod) {
+    private String deriveRecommendedAction(
+            CallOutcome outcome,
+            CallBusinessActionType pendingActionType,
+            String band,
+            boolean isCod) {
         if (outcome == CallOutcome.CONFIRMED) {
             return "Clear for Dispatch — Buyer confirmed COD order on AI voice call.";
         }
-        if (outcome == CallOutcome.REJECTED) {
+        if (outcome == CallOutcome.REJECTED || pendingActionType == CallBusinessActionType.DELIVERY_DISPUTE) {
             return "Hold Dispatch Immediately — Buyer denied placing this order; investigate or cancel.";
         }
-        if (outcome == CallOutcome.CANCELLATION_REQUESTED) {
+        if (outcome == CallOutcome.CANCELLATION_REQUESTED
+                || pendingActionType == CallBusinessActionType.CANCELLATION_REQUEST) {
             return "Cancel Order Pre-Dispatch — Buyer explicitly requested cancellation; avoid forward freight.";
         }
-        if (outcome == CallOutcome.INVALID_NUMBER) {
+        if (outcome == CallOutcome.INVALID_NUMBER || pendingActionType == CallBusinessActionType.WRONG_RECIPIENT) {
             return "Hold & Request Valid Phone — Contact buyer via email/WhatsApp to correct phone number.";
         }
         if (outcome == CallOutcome.HUMAN_ESCALATION) {

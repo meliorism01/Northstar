@@ -124,6 +124,8 @@ class CallingPhase3DBusinessActionsPostgresIntegrationTest {
     @Autowired private CustomerCallingPreferenceRepository preferenceRepository;
     @Autowired private InterventionCustomerConsentRepository consentRepository;
     @Autowired private DispatchWorker dispatchWorker;
+    @Autowired private com.ordexa.calling.service.CallingWorkflowService callingWorkflowService;
+    @Autowired private com.ordexa.risk.service.RtoRiskAssessmentService rtoRiskAssessmentService;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private Clock clock;
 
@@ -282,6 +284,91 @@ class CallingPhase3DBusinessActionsPostgresIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of("preferredWindow", "MORNING"))))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.errorCode").value("CALL_ACTION_NOT_ALLOWED"));
+
+        // Invalid preferredWindow enum string returns 400 Bad Request
+        mockMvc.perform(post("/api/v1/calling/actions/{id}/schedule-callback", cbAction2.getId())
+                        .header("Authorization", "Bearer " + ws.operatorToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"preferredWindow\":\"MIDNIGHT_INVALID\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Merchant timezone validation & persistence via PUT /api/v1/calling/configuration
+        mockMvc.perform(put("/api/v1/calling/configuration")
+                        .header("Authorization", "Bearer " + ws.ownerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.ofEntries(
+                                Map.entry("enabled", true),
+                                Map.entry("provider", "VOICE_SERVICE"),
+                                Map.entry("defaultLanguage", "hi-IN"),
+                                Map.entry("supportedLanguages", "hi-IN,en-IN"),
+                                Map.entry("maxAttempts", 3),
+                                Map.entry("retryBackoffMinutes1", 30),
+                                Map.entry("retryBackoffMinutes2", 120),
+                                Map.entry("callTimeoutSeconds", 90),
+                                Map.entry("dndStartHourIst", 0),
+                                Map.entry("dndEndHourIst", 8),
+                                Map.entry("autoConfirmOrderOnYes", true),
+                                Map.entry("autoCancelOrderOnRequest", false),
+                                Map.entry("merchantTimezone", "Not/ATimezone")))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/v1/calling/configuration")
+                        .header("Authorization", "Bearer " + ws.ownerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.ofEntries(
+                                Map.entry("enabled", true),
+                                Map.entry("provider", "VOICE_SERVICE"),
+                                Map.entry("defaultLanguage", "hi-IN"),
+                                Map.entry("supportedLanguages", "hi-IN,en-IN"),
+                                Map.entry("maxAttempts", 3),
+                                Map.entry("retryBackoffMinutes1", 30),
+                                Map.entry("retryBackoffMinutes2", 120),
+                                Map.entry("callTimeoutSeconds", 90),
+                                Map.entry("dndStartHourIst", 0),
+                                Map.entry("dndEndHourIst", 8),
+                                Map.entry("autoConfirmOrderOnYes", true),
+                                Map.entry("autoCancelOrderOnRequest", false),
+                                Map.entry("merchantTimezone", "Asia/Dubai")))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.merchantTimezone").value("Asia/Dubai"));
+
+        // Expired callback (>12h overdue) is cancelled safely & routed to ESCALATED with 0 RTO inflation;
+        // repeated assessAndPersist calls with unchanged state return the exact same assessmentId!
+        JsonNode expCbOrder = createCodOrder(
+                ws.ownerToken(), "ORD-3D-CBEXP", "Devika Menon", "9811220088",
+                "Flat 404, Lotus Enclave, Near Park, Mumbai 400050", "1499.00");
+        UUID expCbOrderId = UUID.fromString(expCbOrder.get("id").asText());
+        CallSession expCbSession = callSessionRepository.findByMerchantIdAndOrder_Id(ws.merchantId(), expCbOrderId).orElseThrow();
+        CallAttempt expCbAtt = dispatchAttempt(ws.operatorToken(), expCbSession.getId());
+        postAttestedWebhook(buildOutcomePayload(
+                "evt-3d-cbexp-" + UUID.randomUUID(), ws.merchantId(), expCbOrderId, expCbSession.getId(), expCbAtt,
+                "CALLBACK_REQUESTED", "EVENING", false, null,
+                twoTurnDialogue("Shaam ko call karna.")));
+        CallBusinessAction expCbAct =
+                actionRepository.findByMerchantIdAndOrderIdOrderByCreatedAtDesc(ws.merchantId(), expCbOrderId).get(0);
+        mockMvc.perform(post("/api/v1/calling/actions/{id}/schedule-callback", expCbAct.getId())
+                        .header("Authorization", "Bearer " + ws.operatorToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("preferredWindow", "EVENING"))))
+                .andExpect(status().isOk());
+
+        // Simulate 14-hour scheduler outage so callback window is expired
+        OffsetDateTime staleSlot = OffsetDateTime.now(clock).minusHours(14);
+        jdbc.update("update " + SCHEMA + ".call_business_actions set scheduled_callback_at=? where id=?", staleSlot, expCbAct.getId());
+        jdbc.update("update " + SCHEMA + ".call_sessions set next_attempt_at=? where id=?", staleSlot, expCbSession.getId());
+
+        assertThat(callingWorkflowService.dispatchDueQueuedSessions(50)).isZero();
+        CallBusinessAction expiredReloaded = actionRepository.findById(expCbAct.getId()).orElseThrow();
+        assertThat(expiredReloaded.getStatus()).isEqualTo(CallBusinessActionStatus.CANCELLED);
+        assertThat(expiredReloaded.getResolutionCode()).isEqualTo("CALLBACK_WINDOW_EXPIRED");
+        CallSession expiredSessionReloaded = callSessionRepository.findById(expCbSession.getId()).orElseThrow();
+        assertThat(expiredSessionReloaded.getStatus()).isEqualTo(CallSessionStatus.ESCALATED);
+        assertThat(expiredSessionReloaded.getAttemptCount()).isEqualTo(1); // Did NOT dial stale callback!
+
+        var rto1 = rtoRiskAssessmentService.assessAndPersist(ws.merchantId(), expCbOrderId);
+        var rto2 = rtoRiskAssessmentService.assessAndPersist(ws.merchantId(), expCbOrderId);
+        assertThat(rto2.getId()).isEqualTo(rto1.getId()); // Zero duplicate assessment rows on unchanged state!
+        assertThat(rto1.getCallingScore()).isZero(); // Operational callback expiry does NOT inflate RTO risk!
     }
 
     @Test
@@ -453,7 +540,7 @@ class CallingPhase3DBusinessActionsPostgresIntegrationTest {
         WorkspaceContext wsA = provisionWorkspace("optoutA", 3);
         WorkspaceContext wsB = provisionWorkspace("optoutB", 3);
 
-        // ── Part A: Customer has two active COD orders; Opt-Out on Order 1 stops ALL sessions, WhatsApp, and future orders ──
+        // ── Part A: Voice-Only vs All-Channel Opt-Out, Immediate Provisional Suppression & ADMIN Restoration ──
         JsonNode optOrder1 = createCodOrder(
                 wsA.ownerToken(), "ORD-3D-OPT1", "Neha Gupta", "9811220006",
                 "House 22, Defence Colony, Near Market, New Delhi 110024", "1499.00");
@@ -484,6 +571,26 @@ class CallingPhase3DBusinessActionsPostgresIntegrationTest {
         CallBusinessAction optAction =
                 actionRepository.findByMerchantIdAndOrderIdOrderByCreatedAtDesc(wsA.merchantId(), optOrder1Id).get(0);
         assertThat(optAction.getActionType()).isEqualTo(CallBusinessActionType.OPT_OUT);
+        assertThat(optAction.isProvisionalOptOutActive()).isTrue();
+        assertThat(optAction.getOptOutScope().name()).isEqualTo("VOICE_ONLY");
+
+        // IMMEDIATE provisional suppression BEFORE operator approval:
+        // Sibling Order 2 is already STOPPED, manual retry is blocked (422), and new COD enrollment is immediately STOPPED!
+        CallSession immediateSess2 = callSessionRepository.findById(optSess2.getId()).orElseThrow();
+        assertThat(immediateSess2.getStatus()).isEqualTo(CallSessionStatus.STOPPED);
+        assertThat(immediateSess2.isDoNotCallFurther()).isTrue();
+        mockMvc.perform(post("/api/v1/calling/sessions/{id}/retry", optSess2.getId())
+                        .header("Authorization", "Bearer " + wsA.operatorToken())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnprocessableEntity());
+
+        JsonNode optOrderPreApprove = createCodOrder(
+                wsA.ownerToken(), "ORD-3D-OPT-PROV", "Neha Gupta", "9811220006",
+                "House 22, Defence Colony, Near Market, New Delhi 110024", "1199.00");
+        UUID optOrderPreApproveId = UUID.fromString(optOrderPreApprove.get("id").asText());
+        CallSession provSess = callSessionRepository.findByMerchantIdAndOrder_Id(wsA.merchantId(), optOrderPreApproveId).orElseThrow();
+        assertThat(provSess.getStatus()).isEqualTo(CallSessionStatus.STOPPED);
+        assertThat(provSess.getAttemptCount()).isZero();
 
         // RBAC check: VIEWER can list/read actions (200) but is denied on every mutating endpoint (403)
         mockMvc.perform(get("/api/v1/calling/actions/summary")
@@ -506,30 +613,25 @@ class CallingPhase3DBusinessActionsPostgresIntegrationTest {
                         .content("{}"))
                 .andExpect(status().isNotFound());
 
-        // Operator approves Opt-Out
+        // Operator approves VOICE_ONLY Opt-Out: voice calling stays suppressed while consented WhatsApp remains available!
         mockMvc.perform(post("/api/v1/calling/actions/{id}/approve-opt-out", optAction.getId())
                         .header("Authorization", "Bearer " + wsA.operatorToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("note", "Customer requested DNC removal"))))
+                        .content(objectMapper.writeValueAsString(Map.of("note", "Customer opted out of voice calls only"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("APPROVED"))
                 .andExpect(jsonPath("$.data.customerOptedOut").value(true));
 
         assertThat(preferenceRepository.findByMerchantIdAndCustomerId(wsA.merchantId(), optCustomerId)
                 .orElseThrow().isOptedOut()).isTrue();
-        assertThat(consentRepository.findByMerchantIdAndCustomerId(wsA.merchantId(), optCustomerId)
-                .orElseThrow().getConsentStatus()).isEqualTo(ConsentStatus.DENIED);
+        assertThat(preferenceRepository.findByMerchantIdAndCustomerId(wsA.merchantId(), optCustomerId)
+                .orElseThrow().getOptOutScope().name()).isEqualTo("VOICE_ONLY");
+        InterventionCustomerConsent voiceOnlyConsent = consentRepository
+                .findByMerchantIdAndCustomerId(wsA.merchantId(), optCustomerId).orElseThrow();
+        assertThat(voiceOnlyConsent.getConsentStatus()).isEqualTo(ConsentStatus.GRANTED);
+        assertThat(voiceOnlyConsent.getPermittedChannels()).isEqualTo("WHATSAPP_SANDBOX");
 
-        // Sibling Order 2's session is also STOPPED and outbox cancelled
-        CallSession reloadedSess2 = callSessionRepository.findById(optSess2.getId()).orElseThrow();
-        assertThat(reloadedSess2.getStatus()).isEqualTo(CallSessionStatus.STOPPED);
-        assertThat(reloadedSess2.isDoNotCallFurther()).isTrue();
-
-        // Manual retry & WhatsApp rescue are both blocked by DNC opt-out
-        mockMvc.perform(post("/api/v1/calling/sessions/{id}/retry", optSess2.getId())
-                        .header("Authorization", "Bearer " + wsA.operatorToken())
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isUnprocessableEntity());
+        // Consented WhatsApp rescue succeeds under VOICE_ONLY opt-out!
         mockMvc.perform(post("/api/v1/nbie/whatsapp/send")
                         .header("Authorization", "Bearer " + wsA.operatorToken())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -537,12 +639,72 @@ class CallingPhase3DBusinessActionsPostgresIntegrationTest {
                                 "orderId", optOrder2Id.toString(),
                                 "workflowType", "COD_CONFIRMATION",
                                 "languageCode", "hinglish"))))
+                .andExpect(status().isOk());
+
+        // OPERATOR cannot restore automated voice contact eligibility (403); ADMIN/OWNER can with mandatory audit reason (200)
+        mockMvc.perform(post("/api/v1/calling/customers/{id}/restore-contact-eligibility", optCustomerId)
+                        .header("Authorization", "Bearer " + wsA.operatorToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "Attempted unauthorized operator restore"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/calling/customers/{id}/restore-contact-eligibility", optCustomerId)
+                        .header("Authorization", "Bearer " + wsA.ownerToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "Customer explicitly re-requested voice verification via signed support ticket"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.voiceCallingSuppressed").value(false));
+
+        // All-Channel Opt-Out ("Do not call or WhatsApp message me again.") blocks BOTH voice and WhatsApp (409)!
+        JsonNode allOptOrder1 = createCodOrder(
+                wsA.ownerToken(), "ORD-3D-ALLOPT1", "Meera Nair", "9811220099",
+                "House 10, Hauz Khas, Near Deer Park, New Delhi 110016", "1499.00");
+        JsonNode allOptOrder2 = createCodOrder(
+                wsA.ownerToken(), "ORD-3D-ALLOPT2", "Meera Nair", "9811220099",
+                "House 10, Hauz Khas, Near Deer Park, New Delhi 110016", "1599.00");
+        UUID allOptOrder1Id = UUID.fromString(allOptOrder1.get("id").asText());
+        UUID allOptOrder2Id = UUID.fromString(allOptOrder2.get("id").asText());
+        UUID allOptCustomerId = UUID.fromString(allOptOrder1.get("customerId").asText());
+        grantAllSandboxConsent(wsA.merchantId(), allOptCustomerId);
+
+        CallSession allOptSess1 = callSessionRepository.findByMerchantIdAndOrder_Id(wsA.merchantId(), allOptOrder1Id).orElseThrow();
+        CallAttempt allOptAtt1 = dispatchAttempt(wsA.operatorToken(), allOptSess1.getId());
+        postAttestedWebhook(buildOutcomePayload(
+                "evt-3d-allopt-" + UUID.randomUUID(), wsA.merchantId(), allOptOrder1Id, allOptSess1.getId(), allOptAtt1,
+                "HUMAN_ESCALATION", null, true,
+                Map.of(
+                        "actionType", "OPT_OUT",
+                        "sourceState", "CLOSING",
+                        "recognitionSource", "FAST_PATH",
+                        "optOutRequested", true,
+                        "clarificationCount", 0,
+                        "questionsAnswered", 0),
+                twoTurnDialogue("Do not call or WhatsApp message me again.")));
+
+        // Even BEFORE operator approval, provisional ALL_CHANNELS opt-out immediately blocks WhatsApp (409)!
+        mockMvc.perform(post("/api/v1/nbie/whatsapp/send")
+                        .header("Authorization", "Bearer " + wsA.operatorToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "orderId", allOptOrder2Id.toString(),
+                                "workflowType", "COD_CONFIRMATION",
+                                "languageCode", "hinglish"))))
                 .andExpect(status().isConflict());
+
+        CallBusinessAction allOptAction =
+                actionRepository.findByMerchantIdAndOrderIdOrderByCreatedAtDesc(wsA.merchantId(), allOptOrder1Id).get(0);
+        mockMvc.perform(post("/api/v1/calling/actions/{id}/approve-opt-out", allOptAction.getId())
+                        .header("Authorization", "Bearer " + wsA.operatorToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("note", "Customer requested all-channel DNC removal"))))
+                .andExpect(status().isOk());
+
+        assertThat(consentRepository.findByMerchantIdAndCustomerId(wsA.merchantId(), allOptCustomerId)
+                .orElseThrow().getConsentStatus()).isEqualTo(ConsentStatus.DENIED);
 
         // New COD order #3 from opted-out customer enrolls directly into STOPPED (SKIPPED_DNC_OPT_OUT)
         JsonNode optOrder3 = createCodOrder(
-                wsA.ownerToken(), "ORD-3D-OPT3", "Neha Gupta", "9811220006",
-                "House 22, Defence Colony, Near Market, New Delhi 110024", "1299.00");
+                wsA.ownerToken(), "ORD-3D-OPT3", "Meera Nair", "9811220099",
+                "House 10, Hauz Khas, Near Deer Park, New Delhi 110016", "1299.00");
         CallSession optSess3 = callSessionRepository
                 .findByMerchantIdAndOrder_Id(wsA.merchantId(), UUID.fromString(optOrder3.get("id").asText()))
                 .orElseThrow();

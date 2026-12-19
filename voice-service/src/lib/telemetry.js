@@ -12,6 +12,50 @@ export function percentile(values, p) {
   return Number(sorted[idx].toFixed(3));
 }
 
+export function summarizeLatencySeries(values) {
+  const clean = Array.isArray(values) ? values.filter(v => typeof v === 'number' && Number.isFinite(v)) : [];
+  return Object.freeze({
+    count: clean.length,
+    p50: percentile(clean, 50),
+    p95: percentile(clean, 95),
+    p99: percentile(clean, 99),
+  });
+}
+
+/**
+ * Aggregates multiple independent `telemetry.report()` session snapshots into multi-sample
+ * P50 / P95 / P99 distributions separated by measurementScope and turn position (first vs subsequent).
+ */
+export function aggregateTelemetryReports(reports = []) {
+  const firstTurnAudible = [];
+  const subsequentTurnAudible = [];
+  const allAudible = [];
+  const browserAll = [];
+  const interruptionStops = [];
+  const backendContext = [];
+  const backendOutcome = [];
+  for (const r of reports) {
+    if (!r) continue;
+    if (Array.isArray(r.rawSamples?.firstTurnAudibleMs)) firstTurnAudible.push(...r.rawSamples.firstTurnAudibleMs);
+    if (Array.isArray(r.rawSamples?.subsequentTurnAudibleMs)) subsequentTurnAudible.push(...r.rawSamples.subsequentTurnAudibleMs);
+    if (Array.isArray(r.rawSamples?.allAudibleMs)) allAudible.push(...r.rawSamples.allAudibleMs);
+    if (Array.isArray(r.rawSamples?.browserAudibleMs)) browserAll.push(...r.rawSamples.browserAudibleMs);
+    if (Array.isArray(r.rawSamples?.interruptionStopMs)) interruptionStops.push(...r.rawSamples.interruptionStopMs);
+    if (Array.isArray(r.rawSamples?.backendContextMs)) backendContext.push(...r.rawSamples.backendContextMs);
+    if (Array.isArray(r.rawSamples?.backendOutcomeMs)) backendOutcome.push(...r.rawSamples.backendOutcomeMs);
+  }
+  return Object.freeze({
+    sessions: reports.length,
+    firstTurnAudibleResponseLatencyMs: summarizeLatencySeries(firstTurnAudible),
+    subsequentTurnAudibleResponseLatencyMs: summarizeLatencySeries(subsequentTurnAudible),
+    audibleResponseLatencyMs: summarizeLatencySeries(allAudible),
+    browserPlaybackLatencyMs: summarizeLatencySeries(browserAll),
+    interruptionStopLatencyMs: summarizeLatencySeries(interruptionStops),
+    backendContextAckMs: summarizeLatencySeries(backendContext),
+    backendOutcomeAckMs: summarizeLatencySeries(backendOutcome),
+  });
+}
+
 export function createSessionTelemetry(binding, nowMs = () => performance.now(), options = {}) {
   const sessionStartedAtMs = nowMs();
   const epochOriginMs = Date.now() - sessionStartedAtMs;
@@ -174,12 +218,20 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
       const classifyLatencies = [];
       const llmFirstChunkLatencies = [];
       const audibleResponseLatencies = [];
+      const firstTurnAudibleLatencies = [];
+      const subsequentTurnAudibleLatencies = [];
       const browserAudibleLatencies = [];
+      const firstTurnBrowserLatencies = [];
+      const subsequentTurnBrowserLatencies = [];
       let detectedBrowserMode = 'UNMEASURED_OFFLINE';
       let fastPathCount = 0;
       let llmCount = 0;
 
-      for (const t of turns) {
+      let seenFirstAudibleTurn = false;
+      let seenFirstBrowserTurn = false;
+
+      for (let i = 0; i < turns.length; i++) {
+        const t = turns[i];
         if (t.speechEndedAtMs !== null && t.finalSttAtMs !== null) {
           sttLatencies.push(Math.max(0, t.finalSttAtMs - t.speechEndedAtMs));
         }
@@ -194,13 +246,34 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
           }
         }
         if (t.speechEndedAtMs !== null && t.ttsFirstFrameAtMs !== null) {
-          audibleResponseLatencies.push(Math.max(0, t.ttsFirstFrameAtMs - t.speechEndedAtMs));
+          const audMs = Math.max(0, t.ttsFirstFrameAtMs - t.speechEndedAtMs);
+          audibleResponseLatencies.push(audMs);
+          if (!seenFirstAudibleTurn) {
+            seenFirstAudibleTurn = true;
+            firstTurnAudibleLatencies.push(audMs);
+          } else {
+            subsequentTurnAudibleLatencies.push(audMs);
+          }
         }
         if (t.speechEndedEpochMs !== null && t.browserFirstReceivedEpochMs !== null) {
-          browserAudibleLatencies.push(Math.max(0, t.browserFirstReceivedEpochMs - t.speechEndedEpochMs));
+          const bMs = Math.max(0, t.browserFirstReceivedEpochMs - t.speechEndedEpochMs);
+          browserAudibleLatencies.push(bMs);
+          if (!seenFirstBrowserTurn) {
+            seenFirstBrowserTurn = true;
+            firstTurnBrowserLatencies.push(bMs);
+          } else {
+            subsequentTurnBrowserLatencies.push(bMs);
+          }
           detectedBrowserMode = 'REAL_WEBRTC_BROWSER_RECEIVER';
         } else if (t.speechEndedAtMs !== null && t.browserFirstFrameAtMs !== null) {
-          browserAudibleLatencies.push(Math.max(0, t.browserFirstFrameAtMs - t.speechEndedAtMs));
+          const bMs = Math.max(0, t.browserFirstFrameAtMs - t.speechEndedAtMs);
+          browserAudibleLatencies.push(bMs);
+          if (!seenFirstBrowserTurn) {
+            seenFirstBrowserTurn = true;
+            firstTurnBrowserLatencies.push(bMs);
+          } else {
+            subsequentTurnBrowserLatencies.push(bMs);
+          }
           if (detectedBrowserMode === 'UNMEASURED_OFFLINE') {
             detectedBrowserMode = t.browserPlaybackMode || 'SIMULATED_BROWSER_SINK';
           }
@@ -210,6 +283,7 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
       const ttsFirstFrameLatencies = speechSpans
         .map(s => s.ttsRequestToFirstFrameMs)
         .filter(v => v !== null);
+      const greetingSpan = speechSpans.find(s => s.kind === 'GREETING_IDENTITY');
       const interruptionStopLatencies = interruptions.map(i => i.stopLatencyMs);
       const outcomeAckLatencies = backendCalls
         .filter(c => c.kind === 'OUTCOME_WEBHOOK')
@@ -233,46 +307,37 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
         llmInvocationCount: llmCount,
         staticPhraseCacheHits,
         fastPathHitRate: totalClassified > 0 ? Number((fastPathCount / totalClassified).toFixed(4)) : 1,
-        sttFinalLatencyMs: Object.freeze({
-          p50: percentile(sttLatencies, 50),
-          p95: percentile(sttLatencies, 95),
-        }),
-        intentClassificationMs: Object.freeze({
-          p50: percentile(classifyLatencies, 50),
-          p95: percentile(classifyLatencies, 95),
-        }),
-        llmFirstChunkMs: Object.freeze({
-          p50: percentile(llmFirstChunkLatencies, 50),
-          p95: percentile(llmFirstChunkLatencies, 95),
-        }),
-        ttsFirstFrameMs: Object.freeze({
-          p50: percentile(ttsFirstFrameLatencies, 50),
-          p95: percentile(ttsFirstFrameLatencies, 95),
-        }),
-        audibleResponseLatencyMs: Object.freeze({
-          p50: percentile(audibleResponseLatencies, 50),
-          p95: percentile(audibleResponseLatencies, 95),
-        }),
+        greetingTtsFirstFrameMs: greetingSpan?.ttsRequestToFirstFrameMs ?? null,
+        sttFinalLatencyMs: summarizeLatencySeries(sttLatencies),
+        intentClassificationMs: summarizeLatencySeries(classifyLatencies),
+        llmFirstChunkMs: summarizeLatencySeries(llmFirstChunkLatencies),
+        ttsFirstFrameMs: summarizeLatencySeries(ttsFirstFrameLatencies),
+        firstTurnAudibleResponseLatencyMs: summarizeLatencySeries(firstTurnAudibleLatencies),
+        subsequentTurnAudibleResponseLatencyMs: summarizeLatencySeries(subsequentTurnAudibleLatencies),
+        audibleResponseLatencyMs: summarizeLatencySeries(audibleResponseLatencies),
         browserPlaybackLatencyMs: Object.freeze({
           mode: detectedBrowserMode,
           observations: browserFrames.length,
+          count: browserAudibleLatencies.length,
           p50: percentile(browserAudibleLatencies, 50),
           p95: percentile(browserAudibleLatencies, 95),
+          p99: percentile(browserAudibleLatencies, 99),
+          firstTurn: summarizeLatencySeries(firstTurnBrowserLatencies),
+          subsequentTurn: summarizeLatencySeries(subsequentTurnBrowserLatencies),
         }),
-        interruptionStopLatencyMs: Object.freeze({
-          count: interruptionStopLatencies.length,
-          p50: percentile(interruptionStopLatencies, 50),
-          p95: percentile(interruptionStopLatencies, 95),
-        }),
-        backendContextAckMs: Object.freeze({
-          p50: percentile(contextAckLatencies, 50),
-          p95: percentile(contextAckLatencies, 95),
-        }),
-        backendOutcomeAckMs: Object.freeze({
-          p50: percentile(outcomeAckLatencies, 50),
-          p95: percentile(outcomeAckLatencies, 95),
-        }),
+        interruptionStopLatencyMs: summarizeLatencySeries(interruptionStopLatencies),
+        backendContextAckMs: summarizeLatencySeries(contextAckLatencies),
+        backendOutcomeAckMs: summarizeLatencySeries(outcomeAckLatencies),
         sessionCleanupLatencyMs: cleanupSpan ? cleanupSpan.cleanupLatencyMs : null,
+        rawSamples: Object.freeze({
+          firstTurnAudibleMs: Object.freeze(firstTurnAudibleLatencies.slice()),
+          subsequentTurnAudibleMs: Object.freeze(subsequentTurnAudibleLatencies.slice()),
+          allAudibleMs: Object.freeze(audibleResponseLatencies.slice()),
+          browserAudibleMs: Object.freeze(browserAudibleLatencies.slice()),
+          interruptionStopMs: Object.freeze(interruptionStopLatencies.slice()),
+          backendContextMs: Object.freeze(contextAckLatencies.slice()),
+          backendOutcomeMs: Object.freeze(outcomeAckLatencies.slice()),
+        }),
       });
     },
   };

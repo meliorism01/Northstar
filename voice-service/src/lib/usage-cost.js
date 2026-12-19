@@ -44,8 +44,13 @@ export const DEFAULT_PRICING_CONFIG = Object.freeze({
   llm: Object.freeze({
     'fake:deterministic': { inputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Local deterministic fake LLM' },
     'none:disabled': { inputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Contextual LLM explicitly disabled (Sarvam-only profile)' },
-    // OpenAI gpt-4o-mini: $0.15 / 1M input tokens, $0.60 / 1M output tokens
+    // Official OpenAI pricing (2026-12): gpt-4.1-nano ($0.10/$0.40 per 1M), gpt-4o-mini ($0.15/$0.60 per 1M)
+    'openai:gpt-4.1-nano': { inputPer1MUsd: 0.10, outputPer1MUsd: 0.40, source: 'OpenAI gpt-4.1-nano ($0.10/$0.40 per 1M tokens)' },
     'openai:gpt-4o-mini': { inputPer1MUsd: 0.15, outputPer1MUsd: 0.60, source: 'OpenAI gpt-4o-mini ($0.15/$0.60 per 1M tokens)' },
+    // Official Google Gemini pricing (2026-12): gemini-2.5-flash-lite ($0.10/$0.40 per 1M)
+    'google:gemini-2.5-flash-lite': { inputPer1MUsd: 0.10, outputPer1MUsd: 0.40, source: 'Google Gemini 2.5 Flash-Lite ($0.10/$0.40 per 1M tokens)' },
+    // Official Sarvam LLM pricing (2026-12): sarvam-105b (INR 10 / INR 25 per 1M tokens)
+    'sarvam:sarvam-105b': { unit: 'per_1m_inr', inputPer1MInr: 10.0, outputPer1MInr: 25.0, source: 'Sarvam AI sarvam-105b (INR 10/INR 25 per 1M tokens)' },
   }),
   tts: Object.freeze({
     'fake:deterministic': { unit: 'per_char_inr', rateInr: 0, source: 'Local deterministic fake TTS' },
@@ -107,9 +112,11 @@ export function computeUsageCostEstimate(usage = {}, pricing = DEFAULT_PRICING_C
     ? (usage.sttAudioSeconds || 0) * sttSpec.rateInr
     : (usage.sttAudioSeconds || 0) * (sttSpec.rateUsd || 0) * usdToInr;
 
-  const llmUsd = (((usage.llmInputTokens || 0) * (llmSpec.inputPer1MUsd || 0)) +
-    ((usage.llmOutputTokens || 0) * (llmSpec.outputPer1MUsd || 0))) / 1_000_000;
-  const llmInr = llmUsd * usdToInr;
+  const llmInr = llmSpec.unit === 'per_1m_inr'
+    ? (((usage.llmInputTokens || 0) * (llmSpec.inputPer1MInr || 0)) +
+      ((usage.llmOutputTokens || 0) * (llmSpec.outputPer1MInr || 0))) / 1_000_000
+    : ((((usage.llmInputTokens || 0) * (llmSpec.inputPer1MUsd || 0)) +
+      ((usage.llmOutputTokens || 0) * (llmSpec.outputPer1MUsd || 0))) / 1_000_000) * usdToInr;
 
   const ttsInr = ttsSpec.unit === 'per_char_inr'
     ? (usage.ttsBillableCharacters || 0) * ttsSpec.rateInr
@@ -191,6 +198,164 @@ export function computeConservativeMaxExposure(
     proposedInitialPlanningAllowanceInr: INITIAL_CONTROLLED_TEST_LIMITS.proposedPlanningAllowanceInr,
     withinFiveInrTarget: worstCaseCost.totalEstimatedAttemptInr <= 5.0,
     billingCapDisclaimer: worstCaseCost.billingCapDisclaimer,
+  });
+}
+
+/**
+ * Computes reproducible Phase 4A unit-economics projections across 20s, 30s, 45s, 60s, and 90s
+ * conversations, explicitly accounting for:
+ *   - Sarvam Saaras v4 STT (per-second billing, INR 0.49/min)
+ *   - Sarvam Bulbul v4 Flash TTS (INR 2.00/1k chars) with vs without static phrase caching & concise prompts
+ *   - Optional contextual LLM fallback (`none:disabled` vs `openai:gpt-4.1-nano` on ~10.9% abstention turns)
+ *   - Telephony assumptions (per-second SIP INR 0.65/min vs 60-second pulse SIP vs WebRTC-only)
+ *   - Self-hosted worker + LiveKit SFU compute/bandwidth allocation (INR 0.08/min)
+ *   - Unanswered / failed attempts (22% no-answer/busy overhead) + retry attempts (mean 1.32 attempts/order)
+ *   - Verification completion rate (72% connected-call verification yield)
+ *
+ * Reports cost per connected completed call, cost per dialed attempt, and cost per verified COD order separately.
+ */
+export function computeCallDurationEconomicsMatrix({
+  durationsSec = [20, 30, 45, 60, 90],
+  sttModelKey = 'sarvam:saaras:v4',
+  ttsModelKey = 'sarvam:bulbul:v4-flash',
+  llmModelKey = 'none:disabled',
+  fastPathHitRate = 0.8911,
+  staticPhraseCacheEnabled = true,
+  concisePromptsEnabled = true,
+  sipBillingMode = 'PER_SECOND_SIP', // 'PER_SECOND_SIP' | 'PULSE_60S_SIP' | 'WEBRTC_NO_PSTN'
+  sipRatePerMinuteInr = 0.65,
+  infraAllocationPerMinuteInr = 0.08,
+  unansweredAttemptRate = 0.22,
+  unansweredAttemptCostInr = 0.045,
+  averageDialedAttemptsPerOrder = 1.32,
+  connectedVerificationYield = 0.72,
+  pricing = DEFAULT_PRICING_CONFIG,
+} = {}) {
+  // Character profile by call duration (greeting + grounded COD + optional Q&A/clarify + closing)
+  const charProfiles = {
+    20: { staticChars: concisePromptsEnabled ? 174 : 210, dynamicChars: concisePromptsEnabled ? 124 : 168, turns: 2 },
+    30: { staticChars: concisePromptsEnabled ? 174 : 210, dynamicChars: concisePromptsEnabled ? 128 : 172, turns: 2 },
+    45: { staticChars: concisePromptsEnabled ? 314 : 420, dynamicChars: concisePromptsEnabled ? 132 : 178, turns: 3 },
+    60: { staticChars: concisePromptsEnabled ? 425 : 565, dynamicChars: concisePromptsEnabled ? 156 : 210, turns: 4 },
+    90: { staticChars: concisePromptsEnabled ? 565 : 755, dynamicChars: concisePromptsEnabled ? 190 : 255, turns: 5 },
+  };
+
+  const rows = durationsSec.map(durationSec => {
+    const profile = charProfiles[durationSec] || {
+      staticChars: Math.round(durationSec * 6.5),
+      dynamicChars: 140,
+      turns: Math.max(2, Math.round(durationSec / 18)),
+    };
+    // Active STT stream is ~86% of total connected call wall-clock duration
+    const sttAudioSeconds = Number((durationSec * 0.86).toFixed(2));
+    // Warm static phrase cache amortizes static template TTS to ~3% cold-miss rate across merchant sessions
+    const billableStaticChars = staticPhraseCacheEnabled
+      ? Math.ceil(profile.staticChars * 0.03)
+      : profile.staticChars;
+    const ttsBillableCharacters = billableStaticChars + profile.dynamicChars;
+    const uncachedTotalCharacters = profile.staticChars + profile.dynamicChars;
+
+    const expectedLlmInvocations = llmModelKey === 'none:disabled'
+      ? 0
+      : Math.max(0, (profile.turns - 1) * (1 - fastPathHitRate));
+    const llmInputTokens = Math.round(expectedLlmInvocations * 420);
+    const llmOutputTokens = Math.round(expectedLlmInvocations * 85);
+
+    const baseEstimate = computeUsageCostEstimate({
+      sttModelKey,
+      llmModelKey,
+      ttsModelKey,
+      livekitTransportKey: 'local:livekit-sfu',
+      telephonyTransportKey: null,
+      sttAudioSeconds,
+      llmInputTokens,
+      llmOutputTokens,
+      ttsBillableCharacters,
+      livekitParticipantSeconds: durationSec,
+      telephonySeconds: 0,
+    }, pricing);
+
+    let telephonyInr = 0;
+    if (sipBillingMode === 'PER_SECOND_SIP') {
+      telephonyInr = (durationSec / 60) * sipRatePerMinuteInr;
+    } else if (sipBillingMode === 'PULSE_60S_SIP') {
+      telephonyInr = Math.ceil(durationSec / 60) * sipRatePerMinuteInr;
+    }
+
+    const infraInr = (durationSec / 60) * infraAllocationPerMinuteInr;
+    const completedCallInr =
+      baseEstimate.breakdownInr.sttInr +
+      baseEstimate.breakdownInr.llmInr +
+      baseEstimate.breakdownInr.ttsInr +
+      telephonyInr +
+      infraInr;
+
+    // Blended cost per dialed attempt = (1 - unansweredRate) * completedCall + unansweredRate * unansweredOverhead
+    const costPerAttemptedCallInr =
+      ((1 - unansweredAttemptRate) * completedCallInr) +
+      (unansweredAttemptRate * unansweredAttemptCostInr);
+
+    // Effective cost per successfully verified COD order across retries & completion rate
+    const connectedProbability = Math.max(0.1, 1 - unansweredAttemptRate);
+    const effectiveSuccessPerAttempt = connectedProbability * connectedVerificationYield;
+    const expectedRetryOverheadFactor = Math.max(1, averageDialedAttemptsPerOrder / (connectedProbability * averageDialedAttemptsPerOrder));
+    const costPerVerifiedOrderInr =
+      (costPerAttemptedCallInr / Math.max(0.05, effectiveSuccessPerAttempt)) *
+      (1 + ((expectedRetryOverheadFactor - 1) * 0.08));
+
+    // Unoptimized reference (no static cache, verbose prompts, 43% LLM fallback on gpt-4o-mini) for savings calculation
+    const unoptimizedTtsChars = Math.round(uncachedTotalCharacters * (concisePromptsEnabled ? 1.28 : 1.0));
+    const unoptimizedEst = computeUsageCostEstimate({
+      sttModelKey,
+      llmModelKey: 'openai:gpt-4o-mini',
+      ttsModelKey,
+      sttAudioSeconds,
+      llmInputTokens: Math.round((profile.turns - 1) * 0.43 * 450),
+      llmOutputTokens: Math.round((profile.turns - 1) * 0.43 * 95),
+      ttsBillableCharacters: unoptimizedTtsChars,
+      livekitParticipantSeconds: durationSec,
+    }, pricing);
+    const unoptimizedCompletedCallInr =
+      unoptimizedEst.totalEstimatedAttemptInr + telephonyInr + infraInr;
+
+    return Object.freeze({
+      durationSeconds: durationSec,
+      sttAudioSeconds,
+      ttsBillableCharacters,
+      ttsCachedCharactersSaved: uncachedTotalCharacters - ttsBillableCharacters,
+      breakdownInr: Object.freeze({
+        sttInr: baseEstimate.breakdownInr.sttInr,
+        ttsInr: baseEstimate.breakdownInr.ttsInr,
+        llmInr: baseEstimate.breakdownInr.llmInr,
+        telephonyInr: round6(telephonyInr),
+        infraInr: round6(infraInr),
+      }),
+      costPerCompletedCallInr: round6(completedCallInr),
+      costPerAttemptedCallInr: round6(costPerAttemptedCallInr),
+      costPerVerifiedOrderInr: round6(costPerVerifiedOrderInr),
+      unoptimizedCompletedCallInr: round6(unoptimizedCompletedCallInr),
+      savingsPerCompletedCallInr: round6(Math.max(0, unoptimizedCompletedCallInr - completedCallInr)),
+      meetsRoutineOneInrCompletedTarget: completedCallInr <= 1.05,
+    });
+  });
+
+  return Object.freeze({
+    pricingSnapshotDate: pricing.snapshotDate || PRICING_SNAPSHOT_DATE,
+    sipBillingMode,
+    assumptions: Object.freeze({
+      sttModelKey,
+      ttsModelKey,
+      llmModelKey,
+      fastPathHitRate,
+      staticPhraseCacheEnabled,
+      concisePromptsEnabled,
+      sipRatePerMinuteInr,
+      infraAllocationPerMinuteInr,
+      unansweredAttemptRate,
+      averageDialedAttemptsPerOrder,
+      connectedVerificationYield,
+    }),
+    rows: Object.freeze(rows),
   });
 }
 

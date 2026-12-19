@@ -12,7 +12,6 @@ import com.ordexa.customer.entity.Customer;
 import com.ordexa.intake.entity.OrderDraft;
 import com.ordexa.intake.repository.OrderDraftRepository;
 import com.ordexa.order.entity.Order;
-import com.ordexa.order.entity.OrderStatus;
 import com.ordexa.order.entity.PaymentMethod;
 import com.ordexa.order.repository.OrderRepository;
 import com.ordexa.risk.RtoRiskAssessmentDto;
@@ -27,11 +26,13 @@ import com.ordexa.risk.repository.CourierEventRepository;
 import com.ordexa.risk.repository.RtoRiskAssessmentRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -136,8 +137,10 @@ public class RtoRiskAssessmentService {
         List<CallSession> callHistory = callSessionRepository.findByMerchantIdAndCustomer_IdOrderByCreatedAtDesc(merchantId, customer.getId());
         CallSession activeCall = callSessionRepository.findByMerchantIdAndOrder_Id(merchantId, order.getId())
                 .orElse(null);
+        var pendingActionType = legacyScoringService.resolvePendingEvidenceActionType(merchantId, order.getId());
 
-        RtoRiskAssessmentDto base = legacyScoringService.computeAssessment(order, customer, customerOrders, activeCall, callHistory);
+        RtoRiskAssessmentDto base = legacyScoringService.computeAssessment(
+                order, customer, customerOrders, activeCall, callHistory, pendingActionType);
         List<RiskFactorReasonDto> reasons = new ArrayList<>(base.reasons());
 
         int behavioural = base.behaviouralRiskPoints();
@@ -145,18 +148,18 @@ public class RtoRiskAssessmentService {
         int callingScore = base.callingOutcomePoints();
         int historicalScore = base.historicalConfirmationPoints();
 
-        // Distinguish actual courier RTO/refusal events from generic cancellations (query only this customer's prior orders)
+        // Distinguish actual courier RTO/refusal events from generic cancellations (deduplicated per prior Order)
         List<UUID> priorOrderIds = customerOrders.stream()
                 .map(Order::getId)
                 .filter(id -> !id.equals(order.getId()))
+                .distinct()
                 .toList();
         List<CourierEvent> customerPriorEvents = priorOrderIds.isEmpty()
                 ? List.of()
                 : courierEventRepository.findByMerchantIdAndOrderIdIn(merchantId, priorOrderIds);
-        long actualRtoEvents = customerOrders.stream()
-                .filter(o -> !o.getId().equals(order.getId()))
-                .filter(o -> customerPriorEvents.stream()
-                        .anyMatch(e -> e.getOrderId().equals(o.getId()) && e.getNormalizedEvent().isRtoOutcome()))
+        long actualRtoEvents = priorOrderIds.stream()
+                .filter(priorId -> customerPriorEvents.stream()
+                        .anyMatch(e -> e.getOrderId().equals(priorId) && e.getNormalizedEvent().isRtoOutcome()))
                 .count();
         if (actualRtoEvents > 0) {
             int boost = (int) Math.min(25, actualRtoEvents * 15);
@@ -218,11 +221,42 @@ public class RtoRiskAssessmentService {
 
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("orderNumber", order.getOrderNumber());
+        snapshot.put("orderStatus", order.getOrderStatus().name());
         snapshot.put("paymentMethod", order.getPaymentMethod().name());
         snapshot.put("totalAmount", order.getTotalAmount());
         snapshot.put("configVersion", cfg.getConfigVersion());
         snapshot.put("pinCode", pin);
         snapshot.put("customerOrderCount", customerOrders.size());
+        snapshot.put("callStatus", activeCall != null ? activeCall.getStatus().name() : null);
+        snapshot.put("callOutcome", activeCall != null && activeCall.getFinalOutcome() != null
+                ? activeCall.getFinalOutcome().name() : null);
+        snapshot.put("pendingActionType", pendingActionType != null ? pendingActionType.name() : null);
+
+        List<RtoRiskAssessmentRecord> recentHistory =
+                assessmentRepository.findByMerchantIdAndOrderIdOrderByAssessedAtDesc(merchantId, orderId);
+        if (!recentHistory.isEmpty()) {
+            Instant newestInstant = recentHistory.get(0).getAssessedAt() != null
+                    ? recentHistory.get(0).getAssessedAt().toInstant()
+                    : null;
+            for (RtoRiskAssessmentRecord candidate : recentHistory) {
+                if (newestInstant != null && candidate.getAssessedAt() != null
+                        && candidate.getAssessedAt().toInstant().isBefore(newestInstant)) {
+                    break;
+                }
+                if (isUnchangedAssessment(
+                        candidate, finalScore, band, behavioural, orderScore, callingScore,
+                        historicalScore, dataCoverage, reasonMaps, snapshot)) {
+                    return candidate;
+                }
+            }
+        }
+
+        OffsetDateTime assessedAt = OffsetDateTime.now(clock);
+        if (!recentHistory.isEmpty() && recentHistory.get(0).getAssessedAt() != null
+                && !assessedAt.toInstant().isAfter(recentHistory.get(0).getAssessedAt().toInstant())) {
+            // Guarantee strict microsecond monotonicity in PostgreSQL TIMESTAMPTZ when rapid transitions share a clock tick
+            assessedAt = recentHistory.get(0).getAssessedAt().plusNanos(1_000);
+        }
 
         RtoRiskAssessmentRecord record = new RtoRiskAssessmentRecord(
                 UUID.randomUUID(),
@@ -239,9 +273,52 @@ public class RtoRiskAssessmentService {
                 ENGINE_VERSION,
                 reasonMaps,
                 snapshot,
-                OffsetDateTime.now(clock));
+                assessedAt);
 
         return assessmentRepository.save(record);
+    }
+
+    private static boolean isUnchangedAssessment(
+            RtoRiskAssessmentRecord existing,
+            int finalScore,
+            String band,
+            int behavioural,
+            int orderScore,
+            int callingScore,
+            int historicalScore,
+            String dataCoverage,
+            List<Map<String, Object>> reasonMaps,
+            Map<String, Object> snapshot) {
+        if (existing.getRiskScore() != finalScore
+                || !Objects.equals(existing.getRiskBand(), band)
+                || existing.getBehaviouralScore() != behavioural
+                || existing.getOrderScore() != orderScore
+                || existing.getCallingScore() != callingScore
+                || existing.getHistoricalScore() != historicalScore
+                || !Objects.equals(existing.getDataCoverage(), dataCoverage)
+                || !Objects.equals(existing.getEngineVersion(), ENGINE_VERSION)) {
+            return false;
+        }
+        List<String> oldSig = existing.getReasonCodesJson() == null
+                ? List.of()
+                : existing.getReasonCodesJson().stream()
+                        .map(m -> m.get("code") + ":" + m.get("points"))
+                        .toList();
+        List<String> newSig = reasonMaps.stream()
+                .map(m -> m.get("code") + ":" + m.get("points"))
+                .toList();
+        if (!oldSig.equals(newSig)) {
+            return false;
+        }
+        Map<String, Object> oldSnap = existing.getInputSnapshotJson();
+        if (oldSnap == null) {
+            return false;
+        }
+        return Objects.equals(oldSnap.get("orderStatus"), snapshot.get("orderStatus"))
+                && Objects.equals(oldSnap.get("callStatus"), snapshot.get("callStatus"))
+                && Objects.equals(oldSnap.get("callOutcome"), snapshot.get("callOutcome"))
+                && Objects.equals(oldSnap.get("pendingActionType"), snapshot.get("pendingActionType"))
+                && Objects.equals(oldSnap.get("pinCode"), snapshot.get("pinCode"));
     }
 
     @Transactional

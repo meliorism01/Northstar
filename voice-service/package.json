@@ -9,7 +9,7 @@
     "start": "node src/server.js",
     "worker": "node src/livekit-worker.js start",
     "worker:dev": "node src/livekit-worker.js dev",
-    "test": "node --test test/*.test.js"
+    "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
     "@livekit/agents": "1.2.6",

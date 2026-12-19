@@ -261,7 +261,10 @@ public class CallingWorkflowService {
             return Optional.of(saved);
         }
 
-        if (pref != null && pref.isOptedOut()) {
+        if (businessActionService.isVoiceCallingSuppressed(merchantId, customer.getId())) {
+            String optReason = (pref != null && pref.getOptedOutReason() != null)
+                    ? pref.getOptedOutReason()
+                    : "Provisional or confirmed customer voice opt-out active";
             CallSession optedOutSession = new CallSession(
                     UUID.randomUUID(),
                     merchantId,
@@ -276,10 +279,10 @@ public class CallingWorkflowService {
                     initialRisk.riskBand(),
                     null);
             optedOutSession.setDoNotCallFurther(true);
-            optedOutSession.setRecommendedAction("Customer opted out of automated voice calls (DNC honored).");
+            optedOutSession.setRecommendedAction("Customer opted out of automated voice calls (opt-out honored).");
             CallSession saved = sessionRepository.save(optedOutSession);
             recordEvent(saved, null, null, "SKIPPED_DNC_OPT_OUT", "SYSTEM",
-                    "Suppressed automated call because customer opted out (" + pref.getOptedOutReason() + ")", now);
+                    "Suppressed automated call because customer opted out (" + optReason + ")", now);
             return Optional.of(saved);
         }
 
@@ -317,6 +320,7 @@ public class CallingWorkflowService {
 
         OffsetDateTime scheduledTime = CallingDndPolicy.adjustForDnd(
                 now,
+                CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone()),
                 cfg.getDndStartHourIst(),
                 cfg.getDndEndHourIst(),
                 cfg.getDndResumeMinuteIst());
@@ -348,7 +352,7 @@ public class CallingWorkflowService {
                 "Enrolled COD order " + order.getOrderNumber()
                         + " (initial RTO risk: " + initialRisk.totalRiskScore() + "/" + initialRisk.riskBand()
                         + " — risk never suppresses COD verification)"
-                        + (deferredForDnd ? "; deferred to " + scheduledTime + " per TRAI DND window" : ""),
+                        + (deferredForDnd ? "; deferred to " + scheduledTime + " per merchant quiet-hours window" : ""),
                 now);
 
         if (autoDispatchIfPermittedWindow && !deferredForDnd) {
@@ -378,7 +382,9 @@ public class CallingWorkflowService {
             }
             Optional<CallSession> created = enrollLockedCanonicalOrder(merchantId, order.getId(), dispatchImmediate);
             if (created.isPresent()) {
-                newlyEnrolled++;
+                if (created.get().getStatus() != CallSessionStatus.STOPPED) {
+                    newlyEnrolled++;
+                }
                 if (created.get().getAttemptCount() > 0) {
                     dispatched++;
                 }
@@ -440,12 +446,9 @@ public class CallingWorkflowService {
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
 
-        CustomerCallingPreference pref = preferenceRepository
-                .findByMerchantIdAndCustomerId(ctx.merchantId(), session.getCustomer().getId())
-                .orElse(null);
-        if (pref != null && pref.isOptedOut()) {
+        if (businessActionService.isVoiceCallingSuppressed(ctx.merchantId(), session.getCustomer().getId())) {
             throw new OrdexaException(
-                    "Cannot dial customer: customer has opted out of automated calls (DNC active)",
+                    "Cannot dial customer: customer has an active or provisional voice opt-out",
                     ErrorCode.CALL_ACTION_NOT_ALLOWED,
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
@@ -628,9 +631,8 @@ public class CallingWorkflowService {
             return OutcomeDecision.of(p, OutcomeDecision.Category.PENDING_DISPATCH, OutcomeDecision.Reason.AWAITING_IDENTITY);
         }
         var cfg = configRepository.lockForOutcome(session.getMerchantId()).orElse(null);
-        boolean optedOut = preferenceRepository.findByMerchantIdAndCustomerId(
-                session.getMerchantId(), session.getCustomer().getId())
-                .map(CustomerCallingPreference::isOptedOut).orElse(false);
+        boolean optedOut = businessActionService.isVoiceCallingSuppressed(
+                session.getMerchantId(), session.getCustomer().getId());
         OffsetDateTime now = OffsetDateTime.now(clock);
         OutcomeDecision decision = authorization.decide(p, session, attempt, cfg, attested, optedOut, now);
         if (decision.reviewRequired()) {
@@ -643,13 +645,15 @@ public class CallingWorkflowService {
             session.setNextAttemptAt(null);
             session.setFinalOutcome(null);
             session.setRecommendedAction("Manual review: " + p.outcome() + " / " + decision.reason());
+            var captured = businessActionService.captureWebhookOutcomeAction(session, attempt, p, decision, null, now);
             var intel = postCallIntelligence.synchronize(session, null, "VOICE_WEBHOOK", null, false);
-            businessActionService.captureWebhookOutcomeAction(session, attempt, p, decision, intel, now);
+            businessActionService.linkActionIntelligence(captured, intel, now);
         } else if (decision.applied()) {
             attempt.setDurationSeconds(p.durationSeconds());
             confirm(session, attempt, now);
+            var captured = businessActionService.captureWebhookOutcomeAction(session, attempt, p, decision, null, now);
             var intel = postCallIntelligence.synchronize(session, null, "VOICE_WEBHOOK", null, true);
-            businessActionService.captureWebhookOutcomeAction(session, attempt, p, decision, intel, now);
+            businessActionService.linkActionIntelligence(captured, intel, now);
         } else if (decision.reason() == TELEPHONY_RESULT) {
             attempt.setDurationSeconds(p.durationSeconds());
             finishTelephony(session, attempt, cfg, CallOutcome.valueOf(p.outcome().name()), now);
@@ -688,9 +692,8 @@ public class CallingWorkflowService {
             return RecipientContextResponse.denied(req.requestId(), BINDING_MISMATCH);
         }
         var cfg = configRepository.lockForOutcome(session.getMerchantId()).orElse(null);
-        boolean optedOut = preferenceRepository.findByMerchantIdAndCustomerId(
-                        session.getMerchantId(), session.getCustomer().getId())
-                .map(CustomerCallingPreference::isOptedOut).orElse(false);
+        boolean optedOut = businessActionService.isVoiceCallingSuppressed(
+                session.getMerchantId(), session.getCustomer().getId());
         OffsetDateTime now = OffsetDateTime.now(clock);
         OutcomeDecision.Reason reason = authorization.authorizeRecipientContext(
                 req, session, attempt, cfg, attested, optedOut, now);
@@ -805,16 +808,39 @@ public class CallingWorkflowService {
                 PageRequest.of(0, limit));
 
         int count = 0;
+        OffsetDateTime callbackExpiryCutoff = now.minusHours(12);
         for (CallSession session : due) {
+            if (session.isDoNotCallFurther()) {
+                session.setNextAttemptAt(null);
+                if (!session.getStatus().isTerminal()) {
+                    session.setStatus(CallSessionStatus.STOPPED);
+                    session.setCompletedAt(now);
+                }
+                sessionRepository.save(session);
+                continue;
+            }
+            if (!CallingEnrollmentService.isEligibleForInitialVerification(session.getOrder())) {
+                revokePendingVerificationForOrder(
+                        session.getMerchantId(),
+                        session.getOrder().getId(),
+                        "QUEUE_SCHEDULER",
+                        "Order no longer eligible before scheduled dispatch");
+                continue;
+            }
+            if (businessActionService.expireOverdueScheduledCallbacks(session, callbackExpiryCutoff, now)) {
+                continue;
+            }
             CallingConfiguration cfg = getOrCreateConfigEntity(session.getMerchantId());
             if (!cfg.isEnabled() || session.getAttemptCount() >= Math.min(session.getMaxAttempts(), cfg.getMaxAttempts())) {
                 session.setNextAttemptAt(now.plusHours(1));
+                sessionRepository.save(session);
                 continue;
             }
+            var zone = CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone());
             if (CallingDndPolicy.isInDndWindow(
-                    now, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst())) {
+                    now, zone, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst())) {
                 session.setNextAttemptAt(CallingDndPolicy.adjustForDnd(
-                        now, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst()));
+                        now, zone, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst()));
                 sessionRepository.save(session);
                 continue;
             }
@@ -893,6 +919,7 @@ public class CallingWorkflowService {
 
         boolean inDnd = CallingDndPolicy.isInDndWindow(
                 OffsetDateTime.now(clock),
+                CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone()),
                 cfg.getDndStartHourIst(),
                 cfg.getDndEndHourIst(),
                 cfg.getDndResumeMinuteIst());
@@ -1012,10 +1039,8 @@ public class CallingWorkflowService {
         List<CallEvent> events = eventRepository
                 .findByCallSessionIdAndMerchantIdOrderByCreatedAtAsc(session.getId(), ctx.merchantId());
 
-        boolean customerOptedOut = preferenceRepository
-                .findByMerchantIdAndCustomerId(ctx.merchantId(), customer.getId())
-                .map(CustomerCallingPreference::isOptedOut)
-                .orElse(false);
+        boolean customerOptedOut = businessActionService.isVoiceCallingSuppressed(
+                ctx.merchantId(), customer.getId());
 
         RtoRiskAssessmentDto rtoAssessment = rtoRiskScoringService.assessOrder(order, customer, session);
 
@@ -1075,6 +1100,15 @@ public class CallingWorkflowService {
                     HttpStatus.BAD_REQUEST);
         }
 
+        if (req.merchantTimezone() != null && !req.merchantTimezone().isBlank()) {
+            try {
+                CallingDndPolicy.validateZoneId(req.merchantTimezone());
+            } catch (IllegalArgumentException ex) {
+                throw new OrdexaException(ex.getMessage(), ErrorCode.VALIDATION_ERROR, HttpStatus.BAD_REQUEST);
+            }
+            cfg.setMerchantTimezone(req.merchantTimezone().trim());
+        }
+
         cfg.setEnabled(req.enabled());
         cfg.setProvider(normalizedProvider);
         cfg.setDefaultLanguage(req.defaultLanguage().trim());
@@ -1107,10 +1141,11 @@ public class CallingWorkflowService {
             CallingConfiguration cfg,
             String actor) {
         OffsetDateTime now = OffsetDateTime.now(clock);
+        var zone = CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone());
         if (CallingDndPolicy.isInDndWindow(
-                now, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst())) {
+                now, zone, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst())) {
             OffsetDateTime deferred = CallingDndPolicy.adjustForDnd(
-                    now, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst());
+                    now, zone, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst());
             session.setNextAttemptAt(deferred);
             sessionRepository.save(session);
             return false;
@@ -1158,6 +1193,7 @@ public class CallingWorkflowService {
                     : cfg.getRetryBackoffMinutes2();
             OffsetDateTime nextTry = CallingDndPolicy.adjustForDnd(
                     now.plusMinutes(backoffMinutes),
+                    CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone()),
                     cfg.getDndStartHourIst(),
                     cfg.getDndEndHourIst(),
                     cfg.getDndResumeMinuteIst());
@@ -1317,6 +1353,7 @@ public class CallingWorkflowService {
                 cfg.getDndStartHourIst(),
                 cfg.getDndEndHourIst(),
                 cfg.getDndResumeMinuteIst(),
+                cfg.getMerchantTimezone(),
                 cfg.isAutoConfirmOrderOnYes(),
                 cfg.isAutoCancelOrderOnRequest());
     }

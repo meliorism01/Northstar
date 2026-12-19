@@ -73,6 +73,13 @@ public class CallBusinessAction {
     @Column(name = "opt_out_requested", nullable = false)
     private boolean optOutRequested;
 
+    @Column(name = "provisional_opt_out_active", nullable = false)
+    private boolean provisionalOptOutActive = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "opt_out_scope", length = 24)
+    private OptOutScope optOutScope;
+
     @Column(name = "captured_order_version", nullable = false, updatable = false)
     private long capturedOrderVersion;
 
@@ -242,6 +249,27 @@ public class CallBusinessAction {
         this.updatedAt = when;
     }
 
+    public void activateProvisionalOptOut(OptOutScope scope, OffsetDateTime when) {
+        this.provisionalOptOutActive = true;
+        this.optOutScope = scope != null ? scope : OptOutScope.VOICE_ONLY;
+        this.sanitizedMetadata.put("provisionalOptOutActive", true);
+        this.sanitizedMetadata.put("optOutScope", this.optOutScope.name());
+        this.updatedAt = when;
+    }
+
+    public void clearProvisionalOptOut(OffsetDateTime when) {
+        this.provisionalOptOutActive = false;
+        this.sanitizedMetadata.put("provisionalOptOutActive", false);
+        this.updatedAt = when;
+    }
+
+    public void setOptOutScope(OptOutScope scope) {
+        this.optOutScope = scope;
+        if (scope != null) {
+            this.sanitizedMetadata.put("optOutScope", scope.name());
+        }
+    }
+
     private static String sanitizeNote(String note) {
         if (note == null) return null;
         String trimmed = note.trim();
@@ -266,6 +294,8 @@ public class CallBusinessAction {
     public String getCallbackPreference() { return callbackPreference; }
     public OffsetDateTime getScheduledCallbackAt() { return scheduledCallbackAt; }
     public boolean isOptOutRequested() { return optOutRequested; }
+    public boolean isProvisionalOptOutActive() { return provisionalOptOutActive; }
+    public OptOutScope getOptOutScope() { return optOutScope; }
     public long getCapturedOrderVersion() { return capturedOrderVersion; }
     public String getVerifiedShippingAddress() { return verifiedShippingAddress; }
     public UUID getAssignedToUserId() { return assignedToUserId; }

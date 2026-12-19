@@ -48,4 +48,17 @@ public interface CallBusinessActionRepository
             UUID merchantId,
             UUID orderId,
             CallBusinessActionStatus status);
+
+    boolean existsByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(
+            UUID merchantId,
+            UUID customerId);
+
+    List<CallBusinessAction> findByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(
+            UUID merchantId,
+            UUID customerId);
+
+    Optional<CallBusinessAction> findFirstByMerchantIdAndOrderIdAndStatusInOrderByCreatedAtDesc(
+            UUID merchantId,
+            UUID orderId,
+            Collection<CallBusinessActionStatus> statuses);
 }

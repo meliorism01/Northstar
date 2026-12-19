@@ -94,11 +94,13 @@ const REPEAT_MULTIPLIERS = new Map([
 ]);
 
 export const IDENTITY_FRAMING_WORDS = new Set([
-  'hello', 'hi', 'namaste', 'haan', 'han', 'ji', 'yes', 'sorry', 'maaf', 'kijiye',
+  'hello', 'hi', 'namaste', 'haan', 'han', 'ji', 'jee', 'yes', 'sorry', 'maaf', 'kijiye',
+  'madam', 'maam', 'sir', 'bhaiya', 'bhai', 'please', 'kripya', 'uh', 'um', 'hmm',
   'my', 'name', 'is', 'i', 'am', 'this', 'speaking', 'and', 'the',
-  'order', 'reference', 'ref', 'number', 'id',
+  'order', 'oder', 'aarder', 'reference', 'ref', 'number', 'no', 'id',
   'mera', 'naam', 'hai', 'main', 'mai', 'hoon', 'hun', 'hu', 'bol', 'raha', 'rahi', 'aur', 'ka',
-  'नमस्ते', 'हाँ', 'जी', 'माफ़', 'कीजिए', 'मेरा', 'नाम', 'है', 'मैं', 'हूँ', 'बोल', 'रहा', 'रही', 'और', 'का', 'ऑर्डर', 'नंबर',
+  'नमस्ते', 'हाँ', 'जी', 'माफ़', 'कीजिए', 'मेरा', 'नाम', 'है', 'मैं', 'हूँ', 'बोल', 'रहा', 'रही', 'और', 'का', 'ऑर्डर', 'आर्डर', 'नंबर',
+  'यह', 'ये', 'रेफरेंस', 'आईडी', 'मैडम', 'सर', 'भैया', 'कृपया', 'हम्म',
 ]);
 
 export function replaceDevanagariDigits(text) {

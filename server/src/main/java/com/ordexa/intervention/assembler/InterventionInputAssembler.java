@@ -1,12 +1,15 @@
 package com.ordexa.intervention.assembler;
 
 import com.ordexa.calling.entity.CallAttempt;
+import com.ordexa.calling.entity.CallBusinessAction;
 import com.ordexa.calling.entity.CallOutcome;
 import com.ordexa.calling.entity.CallSessionStatus;
 import com.ordexa.calling.entity.CallSession;
 import com.ordexa.calling.entity.CallingConfiguration;
 import com.ordexa.calling.entity.CustomerCallingPreference;
+import com.ordexa.calling.entity.OptOutScope;
 import com.ordexa.calling.repository.CallAttemptRepository;
+import com.ordexa.calling.repository.CallBusinessActionRepository;
 import com.ordexa.calling.repository.CallSessionRepository;
 import com.ordexa.calling.repository.CallingConfigurationRepository;
 import com.ordexa.calling.repository.CustomerCallingPreferenceRepository;
@@ -99,6 +102,9 @@ public class InterventionInputAssembler {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CourierEventRepository courierEventRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CallBusinessActionRepository callBusinessActionRepository;
 
     public InterventionInputAssembler(
             OrderRepository orderRepository,
@@ -247,29 +253,47 @@ public class InterventionInputAssembler {
             }
         }
 
-        // 5. Consent, Opt-out, DND Window, and Contact Caps
+        // 5. Consent, Opt-out, Quiet-Hours Window, and Contact Caps
         CallingConfiguration callingCfg = callingConfigRepository.findByMerchantId(merchantId).orElse(null);
         boolean callingEnabled = callingCfg == null || callingCfg.isEnabled();
         int dndStart = callingCfg != null ? callingCfg.getDndStartHourIst() : 21;
         int dndEnd = callingCfg != null ? callingCfg.getDndEndHourIst() : 9;
         int dndResumeMin = callingCfg != null ? callingCfg.getDndResumeMinuteIst() : 5;
-        boolean inDndWindow = CallingDndPolicy.isInDndWindow(now, dndStart, dndEnd, dndResumeMin);
+        var merchantZone = CallingDndPolicy.resolveZoneOrDefault(
+                callingCfg != null ? callingCfg.getMerchantTimezone() : null);
+        boolean inDndWindow = CallingDndPolicy.isInDndWindow(now, merchantZone, dndStart, dndEnd, dndResumeMin);
 
         CustomerCallingPreference callPref = callingPreferenceRepository
                 .findByMerchantIdAndCustomerId(merchantId, customer.getId())
                 .orElse(null);
-        boolean prefOptedOut = callPref != null && callPref.isOptedOut();
+        List<CallBusinessAction> provisionalOptOuts = callBusinessActionRepository == null
+                ? List.of()
+                : callBusinessActionRepository.findByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(
+                        merchantId, customer.getId());
+        boolean voiceOptedOut = (callPref != null && callPref.isOptedOut()) || !provisionalOptOuts.isEmpty();
+        boolean allChannelOptedOut = (callPref != null && callPref.blocksNonVoiceOutreach())
+                || provisionalOptOuts.stream().anyMatch(a -> a.getOptOutScope() == OptOutScope.ALL_CHANNELS);
+        if (voiceOptedOut) {
+            callingEnabled = false;
+        }
         boolean sessionOptedOut = callSession != null
                 && callSession.isDoNotCallFurther()
                 && (lastCallOutcome == CallOutcome.CANCELLATION_REQUESTED
                         || lastCallOutcome == CallOutcome.REJECTED
                         || lastCallOutcome == CallOutcome.INVALID_NUMBER);
+        boolean stoppedOnlyBecauseVoiceOptOut = callSession != null
+                && callSession.getStatus() == CallSessionStatus.STOPPED
+                && voiceOptedOut
+                && !allChannelOptedOut
+                && callSession.getRecommendedAction() != null
+                && (callSession.getRecommendedAction().contains("VOICE_ONLY")
+                        || callSession.getRecommendedAction().contains("opted out of automated voice calls"));
         // Hold contact for this order during outcome review, human escalation, or manual operator stop.
         boolean reviewHold = callSession != null
                 && callSession.isDoNotCallFurther()
                 && (callSession.getStatus() == CallSessionStatus.ESCALATED
-                        || callSession.getStatus() == CallSessionStatus.STOPPED);
-        boolean dncOptedOut = prefOptedOut || sessionOptedOut || reviewHold;
+                        || (callSession.getStatus() == CallSessionStatus.STOPPED && !stoppedOnlyBecauseVoiceOptOut));
+        boolean dncOptedOut = allChannelOptedOut || sessionOptedOut || reviewHold;
 
         InterventionCustomerConsent consentEntity = consentRepository
                 .findByMerchantIdAndCustomerId(merchantId, customer.getId())
@@ -280,12 +304,22 @@ public class InterventionInputAssembler {
         Set<InterventionChannel> permittedCustomerChannels;
         if (dncOptedOut) {
             effectiveConsent = ConsentStatus.DENIED;
-            consentSource = prefOptedOut ? "CUSTOMER_CALLING_OPT_OUT" : "CALL_SESSION_DNC";
+            consentSource = allChannelOptedOut ? "CUSTOMER_CALLING_OPT_OUT" : "CALL_SESSION_DNC";
             permittedCustomerChannels = Collections.emptySet();
         } else if (consentEntity != null) {
-            effectiveConsent = consentEntity.getConsentStatus();
-            consentSource = consentEntity.getConsentSource();
-            permittedCustomerChannels = parseChannels(consentEntity.getPermittedChannels());
+            Set<InterventionChannel> parsed = new LinkedHashSet<>(parseChannels(consentEntity.getPermittedChannels()));
+            if (voiceOptedOut) {
+                parsed.remove(InterventionChannel.VOICE_SANDBOX);
+            }
+            if (consentEntity.getConsentStatus() == ConsentStatus.GRANTED && parsed.isEmpty() && voiceOptedOut) {
+                effectiveConsent = ConsentStatus.DENIED;
+                consentSource = "VOICE_ONLY_OPT_OUT_NO_ALT_CHANNEL";
+                permittedCustomerChannels = Collections.emptySet();
+            } else {
+                effectiveConsent = consentEntity.getConsentStatus();
+                consentSource = voiceOptedOut ? "VOICE_OPT_OUT_NON_VOICE_RETAINED" : consentEntity.getConsentSource();
+                permittedCustomerChannels = Collections.unmodifiableSet(parsed);
+            }
         } else {
             effectiveConsent = ConsentStatus.UNKNOWN;
             consentSource = "NO_CONSENT_RECORD";

@@ -156,3 +156,12 @@ export async function rejectCallingBusinessAction(actionId, body) {
   });
   return res.data;
 }
+
+export async function restoreCustomerContactEligibility(customerId, body) {
+  const res = await apiRequest(`/calling/customers/${customerId}/restore-contact-eligibility`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+

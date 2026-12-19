@@ -6,8 +6,10 @@ import com.ordexa.calling.dto.CallBusinessActionDtos.ApproveOptOutActionRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.AssignEscalationActionRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionDto;
 import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionSummaryDto;
+import com.ordexa.calling.dto.CallBusinessActionDtos.CustomerContactEligibilityDto;
 import com.ordexa.calling.dto.CallBusinessActionDtos.RejectBusinessActionRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.ResolveEscalationActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.RestoreCustomerContactRequest;
 import com.ordexa.calling.dto.CallBusinessActionDtos.ScheduleCallbackActionRequest;
 import com.ordexa.calling.dto.CallingDtos.CallQueueItemDto;
 import com.ordexa.calling.dto.CallingDtos.CallSessionDetailDto;
@@ -232,7 +234,7 @@ public class CallingController {
 
     @PostMapping("/actions/{actionId}/schedule-callback")
     @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
-    @Operation(summary = "Schedule a TRAI-DND-compliant callback within bounded session attempts")
+    @Operation(summary = "Schedule a callback within merchant quiet-hours window and bounded session attempts")
     public ResponseEntity<ApiResponse<CallBusinessActionDto>> scheduleCallback(
             @PathVariable UUID actionId,
             @Valid @RequestBody(required = false) ScheduleCallbackActionRequest request,
@@ -312,5 +314,17 @@ public class CallingController {
         CallBusinessActionDto updated = businessActionService.rejectAction(
                 actionId, request, servletRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.success("Business action proposal rejected", updated, clock));
+    }
+
+    @PostMapping("/customers/{customerId}/restore-contact-eligibility")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('ADMIN')")
+    @Operation(summary = "Restore automated voice contact eligibility for a customer (ADMIN or OWNER with mandatory audit reason)")
+    public ResponseEntity<ApiResponse<CustomerContactEligibilityDto>> restoreCustomerContactEligibility(
+            @PathVariable UUID customerId,
+            @Valid @RequestBody RestoreCustomerContactRequest request,
+            HttpServletRequest servletRequest) {
+        CustomerContactEligibilityDto restored = businessActionService.restoreCustomerContactEligibility(
+                customerId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Customer automated contact eligibility restored", restored, clock));
     }
 }
