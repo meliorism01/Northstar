@@ -304,9 +304,34 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       actual_inr REAL NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      session_kind TEXT NOT NULL DEFAULT 'CONVERSATION',
+      lifecycle_stage TEXT NOT NULL DEFAULT 'RESERVED',
+      provider_request_initiated INTEGER NOT NULL DEFAULT 0,
+      potentially_billable INTEGER NOT NULL DEFAULT 0,
+      audio_generated INTEGER NOT NULL DEFAULT 0,
+      conversation_established INTEGER NOT NULL DEFAULT 0,
+      failure_reason TEXT
     );
   `);
+
+  const existingCols = new Set(
+    db.prepare('PRAGMA table_info(budget_reservations)').all().map(c => c.name),
+  );
+  const additiveColumns = [
+    ["session_kind", "TEXT NOT NULL DEFAULT 'CONVERSATION'"],
+    ["lifecycle_stage", "TEXT NOT NULL DEFAULT 'RESERVED'"],
+    ["provider_request_initiated", "INTEGER NOT NULL DEFAULT 0"],
+    ["potentially_billable", "INTEGER NOT NULL DEFAULT 0"],
+    ["audio_generated", "INTEGER NOT NULL DEFAULT 0"],
+    ["conversation_established", "INTEGER NOT NULL DEFAULT 0"],
+    ["failure_reason", "TEXT"],
+  ];
+  for (const [colName, colDef] of additiveColumns) {
+    if (!existingCols.has(colName)) {
+      db.exec(`ALTER TABLE budget_reservations ADD COLUMN ${colName} ${colDef}`);
+    }
+  }
 
   let currentSpendingLimitInr = Math.max(0, Number(rawLimits.cumulativeSpendingLimitInr ?? 0));
   const limits = Object.freeze({
@@ -326,6 +351,11 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     db.prepare(`
       UPDATE budget_reservations
          SET status = 'EXPIRED_SETTLED',
+             lifecycle_stage = CASE
+               WHEN lifecycle_stage = 'RESERVED' THEN 'EXPIRED_UNCONFIRMED'
+               ELSE lifecycle_stage
+             END,
+             potentially_billable = 1,
              actual_inr = CASE WHEN actual_inr > 0 THEN actual_inr ELSE reserved_inr END,
              updated_at = ?
        WHERE status = 'ACTIVE' AND expires_at <= ?
@@ -338,15 +368,29 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     const activeRow = db.prepare(
       "SELECT COUNT(*) AS cnt, COALESCE(SUM(reserved_inr), 0) AS reserved FROM budget_reservations WHERE status = 'ACTIVE'"
     ).get();
+    const activeConvRow = db.prepare(
+      "SELECT COUNT(*) AS cnt FROM budget_reservations WHERE status = 'ACTIVE' AND session_kind = 'CONVERSATION'"
+    ).get();
+    const settledConvRow = db.prepare(
+      "SELECT COUNT(*) AS settled_cnt FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED') AND session_kind = 'CONVERSATION'"
+    ).get();
     const spentRow = db.prepare(
       "SELECT COUNT(*) AS settled_cnt, COALESCE(SUM(actual_inr), 0) AS spent FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
     ).get();
-    const totalAttempts = Number(activeRow?.cnt || 0) + Number(spentRow?.settled_cnt || 0);
+    const releasedRow = db.prepare(
+      "SELECT COUNT(*) AS released_cnt FROM budget_reservations WHERE status = 'RELEASED_UNUSED'"
+    ).get();
+    const diagRow = db.prepare(
+      "SELECT COUNT(*) AS diag_cnt FROM budget_reservations WHERE session_kind = 'TTS_DIAGNOSTIC' AND status IN ('ACTIVE', 'COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
+    ).get();
+    const totalAttempts = Number(activeConvRow?.cnt || 0) + Number(settledConvRow?.settled_cnt || 0);
     return {
       emergencyShutdown: Boolean(ctl?.emergency_shutdown),
       shutdownReason: ctl?.shutdown_reason || null,
       activeSessions: Number(activeRow?.cnt || 0),
       totalAttemptsUsed: totalAttempts,
+      releasedUnusedAttempts: Number(releasedRow?.released_cnt || 0),
+      diagnosticAttemptsUsed: Number(diagRow?.diag_cnt || 0),
       reservedAllowanceInr: round6(activeRow?.reserved || 0),
       reservedInr: round6(activeRow?.reserved || 0),
       estimatedConsumedInr: round6(spentRow?.spent || 0),
@@ -375,10 +419,11 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       return Boolean(row?.ok);
     },
 
-    reserveSession(sessionId, requestedReservationInr = limits.defaultSessionReservationInr, nowSec = Math.floor(Date.now() / 1000)) {
+    reserveSession(sessionId, requestedReservationInr = limits.defaultSessionReservationInr, nowSec = Math.floor(Date.now() / 1000), options = {}) {
       if (typeof sessionId !== 'string' || !sessionId.trim()) {
         return { allowed: false, code: 'INVALID_SESSION_ID' };
       }
+      const sessionKind = options?.sessionKind === 'TTS_DIAGNOSTIC' ? 'TTS_DIAGNOSTIC' : 'CONVERSATION';
       db.exec('BEGIN IMMEDIATE');
       try {
         const snap = totals(nowSec);
@@ -397,7 +442,9 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
             ? { allowed: true, idempotent: true, reservedInr: existing.reserved_inr }
             : { allowed: false, code: 'SESSION_ALREADY_CLOSED' };
         }
-        if (limits.maxAuthorizedAttempts > 0 && snap.totalAttemptsUsed >= limits.maxAuthorizedAttempts) {
+        if (sessionKind === 'CONVERSATION' &&
+            limits.maxAuthorizedAttempts > 0 &&
+            snap.totalAttemptsUsed >= limits.maxAuthorizedAttempts) {
           db.exec('COMMIT');
           return { allowed: false, code: 'MAX_AUTHORIZED_ATTEMPTS_REACHED', status: snap };
         }
@@ -411,15 +458,126 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
           return { allowed: false, code: 'CUMULATIVE_BUDGET_EXCEEDED', status: snap };
         }
         db.prepare(`
-          INSERT INTO budget_reservations (session_id, status, reserved_inr, actual_inr, created_at, expires_at, updated_at)
-          VALUES (?, 'ACTIVE', ?, 0, ?, ?, ?)
-        `).run(sessionId, reserveAmt, nowSec, nowSec + limits.maxSessionDurationSeconds + 15, nowSec);
+          INSERT INTO budget_reservations (
+            session_id, status, reserved_inr, actual_inr, created_at, expires_at, updated_at,
+            session_kind, lifecycle_stage, provider_request_initiated, potentially_billable,
+            audio_generated, conversation_established, failure_reason
+          )
+          VALUES (?, 'ACTIVE', ?, 0, ?, ?, ?, ?, 'RESERVED', 0, 0, 0, 0, NULL)
+        `).run(sessionId, reserveAmt, nowSec, nowSec + limits.maxSessionDurationSeconds + 15, nowSec, sessionKind);
         db.exec('COMMIT');
-        return { allowed: true, reservedInr: reserveAmt, limits };
+        return { allowed: true, reservedInr: reserveAmt, sessionKind, limits };
       } catch (err) {
         try { db.exec('ROLLBACK'); } catch { /* ignore */ }
         throw err;
       }
+    },
+
+    recordLifecycleStage(sessionId, stage, meta = {}, nowSec = Math.floor(Date.now() / 1000)) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return null;
+      const validStages = new Set([
+        'RESERVED',
+        'WORKER_STARTUP_FAILED',
+        'PROVIDER_REQUEST_INITIATED',
+        'POTENTIALLY_BILLABLE',
+        'AUDIO_GENERATED',
+        'CONVERSATION_ESTABLISHED',
+        'COMPLETED',
+      ]);
+      const nextStage = validStages.has(stage) ? stage : 'RESERVED';
+      const provInit = (nextStage === 'PROVIDER_REQUEST_INITIATED' ||
+        nextStage === 'POTENTIALLY_BILLABLE' ||
+        nextStage === 'AUDIO_GENERATED' ||
+        nextStage === 'CONVERSATION_ESTABLISHED' ||
+        meta?.providerRequestInitiated === true) ? 1 : 0;
+      const billable = (provInit === 1 || meta?.potentiallyBillable === true) ? 1 : 0;
+      const audioGen = (nextStage === 'AUDIO_GENERATED' || nextStage === 'CONVERSATION_ESTABLISHED' || meta?.audioGenerated === true) ? 1 : 0;
+      const convEst = (nextStage === 'CONVERSATION_ESTABLISHED' || nextStage === 'COMPLETED' || meta?.conversationEstablished === true) ? 1 : 0;
+      const failureReason = typeof meta?.failureReason === 'string' ? meta.failureReason.slice(0, 240) : null;
+
+      db.prepare(`
+        UPDATE budget_reservations
+           SET lifecycle_stage = ?,
+               provider_request_initiated = CASE WHEN provider_request_initiated = 1 THEN 1 ELSE ? END,
+               potentially_billable = CASE WHEN potentially_billable = 1 THEN 1 ELSE ? END,
+               audio_generated = CASE WHEN audio_generated = 1 THEN 1 ELSE ? END,
+               conversation_established = CASE WHEN conversation_established = 1 THEN 1 ELSE ? END,
+               failure_reason = COALESCE(?, failure_reason),
+               updated_at = ?
+         WHERE session_id = ?
+      `).run(nextStage, provInit, billable, audioGen, convEst, failureReason, nowSec, sessionId);
+      return db.prepare('SELECT * FROM budget_reservations WHERE session_id = ?').get(sessionId) || null;
+    },
+
+    /**
+     * Releases an ACTIVE reservation ONLY when SQLite evidence proves zero provider requests
+     * and zero potentially billable activity occurred. Preserves the historical row in
+     * `budget_reservations` (`status = 'RELEASED_UNUSED'`).
+     */
+    releaseUnusedReservation(sessionId, failureReason = 'WORKER_STARTUP_FAILED', stage = 'WORKER_STARTUP_FAILED', nowSec = Math.floor(Date.now() / 1000)) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) {
+        return { released: false, reason: 'INVALID_SESSION_ID', status: totals(nowSec) };
+      }
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const row = db.prepare('SELECT * FROM budget_reservations WHERE session_id = ?').get(sessionId);
+        if (!row) {
+          db.exec('COMMIT');
+          return { released: false, reason: 'NOT_FOUND', status: totals(nowSec) };
+        }
+        if (row.status === 'RELEASED_UNUSED') {
+          db.exec('COMMIT');
+          return { released: true, idempotent: true, status: totals(nowSec) };
+        }
+        if (row.provider_request_initiated === 1 || row.potentially_billable === 1 || Number(row.actual_inr || 0) > 0) {
+          // Evidence shows a provider request may have been sent — NEVER release as unused!
+          if (row.status === 'ACTIVE') {
+            db.prepare(`
+              UPDATE budget_reservations
+                 SET status = 'ABORTED',
+                     actual_inr = CASE WHEN actual_inr > 0 THEN actual_inr ELSE reserved_inr END,
+                     failure_reason = COALESCE(?, failure_reason),
+                     updated_at = ?
+               WHERE session_id = ?
+            `).run(String(failureReason || 'ABORTED_AFTER_PROVIDER_REQUEST').slice(0, 240), nowSec, sessionId);
+          }
+          db.exec('COMMIT');
+          return { released: false, reason: 'POTENTIALLY_BILLABLE_CANNOT_RELEASE', status: totals(nowSec) };
+        }
+        if (row.status !== 'ACTIVE') {
+          db.exec('COMMIT');
+          return { released: false, reason: 'ALREADY_SETTLED', status: totals(nowSec) };
+        }
+        db.prepare(`
+          UPDATE budget_reservations
+             SET status = 'RELEASED_UNUSED',
+                 lifecycle_stage = ?,
+                 actual_inr = 0,
+                 failure_reason = ?,
+                 updated_at = ?
+           WHERE session_id = ?
+        `).run(
+          String(stage || 'WORKER_STARTUP_FAILED').slice(0, 64),
+          String(failureReason || 'WORKER_STARTUP_FAILED').slice(0, 240),
+          nowSec,
+          sessionId,
+        );
+        db.exec('COMMIT');
+        return { released: true, status: totals(nowSec) };
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      }
+    },
+
+    getReservation(sessionId) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return null;
+      return db.prepare('SELECT * FROM budget_reservations WHERE session_id = ?').get(sessionId) || null;
+    },
+
+    listHistory(limit = 20) {
+      const bounded = Math.max(1, Math.min(100, Number(limit || 20)));
+      return db.prepare('SELECT * FROM budget_reservations ORDER BY created_at DESC, rowid DESC LIMIT ?').all(bounded);
     },
 
     checkMidSessionBounds(usageSnapshot) {
@@ -444,13 +602,26 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
 
     settleSession(sessionId, actualInr = 0, terminalStatus = 'COMMITTED', nowSec = Math.floor(Date.now() / 1000)) {
       const finalStatus = ['COMMITTED', 'ABORTED'].includes(terminalStatus) ? terminalStatus : 'COMMITTED';
+      const settledAmount = Math.max(0, Number(actualInr || 0));
       db.prepare(`
         UPDATE budget_reservations
            SET status = ?,
-               actual_inr = ?,
+               lifecycle_stage = CASE
+                 WHEN ? = 'COMMITTED' THEN 'COMPLETED'
+                 ELSE lifecycle_stage
+               END,
+               potentially_billable = CASE
+                 WHEN ? = 'COMMITTED' OR ? > 0 THEN 1
+                 ELSE potentially_billable
+               END,
+               actual_inr = CASE
+                 WHEN ? > actual_inr THEN ?
+                 ELSE actual_inr
+               END,
                updated_at = ?
          WHERE session_id = ?
-      `).run(finalStatus, Math.max(0, Number(actualInr || 0)), nowSec, sessionId);
+           AND status != 'RELEASED_UNUSED'
+      `).run(finalStatus, finalStatus, finalStatus, settledAmount, settledAmount, settledAmount, nowSec, sessionId);
       return totals(nowSec);
     },
 

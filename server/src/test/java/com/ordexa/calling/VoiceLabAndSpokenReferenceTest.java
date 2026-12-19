@@ -42,6 +42,7 @@ import com.ordexa.calling.lab.VoiceLabDtos.LabSessionStatusDto;
 import com.ordexa.calling.lab.VoiceLabDtos.OfflineTurnRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.StartLabSessionRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.StartLabSessionResponse;
+import com.ordexa.calling.lab.VoiceLabDtos.TtsDiagnosticRequest;
 import com.ordexa.calling.lab.VoiceLabService;
 import com.ordexa.calling.service.CallingIntentPolicy;
 import com.ordexa.calling.service.CallingWorkflowService;
@@ -331,9 +332,12 @@ class VoiceLabAndSpokenReferenceTest {
         OrdexaException connRefused = assertThrows(OrdexaException.class, () ->
                 deadGwService.startSession(new StartLabSessionRequest(LabMode.LOCAL_WEBRTC_FAKE_PROVIDERS, "", null)));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, connRefused.getHttpStatus());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(OrdexaException.class, () ->
+                deadGwService.runTtsDiagnostic(new TtsDiagnosticRequest("STAGE_B_FAKE", false))).getHttpStatus());
 
         // 2. Local dev profile with fake HTTP voice-lab gateway
         AtomicInteger deleteCalls = new AtomicInteger(0);
+        AtomicReference<String> lastDeleteBody = new AtomicReference<>(null);
         AtomicReference<Integer> nextGwErrorStatus = new AtomicReference<>(null);
         HttpServer gwServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int gwPort = gwServer.getAddress().getPort();
@@ -343,9 +347,24 @@ class VoiceLabAndSpokenReferenceTest {
             ex.sendResponseHeaders(200, resp.length);
             try (OutputStream os = ex.getResponseBody()) { os.write(resp); }
         });
+        gwServer.createContext("/v1/dev/voice-lab/tts-diagnostic", ex -> {
+            String reqJson = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (reqJson.contains("STAGE_C_SARVAM_WS") && !reqJson.contains("\"authorizePaidTts\":true")) {
+                byte[] denied = "{\"error\":\"LIVE_TTS_DIAGNOSTIC_NOT_AUTHORIZED\",\"message\":\"Explicit authorization required\"}".getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(403, denied.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(denied); }
+                return;
+            }
+            byte[] okDiag = "{\"ok\":true,\"mode\":\"STAGE_B_FAKE\",\"wavBase64\":\"UklGRg==\"}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, okDiag.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(okDiag); }
+        });
         gwServer.createContext("/v1/dev/voice-lab/rooms", ex -> {
             if ("DELETE".equals(ex.getRequestMethod())) {
                 deleteCalls.incrementAndGet();
+                lastDeleteBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 if (nextGwErrorStatus.get() != null && nextGwErrorStatus.get() == 500) {
                     ex.sendResponseHeaders(500, -1);
                     ex.close();
@@ -397,6 +416,10 @@ class VoiceLabAndSpokenReferenceTest {
             assertTrue(labService.isLabRoom("voice-lab-123"));
 
             assertTrue(controller.getStatus().getBody().data().enabled());
+            assertEquals("STAGE_B_FAKE", controller.runTtsDiagnostic(
+                    new TtsDiagnosticRequest("STAGE_B_FAKE", false)).getBody().data().get("mode"));
+            assertEquals(HttpStatus.FORBIDDEN, assertThrows(OrdexaException.class, () ->
+                    controller.runTtsDiagnostic(new TtsDiagnosticRequest(null, false))).getHttpStatus());
 
             // Gateway 400 / 409 / 503 status mapping
             nextGwErrorStatus.set(400);
@@ -561,6 +584,7 @@ class VoiceLabAndSpokenReferenceTest {
             clock.advance(Duration.ofSeconds(65));
             assertNull(controller.getStatus().getBody().data().activeSession());
             assertTrue(deleteCalls.get() >= 1);
+            assertTrue(lastDeleteBody.get().contains(expiringWebrtc.sessionId().toString()));
 
             // WebRTC session webhook context + outcome authorization + replay + stale conflict + zero DB writes
             CallingWorkflowService mockWorkflow = Mockito.mock(CallingWorkflowService.class);

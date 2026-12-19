@@ -30,7 +30,7 @@ export const VOICE_DOTENV_AUTHORITATIVE_KEYS = Object.freeze([
 
 export function parseEnvFileKeysOnly(filePath) {
   const map = new Map();
-  if (!filePath || !existsSync(filePath)) return map;
+  if (typeof filePath !== 'string' || !filePath || !existsSync(filePath)) return map;
   // Strip UTF-8 BOM (\uFEFF) if written by Windows editors/PowerShell
   const content = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   for (const rawLine of content.split(/\r?\n/)) {
@@ -53,11 +53,12 @@ export function parseEnvFileKeysOnly(filePath) {
  * unless a key is listed in `overrideKeys` (used for live `.env` hot-reload of `SARVAM_API_KEY` / `LIVE_BUDGET_LIMIT_INR`).
  */
 export function loadVoiceServiceEnvFile(
-  envFilePath = DEFAULT_VOICE_ENV_PATH,
+  envFilePath = undefined,
   targetEnv = process.env,
   { overrideKeys = null } = {},
 ) {
-  const entries = parseEnvFileKeysOnly(envFilePath);
+  const effectivePath = envFilePath || targetEnv?.VOICE_DOTENV_PATH || DEFAULT_VOICE_ENV_PATH;
+  const entries = parseEnvFileKeysOnly(effectivePath);
   const overrideSet = overrideKeys ? new Set(overrideKeys) : null;
   const loadedKeys = [];
   for (const [key, value] of entries.entries()) {
@@ -67,8 +68,8 @@ export function loadVoiceServiceEnvFile(
     }
   }
   return Object.freeze({
-    envFilePath,
-    fileExists: existsSync(envFilePath),
+    envFilePath: effectivePath,
+    fileExists: typeof effectivePath === 'string' && existsSync(effectivePath),
     loadedKeyNames: Object.freeze(loadedKeys),
   });
 }

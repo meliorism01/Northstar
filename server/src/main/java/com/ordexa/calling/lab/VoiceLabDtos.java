@@ -59,6 +59,12 @@ public final class VoiceLabDtos {
             @Pattern(regexp = "^(en-IN|hi-IN)$") String language
     ) {}
 
+    public record TtsDiagnosticRequest(
+            @Pattern(regexp = "^(STAGE_B_FAKE|STAGE_C_SARVAM_WS|STAGE_C_SARVAM_REST|STAGE_C_SARVAM_COMPARE)$")
+            String mode,
+            boolean authorizePaidTts
+    ) {}
+
     public record StartLabSessionResponse(
             UUID sessionId,
             UUID callAttemptId,

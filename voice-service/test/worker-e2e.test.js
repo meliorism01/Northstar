@@ -743,6 +743,8 @@ test('wrong recipient, unverified context denial, Tier-2 LLM fallback, backend f
     const closeDiscCtx = createJobContext(bindingCloseDisc, webhookSecret);
     let sessionInterruptCalled = false;
     let sayCallCount = 0;
+    let resolveTurn2Started;
+    const turn2Started = new Promise(r => { resolveTurn2Started = r; });
     const customSession = new EventEmitter();
     Object.assign(customSession, {
       async start({ agent }) { this.agent = agent; },
@@ -751,6 +753,7 @@ test('wrong recipient, unverified context denial, Tier-2 LLM fallback, backend f
       say(_text, opts) {
         sayCallCount++;
         if (sayCallCount === 2) {
+          setImmediate(() => resolveTurn2Started?.());
           return {
             interrupted: false,
             waitForPlayout: () => new Promise(r => setTimeout(r, 80)),
@@ -781,7 +784,7 @@ test('wrong recipient, unverified context denial, Tier-2 LLM fallback, backend f
     // Trigger session.interrupt fallback while interruptible Turn 2 is playing
     const idTurn = customSession.agent.onUserTurnCompleted({}, { textContent: 'Riya Kapoor MINT-1499', isFinal: true })
       .catch(() => {});
-    await new Promise(r => setTimeout(r, 15));
+    await Promise.race([turn2Started, new Promise(r => setTimeout(r, 500))]);
     customSession.emit('user_speech_started', {});
     await idTurn;
     assert.equal(sessionInterruptCalled, true);

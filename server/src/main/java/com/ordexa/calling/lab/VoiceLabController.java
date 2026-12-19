@@ -4,6 +4,7 @@ import com.ordexa.calling.lab.VoiceLabDtos.LabSessionStatusDto;
 import com.ordexa.calling.lab.VoiceLabDtos.OfflineTurnRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.StartLabSessionRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.StartLabSessionResponse;
+import com.ordexa.calling.lab.VoiceLabDtos.TtsDiagnosticRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.VoiceLabEnvironmentDto;
 import com.ordexa.common.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -87,6 +88,17 @@ public class VoiceLabController {
         return ResponseEntity.ok(ApiResponse.success(
                 "Voice Lab session stopped and cleaned up",
                 voiceLabService.stopSession(sessionId),
+                clock));
+    }
+
+    @PostMapping("/tts-diagnostic")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('ADMIN')")
+    @Operation(summary = "Execute isolated Stage B/C TTS audio synthesis diagnostic with explicit cost authorization")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> runTtsDiagnostic(
+            @Valid @RequestBody TtsDiagnosticRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Voice Lab TTS diagnostic completed",
+                voiceLabService.runTtsDiagnostic(request),
                 clock));
     }
 }

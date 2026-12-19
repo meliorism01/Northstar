@@ -20,6 +20,7 @@ import com.ordexa.calling.lab.VoiceLabDtos.OfflineTurnRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.StartLabSessionRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.StartLabSessionResponse;
 import com.ordexa.calling.lab.VoiceLabDtos.SyntheticOrderFixture;
+import com.ordexa.calling.lab.VoiceLabDtos.TtsDiagnosticRequest;
 import com.ordexa.calling.lab.VoiceLabDtos.VoiceLabEnvironmentDto;
 import com.ordexa.calling.service.CallingIntentPolicy;
 import com.ordexa.common.exception.ErrorCode;
@@ -188,7 +189,7 @@ public class VoiceLabService {
             expired.status = "EXPIRED";
             activeSession = null;
             if (expired.roomName != null && expired.mode != LabMode.OFFLINE_DETERMINISTIC) {
-                deleteGatewayRoomBestEffort(expired.roomName);
+                deleteGatewayRoomBestEffort(expired.roomName, expired.sessionId);
             }
         }
     }
@@ -414,7 +415,7 @@ public class VoiceLabService {
             }
         }
         if (toClose != null && toClose.mode != LabMode.OFFLINE_DETERMINISTIC && toClose.roomName != null) {
-            deleteGatewayRoomBestEffort(toClose.roomName);
+            deleteGatewayRoomBestEffort(toClose.roomName, toClose.sessionId);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sessionId", sessionId.toString());
@@ -562,9 +563,26 @@ public class VoiceLabService {
         }
     }
 
-    private void deleteGatewayRoomBestEffort(String roomName) {
+    public Map<String, Object> runTtsDiagnostic(TtsDiagnosticRequest request) {
+        assertDevelopmentAllowed();
+        requireMerchantId();
+        String diagMode = (request == null || request.mode() == null || request.mode().isBlank())
+                ? "STAGE_C_SARVAM_WS"
+                : request.mode();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("mode", diagMode);
+        payload.put("authorizePaidTts", request != null && request.authorizePaidTts());
+        return invokeSignedVoiceLabGateway("POST", "/v1/dev/voice-lab/tts-diagnostic", payload);
+    }
+
+    private void deleteGatewayRoomBestEffort(String roomName, UUID callSessionId) {
         try {
-            invokeSignedVoiceLabGateway("DELETE", "/v1/dev/voice-lab/rooms/" + roomName, Map.of("cleanup", true));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("cleanup", true);
+            if (callSessionId != null) {
+                payload.put("callSessionId", callSessionId.toString());
+            }
+            invokeSignedVoiceLabGateway("DELETE", "/v1/dev/voice-lab/rooms/" + roomName, payload);
         } catch (Exception ignored) {
             // Best-effort cleanup
         }
@@ -606,6 +624,7 @@ public class VoiceLabService {
             HttpStatus status = response.statusCode() == 403 ? HttpStatus.FORBIDDEN
                     : response.statusCode() == 409 ? HttpStatus.CONFLICT
                     : response.statusCode() == 400 ? HttpStatus.BAD_REQUEST
+                    : response.statusCode() == 502 ? HttpStatus.BAD_GATEWAY
                     : HttpStatus.SERVICE_UNAVAILABLE;
             throw new OrdexaException(errMsg + " [" + errCode + "]", ErrorCode.CALL_ACTION_NOT_ALLOWED, status);
         } catch (OrdexaException ex) {

@@ -8,7 +8,9 @@
  * - Never invokes `SipClient` or originates PSTN/SIP calls (`TELEPHONY_DISABLED`).
  * - Never silently falls back from `LIVE_PROVIDER_WEBRTC` to fake providers.
  */
-import { resolve } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
 import { dispatchMetadata } from '../../profiles/northstar-cod-verify/agent.js';
 import { inspectCredentialReadiness, loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './env-loader.js';
 import {
@@ -16,13 +18,17 @@ import {
   ProviderReadinessError,
   resolveProviderProfile,
   resolveVoiceRuntimeReadiness,
+  synthesizeSpeechEnvelopePcm,
   VoiceRuntimeMode,
 } from './providers.js';
 import {
+  buildPcm16WavBuffer,
   DEFAULT_BULBUL_V3_SPEAKER,
   DEFAULT_BULBUL_V4_SPEAKER,
   DEFAULT_SARVAM_STT_MODEL,
   DEFAULT_SARVAM_TTS_MODEL,
+  runSarvamStageCDiagnostic,
+  STAGE_C_DIAGNOSTIC_SENTENCE,
 } from './sarvam-adapters.js';
 import {
   computeConservativeMaxExposure,
@@ -89,6 +95,16 @@ export function createVoiceLabGatewayHandler({
     }
   }
 
+  async function probeWorkerHealth() {
+    const workerHealthUrl = env.VOICE_WORKER_HEALTH_URL || 'http://127.0.0.1:8081/';
+    try {
+      const res = await fetch(workerHealthUrl, { signal: AbortSignal.timeout(1500) });
+      return { reachable: res.ok, status: res.ok ? 'OK' : `HTTP_${res.status}` };
+    } catch {
+      return { reachable: false, status: 'UNREACHABLE' };
+    }
+  }
+
   return {
     enabled: true,
     budgetGuard,
@@ -104,8 +120,9 @@ export function createVoiceLabGatewayHandler({
         budgetGuard.updateSpendingLimit(Number(process.env.LIVE_BUDGET_LIMIT_INR ?? 0));
       }
       if (method === 'GET' && pathname === '/v1/dev/voice-lab/readiness') {
-        const lk = await probeLiveKitServer();
+        const [lk, workerHealth] = await Promise.all([probeLiveKitServer(), probeWorkerHealth()]);
         const budget = budgetGuard.status();
+        const budgetHistory = budgetGuard.listHistory(10);
         const credentialReadiness = inspectCredentialReadiness(env);
         let liveReadiness = { ready: false, code: 'UNCHECKED' };
         let configuredLiveModels = null;
@@ -147,6 +164,7 @@ export function createVoiceLabGatewayHandler({
             reachable: lk.reachable,
             status: lk.reason,
           },
+          workerHealth,
           activeWorkerDefaultMode: env.VOICE_RUNTIME_MODE || VoiceRuntimeMode.LOCAL_WEBRTC_FAKE_PROVIDERS,
           configuredLiveModels,
           credentialReadiness,
@@ -161,9 +179,15 @@ export function createVoiceLabGatewayHandler({
               bulbulV4FlashPer1kCharsInr: 2.0,
               bulbulV3Per1kCharsInr: 3.0,
             },
+            stageCDiagnosticEstimate: {
+              sentence: STAGE_C_DIAGNOSTIC_SENTENCE,
+              characters: STAGE_C_DIAGNOSTIC_SENTENCE.length,
+              singleStreamInr: Number(((STAGE_C_DIAGNOSTIC_SENTENCE.length * 2.0) / 1000).toFixed(4)),
+            },
           },
           exposureEstimate,
           budgetStatus: budget,
+          budgetHistory,
         }];
       }
 
@@ -278,11 +302,124 @@ export function createVoiceLabGatewayHandler({
         } catch (err) {
           try { await roomClient.deleteRoom(roomName); } catch { /* ignore */ }
           if (readiness.liveBillable) {
-            budgetGuard.settleSession(callSessionId, 0, 'ABORTED');
+            budgetGuard.releaseUnusedReservation(callSessionId, 'LIVEKIT_DISPATCH_FAILED', 'WORKER_STARTUP_FAILED');
           }
           return [503, {
             error: 'LIVEKIT_DISPATCH_FAILED',
             message: 'Failed to initialize local LiveKit room or agent dispatch.',
+          }];
+        }
+      }
+
+      if (method === 'POST' && pathname === '/v1/dev/voice-lab/tts-diagnostic') {
+        const requestedDiagMode = String(bodyObj?.mode || 'STAGE_C_SARVAM_WS').toUpperCase();
+        const text = STAGE_C_DIAGNOSTIC_SENTENCE;
+        const sampleRate = 24000;
+
+        if (requestedDiagMode === 'STAGE_B_FAKE') {
+          const pcm = synthesizeSpeechEnvelopePcm(text, sampleRate, 1350);
+          const wavBuffer = buildPcm16WavBuffer(pcm, sampleRate, 1);
+          return [200, {
+            ok: true,
+            mode: 'STAGE_B_FAKE',
+            text,
+            characters: text.length,
+            sampleRate,
+            durationSeconds: 1.35,
+            wavBytes: wavBuffer.byteLength,
+            wavBase64: wavBuffer.toString('base64'),
+            estimatedCostInr: 0,
+            cloudBillable: false,
+          }];
+        }
+
+        const sarvamMode = requestedDiagMode === 'STAGE_C_SARVAM_REST'
+          ? 'rest'
+          : (requestedDiagMode === 'STAGE_C_SARVAM_COMPARE' ? 'compare' : 'ws');
+        const ttsModel = env.SARVAM_TTS_MODEL || DEFAULT_SARVAM_TTS_MODEL;
+        const ttsSpeaker = env.SARVAM_SPEAKER || (ttsModel === 'bulbul:v3' ? DEFAULT_BULBUL_V3_SPEAKER : DEFAULT_BULBUL_V4_SPEAKER);
+        const ratePer1k = ttsModel === 'bulbul:v3' ? 3.0 : 2.0;
+        const callsCount = sarvamMode === 'compare' ? 2 : 1;
+        const estCostInr = Number(((text.length * ratePer1k * callsCount) / 1000).toFixed(6));
+
+        if (bodyObj?.authorizePaidTts !== true) {
+          return [403, {
+            error: 'LIVE_TTS_DIAGNOSTIC_NOT_AUTHORIZED',
+            message: `Explicit authorization required for Stage C Sarvam TTS diagnostic (estimated cost: INR ${estCostInr.toFixed(3)} for ${text.length} chars).`,
+            details: { estimatedCostInr: estCostInr, characters: text.length, model: ttsModel, speaker: ttsSpeaker },
+          }];
+        }
+
+        const diagSessionId = `tts-diag-${randomUUID()}`;
+        const reserveRes = budgetGuard.reserveSession(
+          diagSessionId,
+          Math.max(0.05, estCostInr),
+          Math.floor(Date.now() / 1000),
+          { sessionKind: 'TTS_DIAGNOSTIC' },
+        );
+        if (!reserveRes.allowed) {
+          return [403, {
+            error: reserveRes.code,
+            message: `Live budget guard blocked Stage C TTS diagnostic [${reserveRes.code}]`,
+          }];
+        }
+
+        try {
+          const diag = await runSarvamStageCDiagnostic({
+            apiKey: env.SARVAM_API_KEY || '',
+            text,
+            mode: sarvamMode,
+            model: ttsModel,
+            speaker: ttsSpeaker,
+            targetLanguageCode: 'hi-IN',
+            sampleRate,
+            ...(env.SARVAM_BASE_HTTP_URL ? { baseHttpUrl: env.SARVAM_BASE_HTTP_URL } : {}),
+            ...(env.SARVAM_BASE_WS_URL ? { baseWsUrl: env.SARVAM_BASE_WS_URL } : {}),
+            authorizeLiveSpend: true,
+            onProviderRequest: () => {
+              budgetGuard.recordLifecycleStage(diagSessionId, 'PROVIDER_REQUEST_INITIATED', {
+                providerRequestInitiated: true,
+                potentiallyBillable: true,
+              });
+            },
+          });
+
+          budgetGuard.recordLifecycleStage(diagSessionId, 'AUDIO_GENERATED', { audioGenerated: true });
+          const outFile = resolve(dirname(resolvedBudgetPath), 'diagnostics/sarvam-stage-c-latest.wav');
+          mkdirSync(dirname(outFile), { recursive: true });
+          writeFileSync(outFile, diag.wavBuffer);
+          budgetGuard.settleSession(diagSessionId, diag.estimatedCostInr, 'COMMITTED');
+
+          return [200, {
+            ok: true,
+            mode: requestedDiagMode,
+            text: diag.text,
+            characters: diag.characters,
+            model: diag.model,
+            speaker: diag.speaker,
+            sampleRate: diag.sampleRate,
+            durationSeconds: diag.durationSeconds,
+            peakRms: diag.peakRms,
+            frameCount: diag.frameCount,
+            nonSilentFrameCount: diag.nonSilentFrameCount,
+            firstFrameLatencyMs: diag.firstFrameLatencyMs,
+            wavBytes: diag.wavBytes,
+            wavBase64: diag.wavBuffer.toString('base64'),
+            savedWavPath: outFile,
+            estimatedCostInr: diag.estimatedCostInr,
+            comparison: diag.comparison,
+            budgetStatus: budgetGuard.status(),
+          }];
+        } catch (err) {
+          const existing = budgetGuard.getReservation(diagSessionId);
+          if (existing && existing.provider_request_initiated === 0 && existing.potentially_billable === 0) {
+            budgetGuard.releaseUnusedReservation(diagSessionId, err?.code || 'PRE_REQUEST_ERROR', 'WORKER_STARTUP_FAILED');
+          } else {
+            budgetGuard.settleSession(diagSessionId, estCostInr, 'ABORTED');
+          }
+          return [502, {
+            error: err?.code || 'SARVAM_TTS_DIAGNOSTIC_FAILED',
+            message: String(err?.message || 'Sarvam TTS diagnostic failed').slice(0, 260),
           }];
         }
       }
@@ -301,7 +438,18 @@ export function createVoiceLabGatewayHandler({
           }
         }
         if (bodyObj?.callSessionId) {
-          budgetGuard.settleSession(String(bodyObj.callSessionId), Number(bodyObj.actualInr || 0), 'COMMITTED');
+          const sid = String(bodyObj.callSessionId);
+          const hasExplicitActual = bodyObj.actualInr !== undefined && bodyObj.actualInr !== null;
+          const actualInr = Number(bodyObj.actualInr || 0);
+          const existing = budgetGuard.getReservation(sid);
+          if (existing && existing.status === 'ACTIVE' &&
+              existing.provider_request_initiated === 0 &&
+              existing.potentially_billable === 0 &&
+              actualInr <= 0) {
+            budgetGuard.releaseUnusedReservation(sid, 'STOPPED_BEFORE_PROVIDER_REQUEST', 'WORKER_STARTUP_FAILED');
+          } else if (hasExplicitActual) {
+            budgetGuard.settleSession(sid, actualInr, 'COMMITTED');
+          }
         }
         return [200, { ok: true, roomName: targetRoom, cleanedUp: true }];
       }

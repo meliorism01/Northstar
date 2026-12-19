@@ -15,13 +15,22 @@ import {
   APIError,
   AudioByteStream,
   DEFAULT_API_CONNECT_OPTIONS,
+  initializeLogger,
+  log,
   shortuuid,
   stt,
-  tokenize,
   tts,
 } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
 import { WebSocket } from 'ws';
+
+function ensureAgentsLoggerInitialized() {
+  try {
+    log();
+  } catch {
+    initializeLogger({ pretty: false, level: 'warn' });
+  }
+}
 
 export const SARVAM_SUPPORTED_STT_MODELS = Object.freeze(['saaras:v4', 'saaras:v3']);
 export const SARVAM_SUPPORTED_STT_MODES = Object.freeze([
@@ -119,9 +128,12 @@ export function validateSarvamSttConfig(raw = {}) {
     vadSignals: raw.vadSignals !== false,
     // 0.0005 RMS (~16 Int16 LSBs, -66 dBFS) skips only near-zero digital dead air while preserving quiet human speech
     energyFloorRms: Number(raw.energyFloorRms ?? 0.0005),
+    connectTimeoutMs: Math.max(250, Number(raw.connectTimeoutMs ?? 8000)),
     baseHttpUrl: String(raw.baseHttpUrl || 'https://api.sarvam.ai').replace(/\/+$/, ''),
     baseWsUrl: String(raw.baseWsUrl || 'wss://api.sarvam.ai').replace(/\/+$/, ''),
     shouldSuppressAudioFrame: typeof raw.shouldSuppressAudioFrame === 'function' ? raw.shouldSuppressAudioFrame : null,
+    onProviderRequest: typeof raw.onProviderRequest === 'function' ? raw.onProviderRequest : null,
+    onProviderError: typeof raw.onProviderError === 'function' ? raw.onProviderError : null,
   });
 }
 
@@ -179,9 +191,14 @@ export function validateSarvamTtsConfig(raw = {}) {
     loudness: isV4Flash ? Math.max(0.1, Math.min(2.5, Number(raw.loudness ?? 1.0))) : undefined,
     temperature: !isV4Flash ? Math.max(0.01, Math.min(1.0, Number(raw.temperature ?? 0.6))) : undefined,
     targetLanguageCode,
+    connectTimeoutMs: Math.max(250, Number(raw.connectTimeoutMs ?? 8000)),
+    responseTimeoutMs: Math.max(500, Number(raw.responseTimeoutMs ?? 10000)),
     baseHttpUrl: String(raw.baseHttpUrl || 'https://api.sarvam.ai').replace(/\/+$/, ''),
     baseWsUrl: String(raw.baseWsUrl || 'wss://api.sarvam.ai').replace(/\/+$/, ''),
     onFirstFrame: typeof raw.onFirstFrame === 'function' ? raw.onFirstFrame : null,
+    onProviderRequest: typeof raw.onProviderRequest === 'function' ? raw.onProviderRequest : null,
+    onAudioGenerated: typeof raw.onAudioGenerated === 'function' ? raw.onAudioGenerated : null,
+    onProviderError: typeof raw.onProviderError === 'function' ? raw.onProviderError : null,
   });
 }
 
@@ -244,6 +261,108 @@ export function computeMonoPcmRms(int16) {
   return Math.sqrt(sumSq / int16.length);
 }
 
+/**
+ * Builds a standard 44-byte RIFF/WAVE PCM16 container around signed 16-bit PCM samples.
+ */
+export function buildPcm16WavBuffer(pcmInt16OrBuf, sampleRate = 24000, channels = 1) {
+  const pcmBytes = Buffer.isBuffer(pcmInt16OrBuf)
+    ? pcmInt16OrBuf
+    : Buffer.from(pcmInt16OrBuf.buffer, pcmInt16OrBuf.byteOffset, pcmInt16OrBuf.byteLength);
+  const evenLength = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
+  const cleanPcm = evenLength === pcmBytes.byteLength ? pcmBytes : pcmBytes.subarray(0, evenLength);
+  const bitsPerSample = 16;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const byteRate = sampleRate * blockAlign;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + cleanPcm.byteLength, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM = 1
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(cleanPcm.byteLength, 40);
+  return Buffer.concat([header, cleanPcm]);
+}
+
+/**
+ * Extracts raw 16-bit little-endian PCM bytes from either a RIFF/WAVE container (parsing variable
+ * RIFF subchunks accurately) or raw `linear16` bytes, preserving any trailing odd byte across
+ * streaming WebSocket frames so `Int16Array` views never throw `RangeError`.
+ */
+export function extractPcm16Chunk(rawBuf, carryByte = null) {
+  let payload = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf);
+  let wavHeaderMeta = null;
+
+  if (!carryByte && payload.byteLength >= 44 &&
+      payload.toString('ascii', 0, 4) === 'RIFF' &&
+      payload.toString('ascii', 8, 12) === 'WAVE') {
+    let offset = 12;
+    let fmtSampleRate = null;
+    let fmtChannels = null;
+    let dataFound = false;
+    while (offset + 8 <= payload.byteLength) {
+      const chunkId = payload.toString('ascii', offset, offset + 4);
+      const chunkSize = payload.readUInt32LE(offset + 4);
+      const dataStart = offset + 8;
+      if (chunkId === 'fmt ' && dataStart + 16 <= payload.byteLength) {
+        fmtChannels = payload.readUInt16LE(dataStart + 2);
+        fmtSampleRate = payload.readUInt32LE(dataStart + 4);
+      } else if (chunkId === 'data') {
+        const end = Math.min(payload.byteLength, dataStart + chunkSize);
+        payload = payload.subarray(dataStart, end);
+        wavHeaderMeta = { sampleRate: fmtSampleRate, channels: fmtChannels };
+        dataFound = true;
+        break;
+      }
+      offset = dataStart + chunkSize + (chunkSize % 2);
+    }
+    if (!dataFound) {
+      payload = payload.subarray(44);
+    }
+  }
+
+  if (carryByte !== null && carryByte !== undefined) {
+    payload = Buffer.concat([Buffer.from([carryByte]), payload]);
+  }
+  const hasOddByte = (payload.byteLength % 2) === 1;
+  const nextCarryByte = hasOddByte ? payload[payload.byteLength - 1] : null;
+  const aligned = hasOddByte ? payload.subarray(0, payload.byteLength - 1) : payload;
+  return { alignedBuffer: aligned, nextCarryByte, wavHeaderMeta };
+}
+
+/**
+ * Splits streaming English, Hindi, and Hinglish text on sentence boundaries including
+ * Devanagari Poorna Viram (`।`, `॥`) so multi-sentence Hindi greetings stream immediately.
+ */
+export function splitIndicSentences(text, minSentenceLength = 12) {
+  const str = String(text || '');
+  if (!str.trim()) return [];
+  const parts = str.match(/[^.?!।\u0965\n]+[.?!।\u0965\n]*\s*/gu) || [str];
+  const merged = [];
+  let buf = '';
+  for (const part of parts) {
+    buf += part;
+    if (buf.trim().length >= minSentenceLength && /[.?!।\u0965\n]\s*$/u.test(buf)) {
+      merged.push(buf.trim());
+      buf = '';
+    }
+  }
+  if (buf.trim()) {
+    if (merged.length > 0 && buf.trim().length < 6) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${buf.trim()}`;
+    } else {
+      merged.push(buf.trim());
+    }
+  }
+  return merged;
+}
+
 export function buildSarvamSttWsUrl(opts) {
   const params = new URLSearchParams();
   params.set('model', opts.model);
@@ -261,10 +380,9 @@ export function buildSarvamSttWsUrl(opts) {
 
 export function buildSarvamTtsConfigPayload(opts) {
   const data = {
-    model: opts.model,
     target_language_code: opts.targetLanguageCode,
     speaker: opts.speaker,
-    speech_sample_rate: opts.sampleRate,
+    speech_sample_rate: String(opts.sampleRate),
     output_audio_codec: 'linear16',
     pace: opts.pace,
   };
@@ -293,7 +411,12 @@ class SarvamSpeechStream extends stt.SpeechStream {
   async mainTask() {
     try {
       return await super.mainTask();
-    } catch {
+    } catch (err) {
+      this.#opts.onProviderError?.({
+        stage: 'STT_WS',
+        model: this.#opts.model,
+        message: err?.message || String(err),
+      });
       // super.mainTask() already emitted `stt_error`; prevent unhandled fire-and-forget rejection in Node 24
       return undefined;
     }
@@ -307,6 +430,11 @@ class SarvamSpeechStream extends stt.SpeechStream {
     try {
       while (!inputExhausted && !this.closed && !this.abortSignal.aborted && sessionCycle < 6) {
         sessionCycle++;
+        this.#opts.onProviderRequest?.({
+          stage: 'STT_WS',
+          model: this.#opts.model,
+          atMs: performance.now(),
+        });
         const ws = this.#wsFactory(wsUrl, {
           headers: { 'api-subscription-key': this.#opts.apiKey },
         });
@@ -457,12 +585,18 @@ class SarvamSpeechStream extends stt.SpeechStream {
         streamClosing = true;
         try { this.input.close(); } catch { /* ignore */ }
         try { ws.close(); } catch { /* ignore */ }
+        setTimeout(() => {
+          if (ws.readyState !== WebSocket.CLOSED) {
+            try { ws.terminate(); } catch { /* ignore */ }
+          }
+        }, 350).unref?.();
       };
       this.abortSignal.addEventListener('abort', onAbort, { once: true });
 
       const sendLoop = (async () => {
         try {
           while (!this.closed && !this.abortSignal.aborted && ws.readyState === WebSocket.OPEN) {
+            let cleanupWaitListeners = null;
             const nextItem = await Promise.race([
               this.input.next(),
               new Promise(resolveAbort => {
@@ -473,8 +607,14 @@ class SarvamSpeechStream extends stt.SpeechStream {
                 const finish = () => resolveAbort({ abortedOrClosed: true });
                 this.abortSignal.addEventListener('abort', finish, { once: true });
                 ws.once('close', finish);
+                cleanupWaitListeners = () => {
+                  this.abortSignal.removeEventListener('abort', finish);
+                  ws.removeListener('close', finish);
+                };
               }),
-            ]);
+            ]).finally(() => {
+              cleanupWaitListeners?.();
+            });
             if (!nextItem || nextItem.abortedOrClosed || nextItem.done) {
               if (nextItem?.done) inputExhausted = true;
               break;
@@ -484,6 +624,7 @@ class SarvamSpeechStream extends stt.SpeechStream {
 
             if (item === stt.SpeechStream.FLUSH_SENTINEL) {
               for (const f of byteStream.flush()) {
+                if (!f || !f.samplesPerChannel || f.samplesPerChannel <= 0) continue;
                 const pcmBuf = Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength);
                 ws.send(JSON.stringify({
                   audio: {
@@ -508,6 +649,7 @@ class SarvamSpeechStream extends stt.SpeechStream {
             );
 
             for (const chunk of chunks) {
+              if (!chunk || !chunk.samplesPerChannel || chunk.samplesPerChannel <= 0) continue;
               const rms = computeMonoPcmRms(chunk.data);
               this.#sttParentRef?.recordFrameMetric(rms);
               if (this.#opts.shouldSuppressAudioFrame?.(rms)) {
@@ -546,6 +688,11 @@ class SarvamSpeechStream extends stt.SpeechStream {
               if (ws.readyState === WebSocket.OPEN) {
                 try { ws.close(1000); } catch { /* ignore */ }
               }
+              setTimeout(() => {
+                if (ws.readyState !== WebSocket.CLOSED) {
+                  try { ws.terminate(); } catch { /* ignore */ }
+                }
+              }, 300).unref?.();
             }, 120).unref?.();
           }
         }
@@ -578,6 +725,7 @@ export class SarvamStreamingSTT extends stt.STT {
   };
 
   constructor(rawOpts = {}, { wsFactory = null } = {}) {
+    ensureAgentsLoggerInitialized();
     const validated = validateSarvamSttConfig(rawOpts);
     if (!validated.apiKey) {
       throw new SarvamConfigurationError('MISSING_SARVAM_API_KEY', 'SARVAM_API_KEY is required for SarvamStreamingSTT');
@@ -600,7 +748,13 @@ export class SarvamStreamingSTT extends stt.STT {
   get provider() { return 'sarvam'; }
   get sampleRate() { return this.#opts.sampleRate; }
   get config() {
-    const { apiKey: _redacted, shouldSuppressAudioFrame: _fn, ...publicCfg } = this.#opts;
+    const {
+      apiKey: _redacted,
+      shouldSuppressAudioFrame: _fn1,
+      onProviderRequest: _fn2,
+      onProviderError: _fn3,
+      ...publicCfg
+    } = this.#opts;
     return Object.freeze(publicCfg);
   }
 
@@ -622,15 +776,14 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
   label = 'northstar.sarvam.SynthesizeStream';
   #opts;
   #wsFactory;
-  #tokenizer;
   #ttsParentRef;
 
   constructor(ttsParent, opts, connOptions = DEFAULT_API_CONNECT_OPTIONS, wsFactory = null) {
+    ensureAgentsLoggerInitialized();
     super(ttsParent, connOptions);
     this.#ttsParentRef = ttsParent;
     this.#opts = opts;
     this.#wsFactory = wsFactory || ((url, options) => new WebSocket(url, options));
-    this.#tokenizer = new tokenize.basic.SentenceTokenizer({ minSentenceLength: 8 }).stream();
   }
 
   async run() {
@@ -640,26 +793,60 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
     url.searchParams.set('model', this.#opts.model);
     url.searchParams.set('send_completion_event', 'true');
 
+    this.#opts.onProviderRequest?.({
+      stage: 'TTS_WS',
+      model: this.#opts.model,
+      speaker: this.#opts.speaker,
+      atMs: performance.now(),
+    });
+
     const ws = this.#wsFactory(url.toString(), {
       headers: { 'api-subscription-key': this.#opts.apiKey },
     });
 
     let aborted = false;
     let firstFrameSeen = false;
+    let nonSilentSignaled = false;
     let totalTextLength = 0;
+    let framesEmittedThisRun = 0;
+    let nonSilentFramesThisRun = 0;
+    let carryByte = null;
+    let responseWatchdog = null;
+
+    const clearWatchdog = () => {
+      if (responseWatchdog) {
+        clearTimeout(responseWatchdog);
+        responseWatchdog = null;
+      }
+    };
 
     try {
       await new Promise((resolve, reject) => {
+        const connectTimer = setTimeout(() => {
+          cleanup();
+          try { ws.terminate?.(); } catch { /* ignore */ }
+          reject(new APIError(
+            `Sarvam TTS WS handshake timed out after ${this.#opts.connectTimeoutMs}ms`,
+            { retryable: false },
+          ));
+        }, this.#opts.connectTimeoutMs);
+        connectTimer.unref?.();
+
         const onOpen = () => { cleanup(); resolve(); };
         const onError = err => {
           cleanup();
           reject(new APIError(`Sarvam TTS WS connect failed: ${err?.message || err}`, { retryable: true }));
         };
-        const onClose = code => {
+        const onClose = (code, reasonBuf) => {
           cleanup();
-          reject(new APIError(`Sarvam TTS WS closed during connect (${code})`, { retryable: code >= 1006 }));
+          const reasonStr = reasonBuf ? Buffer.from(reasonBuf).toString('utf8').slice(0, 160) : '';
+          reject(new APIError(
+            `Sarvam TTS WS closed during connect (${code}${reasonStr ? `: ${reasonStr}` : ''})`,
+            { retryable: code >= 1006 },
+          ));
         };
         const cleanup = () => {
+          clearTimeout(connectTimer);
           ws.removeListener('open', onOpen);
           ws.removeListener('error', onError);
           ws.removeListener('close', onClose);
@@ -677,29 +864,56 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
       let lastFrame;
 
       const emitBufferedFrame = isFinal => {
-        if (lastFrame && !this.queue.closed && !aborted) {
+        if (lastFrame && lastFrame.samplesPerChannel > 0 && !this.queue.closed && !aborted) {
+          clearWatchdog();
+          const rms = computeMonoPcmRms(lastFrame.data);
           if (!firstFrameSeen) {
             firstFrameSeen = true;
-            this.#opts.onFirstFrame?.({ requestId, textLength: totalTextLength, atMs: performance.now() });
+            this.#opts.onFirstFrame?.({ requestId, textLength: totalTextLength, rms, atMs: performance.now() });
           }
-          this.#ttsParentRef?.recordFrameEmitted();
+          if (rms > 0.0005) {
+            nonSilentFramesThisRun++;
+            if (!nonSilentSignaled) {
+              nonSilentSignaled = true;
+              this.#opts.onAudioGenerated?.({ requestId, rms, atMs: performance.now() });
+            }
+          }
+          framesEmittedThisRun++;
+          this.#ttsParentRef?.recordFrameEmitted(rms > 0.0005);
           this.queue.put({ requestId, segmentId, frame: lastFrame, final: isFinal });
           lastFrame = undefined;
         }
       };
 
+      let rejectRecvTask = null;
       const recvTask = new Promise((resolve, reject) => {
+        let settled = false;
+        const resolveOnce = () => {
+          if (!settled) {
+            settled = true;
+            clearWatchdog();
+            resolve();
+          }
+        };
+        const rejectOnce = err => {
+          if (!settled) {
+            settled = true;
+            clearWatchdog();
+            reject(err);
+          }
+        };
+        rejectRecvTask = rejectOnce;
+
         const onAbortNow = () => {
           aborted = true;
           this.#ttsParentRef?.recordAbort();
           try { this.input.close(); } catch { /* ignore */ }
-          try { this.#tokenizer.close(); } catch { /* ignore */ }
           // Immediate barge-in cancellation: do NOT send flush or wait 1,000 ms!
           try {
             if (typeof ws.terminate === 'function') ws.terminate();
             else ws.close();
           } catch { /* ignore */ }
-          resolve();
+          resolveOnce();
         };
         if (this.abortController.signal.aborted) {
           onAbortNow();
@@ -716,11 +930,19 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
             return;
           }
           if (msg.type === 'audio') {
-            const audioB64 = msg.data?.audio || '';
+            const audioB64 = msg.data?.audio || msg.audio || '';
             if (!audioB64) return;
+            clearWatchdog();
             const raw = Buffer.from(audioB64, 'base64');
-            const pcmSlice = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+            const { alignedBuffer, nextCarryByte } = extractPcm16Chunk(raw, carryByte);
+            carryByte = nextCarryByte;
+            if (alignedBuffer.byteLength === 0) return;
+            const pcmSlice = alignedBuffer.buffer.slice(
+              alignedBuffer.byteOffset,
+              alignedBuffer.byteOffset + alignedBuffer.byteLength,
+            );
             for (const frame of bstream.write(pcmSlice)) {
+              if (!frame || !frame.samplesPerChannel || frame.samplesPerChannel <= 0) continue;
               emitBufferedFrame(false);
               lastFrame = frame;
             }
@@ -729,73 +951,145 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
           if (msg.type === 'event' && msg.data?.event_type === 'final') {
             finalReceived = true;
             for (const frame of bstream.flush()) {
+              if (!frame || !frame.samplesPerChannel || frame.samplesPerChannel <= 0) continue;
               emitBufferedFrame(false);
               lastFrame = frame;
             }
             emitBufferedFrame(true);
+            if (!aborted && totalTextLength > 0 && framesEmittedThisRun === 0) {
+              rejectOnce(new APIError(
+                'Sarvam TTS completed with zero audio frames (`final` event had no preceding audio)',
+                { retryable: false },
+              ));
+              return;
+            }
             if (!this.queue.closed) {
               this.queue.put(tts.SynthesizeStream.END_OF_STREAM);
             }
-            resolve();
+            resolveOnce();
             return;
           }
           if (msg.type === 'error') {
-            const errMsg = msg.data?.message || 'Unknown Sarvam TTS WS error';
-            const errCode = msg.data?.code || '';
-            reject(new APIError(`Sarvam TTS WS error [${errCode}]: ${errMsg}`, { retryable: false }));
+            const errMsg = msg.data?.message || msg.message || 'Unknown Sarvam TTS WS error';
+            const errCode = msg.data?.code || msg.code || '';
+            rejectOnce(new APIError(`Sarvam TTS WS error [${errCode}]: ${errMsg}`, { retryable: false }));
           }
         });
 
-        ws.once('close', () => {
+        ws.once('close', (code, reasonBuf) => {
           if (!aborted && !finalReceived) {
             for (const frame of bstream.flush()) {
+              if (!frame || !frame.samplesPerChannel || frame.samplesPerChannel <= 0) continue;
               emitBufferedFrame(false);
               lastFrame = frame;
             }
             emitBufferedFrame(true);
+            if (totalTextLength > 0 && framesEmittedThisRun === 0) {
+              const reasonStr = reasonBuf ? Buffer.from(reasonBuf).toString('utf8').slice(0, 160) : '';
+              rejectOnce(new APIError(
+                `Sarvam TTS WS closed (${code}${reasonStr ? `: ${reasonStr}` : ''}) without returning any audio frames`,
+                { retryable: false },
+              ));
+              return;
+            }
             if (!this.queue.closed) {
               this.queue.put(tts.SynthesizeStream.END_OF_STREAM);
             }
           }
-          resolve();
+          resolveOnce();
         });
 
         ws.once('error', err => {
           if (!aborted) {
-            reject(new APIError(`Sarvam TTS socket error: ${err?.message || err}`, { retryable: false }));
+            rejectOnce(new APIError(`Sarvam TTS socket error: ${err?.message || err}`, { retryable: false }));
           } else {
-            resolve();
+            resolveOnce();
           }
         });
       });
 
-      const inputTask = (async () => {
+      const sendTask = (async () => {
+        let pendingText = '';
+        const flushSentences = (forceAll = false) => {
+          if (!pendingText.trim()) {
+            pendingText = '';
+            return;
+          }
+          if (forceAll) {
+            for (const s of splitIndicSentences(pendingText, 12)) {
+              if (ws.readyState === WebSocket.OPEN && !aborted && !this.abortController.signal.aborted) {
+                ws.send(JSON.stringify({ type: 'text', data: { text: s } }));
+              }
+            }
+            pendingText = '';
+            return;
+          }
+          // Emit completed sentences (ending in `.`, `?`, `!`, `।`, `॥`, `\n`) immediately
+          const lastBoundary = Math.max(
+            pendingText.lastIndexOf('.'),
+            pendingText.lastIndexOf('?'),
+            pendingText.lastIndexOf('!'),
+            pendingText.lastIndexOf('।'),
+            pendingText.lastIndexOf('\u0965'),
+            pendingText.lastIndexOf('\n'),
+          );
+          if (lastBoundary >= 10) {
+            const readyPart = pendingText.slice(0, lastBoundary + 1);
+            pendingText = pendingText.slice(lastBoundary + 1);
+            for (const s of splitIndicSentences(readyPart, 10)) {
+              if (ws.readyState === WebSocket.OPEN && !aborted && !this.abortController.signal.aborted) {
+                ws.send(JSON.stringify({ type: 'text', data: { text: s } }));
+              }
+            }
+          }
+        };
+
         for await (const chunk of this.input) {
-          if (aborted || this.abortController.signal.aborted) break;
+          if (aborted || this.abortController.signal.aborted || ws.readyState !== WebSocket.OPEN) break;
           if (chunk === tts.SynthesizeStream.FLUSH_SENTINEL) {
-            this.#tokenizer.flush();
+            flushSentences(true);
             continue;
           }
-          totalTextLength += String(chunk).length;
-          this.#tokenizer.pushText(String(chunk));
+          const str = String(chunk);
+          totalTextLength += str.length;
+          pendingText += str;
+          flushSentences(false);
         }
-        this.#tokenizer.endInput();
-      })();
+        flushSentences(true);
 
-      const sendTask = (async () => {
-        for await (const tokenEvt of this.#tokenizer) {
-          if (aborted || this.abortController.signal.aborted || ws.readyState !== WebSocket.OPEN) break;
-          ws.send(JSON.stringify({ type: 'text', data: { text: tokenEvt.token } }));
-        }
-        if (!aborted && !this.abortController.signal.aborted && ws.readyState === WebSocket.OPEN) {
+        if (!aborted && !this.abortController.signal.aborted && ws.readyState === WebSocket.OPEN && totalTextLength > 0) {
           ws.send(JSON.stringify({ type: 'flush' }));
+          if (framesEmittedThisRun === 0) {
+            responseWatchdog = setTimeout(() => {
+              if (!aborted && framesEmittedThisRun === 0) {
+                try { ws.terminate?.(); } catch { /* ignore */ }
+                rejectRecvTask?.(new APIError(
+                  `Sarvam TTS timed out waiting ${this.#opts.responseTimeoutMs}ms for first audio frame`,
+                  { retryable: false },
+                ));
+              }
+            }, this.#opts.responseTimeoutMs);
+            responseWatchdog.unref?.();
+          }
+        } else if (!aborted && totalTextLength === 0) {
+          if (!this.queue.closed) {
+            this.queue.put(tts.SynthesizeStream.END_OF_STREAM);
+          }
+          try { ws.close(1000); } catch { /* ignore */ }
         }
       })();
 
-      await Promise.all([inputTask, sendTask, recvTask]);
+      await Promise.all([sendTask, recvTask]);
+    } catch (err) {
+      this.#opts.onProviderError?.({
+        stage: 'TTS_WS',
+        model: this.#opts.model,
+        message: err?.message || String(err),
+      });
+      throw err;
     } finally {
+      clearWatchdog();
       try { this.input.close(); } catch { /* ignore */ }
-      try { this.#tokenizer.close(); } catch { /* ignore */ }
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         try {
           if (aborted && typeof ws.terminate === 'function') ws.terminate();
@@ -810,9 +1104,12 @@ class SarvamChunkedStream extends tts.ChunkedStream {
   label = 'northstar.sarvam.ChunkedStream';
   #opts;
   #fetchFn;
+  #ttsParentRef;
 
   constructor(text, ttsParent, opts, connOptions = DEFAULT_API_CONNECT_OPTIONS, abortSignal = undefined, fetchFn = fetch) {
+    ensureAgentsLoggerInitialized();
     super(text, ttsParent, connOptions, abortSignal);
+    this.#ttsParentRef = ttsParent;
     this.#opts = opts;
     this.#fetchFn = fetchFn;
   }
@@ -820,21 +1117,31 @@ class SarvamChunkedStream extends tts.ChunkedStream {
   async mainTask() {
     try {
       return await super.mainTask();
-    } catch {
-      // super.mainTask() already emitted `tts_error`; prevent unhandled fire-and-forget rejection in Node 24
+    } catch (err) {
+      this.#opts.onProviderError?.({
+        stage: 'TTS_REST',
+        model: this.#opts.model,
+        message: err?.message || String(err),
+      });
       return undefined;
     }
   }
 
   async run() {
     const requestId = shortuuid();
+    this.#opts.onProviderRequest?.({
+      stage: 'TTS_REST',
+      model: this.#opts.model,
+      speaker: this.#opts.speaker,
+      atMs: performance.now(),
+    });
     const body = {
       text: this.inputText,
       target_language_code: this.#opts.targetLanguageCode,
       speaker: this.#opts.speaker,
       model: this.#opts.model,
       pace: this.#opts.pace,
-      speech_sample_rate: this.#opts.sampleRate,
+      speech_sample_rate: String(this.#opts.sampleRate),
       output_audio_codec: 'wav',
       ...(this.#opts.model === 'bulbul:v4-flash'
         ? { pitch: this.#opts.pitch ?? 0.0, loudness: this.#opts.loudness ?? 1.0 }
@@ -860,16 +1167,30 @@ class SarvamChunkedStream extends tts.ChunkedStream {
       throw new APIError('Sarvam REST TTS returned empty audio', { retryable: false });
     }
     const raw = Buffer.from(audioB64, 'base64');
-    const pcmData = raw.byteLength > 44
-      ? raw.buffer.slice(raw.byteOffset + 44, raw.byteOffset + raw.byteLength)
-      : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const { alignedBuffer } = extractPcm16Chunk(raw, null);
+    const pcmData = alignedBuffer.buffer.slice(
+      alignedBuffer.byteOffset,
+      alignedBuffer.byteOffset + alignedBuffer.byteLength,
+    );
     const frameSamples20Ms = Math.floor(this.#opts.sampleRate * 0.02);
     const bstream = new AudioByteStream(this.#opts.sampleRate, 1, frameSamples20Ms);
-    const frames = [...bstream.write(pcmData), ...bstream.flush()];
+    const frames = [...bstream.write(pcmData), ...bstream.flush()].filter(
+      f => f && f.samplesPerChannel > 0,
+    );
+    if (frames.length === 0) {
+      throw new APIError('Sarvam REST TTS decoded zero PCM frames', { retryable: false });
+    }
+    let nonSilentSignaled = false;
     for (let i = 0; i < frames.length; i++) {
+      const rms = computeMonoPcmRms(frames[i].data);
       if (i === 0) {
-        this.#opts.onFirstFrame?.({ requestId, textLength: this.inputText.length, atMs: performance.now() });
+        this.#opts.onFirstFrame?.({ requestId, textLength: this.inputText.length, rms, atMs: performance.now() });
       }
+      if (rms > 0.0005 && !nonSilentSignaled) {
+        nonSilentSignaled = true;
+        this.#opts.onAudioGenerated?.({ requestId, rms, atMs: performance.now() });
+      }
+      this.#ttsParentRef?.recordFrameEmitted(rms > 0.0005);
       this.queue.put({
         requestId,
         segmentId: requestId,
@@ -890,10 +1211,12 @@ export class SarvamStreamingTTS extends tts.TTS {
     wsStreamsOpened: 0,
     restRequests: 0,
     framesEmitted: 0,
+    nonSilentFramesEmitted: 0,
     aborts: 0,
   };
 
   constructor(rawOpts = {}, { wsFactory = null, fetchFn = fetch } = {}) {
+    ensureAgentsLoggerInitialized();
     const validated = validateSarvamTtsConfig(rawOpts);
     if (!validated.apiKey) {
       throw new SarvamConfigurationError('MISSING_SARVAM_API_KEY', 'SARVAM_API_KEY is required for SarvamStreamingTTS');
@@ -904,7 +1227,10 @@ export class SarvamStreamingTTS extends tts.TTS {
     this.#fetchFn = fetchFn;
   }
 
-  recordFrameEmitted() { this.#stats.framesEmitted++; }
+  recordFrameEmitted(nonSilent = false) {
+    this.#stats.framesEmitted++;
+    if (nonSilent) this.#stats.nonSilentFramesEmitted++;
+  }
   recordAbort() { this.#stats.aborts++; }
   stats() { return { ...this.#stats }; }
 
@@ -912,7 +1238,14 @@ export class SarvamStreamingTTS extends tts.TTS {
   get provider() { return 'sarvam'; }
   get speaker() { return this.#opts.speaker; }
   get config() {
-    const { apiKey: _redacted, onFirstFrame: _fn, ...publicCfg } = this.#opts;
+    const {
+      apiKey: _redacted,
+      onFirstFrame: _fn1,
+      onProviderRequest: _fn2,
+      onAudioGenerated: _fn3,
+      onProviderError: _fn4,
+      ...publicCfg
+    } = this.#opts;
     return Object.freeze(publicCfg);
   }
 
@@ -937,4 +1270,156 @@ export class SarvamStreamingTTS extends tts.TTS {
       this.#wsFactory,
     );
   }
+}
+
+export const STAGE_C_DIAGNOSTIC_SENTENCE = 'Namaste, main Kaveri Crafts ki AI assistant hoon.';
+
+function isLoopbackDiagnosticEndpoint(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stage C standalone Sarvam TTS diagnostic (completely independent of LiveKit, microphone, STT, LLM, or order DB).
+ * Supports `'ws'`, `'rest'`, or `'compare'` (executes both official REST API and `SarvamStreamingTTS` WebSocket adapter
+ * and compares their decoded PCM16 sample rate, duration, and non-silent RMS energy).
+ *
+ * Strictly blocks cloud billable requests unless `authorizeLiveSpend === true`.
+ */
+export async function runSarvamStageCDiagnostic({
+  apiKey = process.env.SARVAM_API_KEY || '',
+  text = STAGE_C_DIAGNOSTIC_SENTENCE,
+  mode = 'ws',
+  model = DEFAULT_SARVAM_TTS_MODEL,
+  speaker = DEFAULT_BULBUL_V4_SPEAKER,
+  targetLanguageCode = 'hi-IN',
+  sampleRate = 24000,
+  baseHttpUrl = 'https://api.sarvam.ai',
+  baseWsUrl = 'wss://api.sarvam.ai',
+  authorizeLiveSpend = false,
+  onProviderRequest = null,
+  wsFactory = null,
+  fetchFn = fetch,
+} = {}) {
+  const synthText = String(text || STAGE_C_DIAGNOSTIC_SENTENCE).trim().slice(0, 240);
+  const isCloud = !isLoopbackDiagnosticEndpoint(baseHttpUrl) || !isLoopbackDiagnosticEndpoint(baseWsUrl);
+  const ratePer1kInr = model === 'bulbul:v3' ? 3.0 : 2.0;
+  const callsCount = mode === 'compare' ? 2 : 1;
+  const estimatedCostInr = Number(((synthText.length * ratePer1kInr * callsCount) / 1000).toFixed(6));
+
+  if (isCloud && authorizeLiveSpend !== true) {
+    throw new SarvamConfigurationError(
+      'LIVE_TTS_DIAGNOSTIC_NOT_AUTHORIZED',
+      `Stage C Sarvam TTS diagnostic requires explicit authorization (estimated cost: INR ${estimatedCostInr.toFixed(4)} for ${synthText.length} chars × ${callsCount} request(s)).`,
+      { estimatedCostInr, characters: synthText.length, callsCount, model, speaker },
+    );
+  }
+
+  const ttsAdapter = new SarvamStreamingTTS({
+    apiKey,
+    model,
+    speaker,
+    targetLanguageCode,
+    sampleRate,
+    baseHttpUrl,
+    baseWsUrl,
+    onProviderRequest,
+  }, { wsFactory, fetchFn });
+
+  async function collectFramesFromStream(iterable) {
+    const startedAt = performance.now();
+    let firstFrameLatencyMs = null;
+    const pcmChunks = [];
+    let frameCount = 0;
+    let nonSilentFrameCount = 0;
+    let peakRms = 0;
+    let totalSamples = 0;
+
+    for await (const pkt of iterable) {
+      if (pkt === tts.SynthesizeStream.END_OF_STREAM) break;
+      const frame = pkt?.frame;
+      if (!frame) continue;
+      if (firstFrameLatencyMs === null) {
+        firstFrameLatencyMs = Number((performance.now() - startedAt).toFixed(2));
+      }
+      frameCount++;
+      const rms = computeMonoPcmRms(frame.data);
+      if (rms > 0.0005) nonSilentFrameCount++;
+      if (rms > peakRms) peakRms = Number(rms.toFixed(5));
+      totalSamples += frame.samplesPerChannel;
+      pcmChunks.push(Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength));
+    }
+
+    const pcmAll = Buffer.concat(pcmChunks);
+    const wavBuffer = buildPcm16WavBuffer(pcmAll, sampleRate, 1);
+    const durationSeconds = Number((totalSamples / sampleRate).toFixed(3));
+    return {
+      frameCount,
+      nonSilentFrameCount,
+      peakRms,
+      totalSamples,
+      sampleRate,
+      durationSeconds,
+      firstFrameLatencyMs,
+      totalLatencyMs: Number((performance.now() - startedAt).toFixed(2)),
+      wavBuffer,
+      wavBytes: wavBuffer.byteLength,
+    };
+  }
+
+  let wsResult = null;
+  let restResult = null;
+
+  if (mode === 'ws' || mode === 'compare') {
+    const wsStream = ttsAdapter.stream({ connOptions: { ...DEFAULT_API_CONNECT_OPTIONS, maxRetry: 0 } });
+    wsStream.pushText(synthText);
+    wsStream.flush();
+    wsStream.endInput();
+    wsResult = await collectFramesFromStream(wsStream);
+    if (wsResult.nonSilentFrameCount === 0) {
+      throw new APIError('Sarvam WS TTS diagnostic produced zero non-silent audio frames', { retryable: false });
+    }
+  }
+
+  if (mode === 'rest' || mode === 'compare') {
+    const restStream = ttsAdapter.synthesize(synthText, { ...DEFAULT_API_CONNECT_OPTIONS, maxRetry: 0 });
+    restResult = await collectFramesFromStream(restStream);
+    if (restResult.nonSilentFrameCount === 0) {
+      throw new APIError('Sarvam REST TTS diagnostic produced zero non-silent audio frames', { retryable: false });
+    }
+  }
+
+  const primary = wsResult || restResult;
+  return {
+    ok: true,
+    mode,
+    text: synthText,
+    characters: synthText.length,
+    model,
+    speaker,
+    targetLanguageCode,
+    sampleRate,
+    estimatedCostInr: isCloud ? estimatedCostInr : 0,
+    cloudBillable: isCloud,
+    wavBuffer: primary.wavBuffer,
+    wavBytes: primary.wavBytes,
+    durationSeconds: primary.durationSeconds,
+    peakRms: primary.peakRms,
+    frameCount: primary.frameCount,
+    nonSilentFrameCount: primary.nonSilentFrameCount,
+    firstFrameLatencyMs: primary.firstFrameLatencyMs,
+    comparison: mode === 'compare' ? {
+      wsDurationSeconds: wsResult.durationSeconds,
+      restDurationSeconds: restResult.durationSeconds,
+      wsPeakRms: wsResult.peakRms,
+      restPeakRms: restResult.peakRms,
+      wsFirstFrameMs: wsResult.firstFrameLatencyMs,
+      restFirstFrameMs: restResult.firstFrameLatencyMs,
+      bothNonSilent: wsResult.nonSilentFrameCount > 0 && restResult.nonSilentFrameCount > 0,
+    } : null,
+  };
 }

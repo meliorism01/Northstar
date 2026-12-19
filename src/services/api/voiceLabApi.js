@@ -33,6 +33,14 @@ export async function stopVoiceLabSession(sessionId) {
   return res.data;
 }
 
+export async function runVoiceLabTtsDiagnostic(body) {
+  const res = await apiRequest('/dev/voice-lab/tts-diagnostic', {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
 export function stopVoiceLabSessionKeepalive(sessionId) {
   if (!sessionId) return;
   const token = getAccessToken();

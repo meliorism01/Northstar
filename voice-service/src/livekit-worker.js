@@ -80,6 +80,17 @@ function validSecret(secret) {
   return typeof secret === 'string' && secret.length >= 32 && !secret.startsWith('northstar-dev-');
 }
 
+function sanitizeProviderErrorMessage(rawMessage, env = {}) {
+  let msg = String(rawMessage || 'Unknown provider error').slice(0, 280);
+  for (const keyName of ['SARVAM_API_KEY', 'OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'CALLING_WEBHOOK_SECRET', 'CALLING_EVIDENCE_SECRET']) {
+    const val = env?.[keyName];
+    if (typeof val === 'string' && val.length >= 6 && msg.includes(val)) {
+      msg = msg.split(val).join('[REDACTED]');
+    }
+  }
+  return msg;
+}
+
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -153,6 +164,8 @@ export function buildSTT(lang, plugins, env = process.env, options = {}) {
     ...(env.SARVAM_BASE_WS_URL ? { baseWsUrl: env.SARVAM_BASE_WS_URL } : {}),
     ...(env.SARVAM_BASE_HTTP_URL ? { baseHttpUrl: env.SARVAM_BASE_HTTP_URL } : {}),
     shouldSuppressAudioFrame: options.shouldSuppressAudioFrame || null,
+    onProviderRequest: options.onProviderRequest || null,
+    onProviderError: options.onProviderError || null,
     ...(options.sarvamSttOptions || {}),
   }, options.sarvamSttDeps || {});
 }
@@ -221,6 +234,9 @@ export function buildTTS(lang, plugins, env = process.env, options = {}) {
     ...(env.SARVAM_BASE_WS_URL ? { baseWsUrl: env.SARVAM_BASE_WS_URL } : {}),
     ...(env.SARVAM_BASE_HTTP_URL ? { baseHttpUrl: env.SARVAM_BASE_HTTP_URL } : {}),
     onFirstFrame: options.onFirstFrame || null,
+    onProviderRequest: options.onProviderRequest || null,
+    onAudioGenerated: options.onAudioGenerated || null,
+    onProviderError: options.onProviderError || null,
     ...(options.sarvamTtsOptions || {}),
   }, options.sarvamTtsDeps || {});
 }
@@ -320,9 +336,38 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     nowMs,
   });
 
+  const manageLiveLedger = !deps.readiness && !deps.budgetStatus;
+  const updateWorkerLedgerStage = (stage, meta = {}) => {
+    if (!readiness?.liveBillable || !manageLiveLedger) return;
+    try {
+      const guard = openWorkerBudgetGuard(effectiveEnv);
+      try {
+        guard.recordLifecycleStage(ctx.callSessionId, stage, meta);
+      } finally {
+        guard.close();
+      }
+    } catch {
+      // Best-effort ledger milestone recording
+    }
+  };
+  const releasePreProviderReservation = (reason) => {
+    if (!readiness?.liveBillable || !manageLiveLedger) return;
+    try {
+      const guard = openWorkerBudgetGuard(effectiveEnv);
+      try {
+        guard.releaseUnusedReservation(ctx.callSessionId, reason, 'WORKER_STARTUP_FAILED');
+      } finally {
+        guard.close();
+      }
+    } catch {
+      // Best-effort unused reservation release
+    }
+  };
+
   try {
     await jobCtx.waitForParticipant(ctx.providerCallId);
   } catch (err) {
+    releasePreProviderReservation('PARTICIPANT_WAIT_TIMEOUT');
     ACTIVE_ROOM_ADMISSIONS.delete(roomName);
     jobCtx.shutdown?.('participant_wait_failed');
     throw err;
@@ -342,6 +387,34 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let lastTtsEndedAtMs = -Infinity;
   let consecutiveBargeInFrames = 0;
   let terminationReason = 'IN_PROGRESS';
+  let providerRequestInitiated = false;
+  let audioFramesGenerated = false;
+  let lastProviderError = null;
+
+  const markProviderRequestInitiated = info => {
+    if (!providerRequestInitiated) {
+      providerRequestInitiated = true;
+      updateWorkerLedgerStage('PROVIDER_REQUEST_INITIATED', {
+        providerRequestInitiated: true,
+        potentiallyBillable: true,
+      });
+    }
+    return info;
+  };
+  const markAudioGenerated = info => {
+    if (!audioFramesGenerated) {
+      audioFramesGenerated = true;
+      updateWorkerLedgerStage('AUDIO_GENERATED', { audioGenerated: true });
+    }
+    return info;
+  };
+  const recordProviderError = (stage, rawMessage) => {
+    lastProviderError = {
+      stage,
+      message: sanitizeProviderErrorMessage(rawMessage, effectiveEnv),
+      atMs: Date.now(),
+    };
+  };
 
   // Acoustic self-echo guard: ONLY active while agent TTS is actively playing (or within a short 120 ms reverb tail).
   // Outside active TTS, returns `false` unconditionally so quiet customer speech is never discarded.
@@ -371,10 +444,15 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         sarvamSttOptions: deps.sarvamSttOptions,
         sarvamSttDeps: deps.sarvamSttDeps,
         shouldSuppressAudioFrame,
+        onProviderRequest: markProviderRequestInitiated,
+        onProviderError: e => recordProviderError(e?.stage || 'STT', e?.message),
       });
       llmInstance = buildLLM(plugins, effectiveEnv, { fakeLlmOptions: deps.fakeLlmOptions });
       ttsInstance = buildTTS(lang, plugins, effectiveEnv, {
         onFirstFrame: ({ atMs }) => { latestTtsFirstFrameAtMs = atMs ?? nowMs(); },
+        onProviderRequest: markProviderRequestInitiated,
+        onAudioGenerated: markAudioGenerated,
+        onProviderError: e => recordProviderError(e?.stage || 'TTS', e?.message),
         sarvamTtsOptions: deps.sarvamTtsOptions,
         sarvamTtsDeps: deps.sarvamTtsDeps,
       });
@@ -434,9 +512,13 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
           llm: readiness.llmModelKey,
           tts: readiness.ttsModelKey,
           vad: vad ? 'silero:onnx' : 'simulated',
+          providerRequestInitiated,
+          audioFramesGenerated,
+          lastProviderError,
           sttStats: typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null,
           ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
         },
+        lastProviderError,
         dialogueState: snap.state,
         dialogueTransitions: snap.stateHistory || [],
         language: snap.languagePreference,
@@ -613,10 +695,12 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       });
       void publishLabState('SPEECH_COMPLETED');
       return !(tracker.interrupted || Boolean(handle.interrupted));
-    } catch {
+    } catch (err) {
       tracker.done = true;
       lastTtsEndedAtMs = nowMs();
       usageTracker.recordRetry('tts');
+      recordProviderError('TTS_PLAYOUT', err?.message || String(err));
+      void publishLabState('PROVIDER_ERROR');
       return false;
     } finally {
       tracker.done = true;
@@ -650,12 +734,16 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     } finally {
       ACTIVE_ROOM_ADMISSIONS.delete(roomName);
     }
-    if (readiness.liveBillable && !deps.budgetStatus && !deps.readiness) {
+    if (readiness.liveBillable && manageLiveLedger) {
       try {
         const guard = openWorkerBudgetGuard(effectiveEnv);
         try {
           const estInr = usageTracker.snapshot()?.cost?.totalEstimatedAttemptInr ?? 0;
-          guard.settleSession(ctx.callSessionId, estInr, 'COMMITTED');
+          if (!providerRequestInitiated && estInr <= 0) {
+            guard.releaseUnusedReservation(ctx.callSessionId, terminationReason || 'NO_PROVIDER_REQUEST', 'WORKER_STARTUP_FAILED');
+          } else {
+            guard.settleSession(ctx.callSessionId, estInr, 'COMMITTED');
+          }
         } finally {
           guard.close();
         }
@@ -836,10 +924,21 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       }
     });
     session.on('error', evt => {
-      const errType = evt?.error?.type || '';
-      if (errType.includes('stt')) usageTracker.recordRetry('stt');
-      else if (errType.includes('llm')) usageTracker.recordRetry('llm');
-      else if (errType.includes('tts')) usageTracker.recordRetry('tts');
+      const errType = evt?.error?.type || evt?.type || '';
+      const rawMsg = evt?.error?.error?.message || evt?.error?.message || evt?.message || errType;
+      if (errType.includes('stt')) {
+        usageTracker.recordRetry('stt');
+        recordProviderError('STT', rawMsg);
+      } else if (errType.includes('llm')) {
+        usageTracker.recordRetry('llm');
+        recordProviderError('LLM', rawMsg);
+      } else if (errType.includes('tts')) {
+        usageTracker.recordRetry('tts');
+        recordProviderError('TTS', rawMsg);
+      } else {
+        recordProviderError('SESSION', rawMsg);
+      }
+      void publishLabState('PROVIDER_ERROR');
     });
     // Backward-compatible hook for lightweight unit-test doubles:
     session.on('user_speech_started', evt => {
@@ -904,8 +1003,19 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'WATCHDOG' });
   }, sessionDeadlineMs);
 
-  await dialogue.ask(speak);
-  await publishLabState('GREETING_PLAYED');
+  const greetingPlayed = await dialogue.ask(speak);
+  if (!greetingPlayed && participantConnected) {
+    terminationReason = lastProviderError ? 'GREETING_PROVIDER_ERROR' : 'GREETING_PLAYBACK_FAILED';
+    await publishLabState('GREETING_FAILED');
+    if (readiness.liveBillable) {
+      // Allow reliable data channel frame carrying `lastProviderError` to flush before closing room
+      await new Promise(r => setTimeout(r, 120));
+      void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
+    }
+  } else if (greetingPlayed) {
+    updateWorkerLedgerStage('CONVERSATION_ESTABLISHED', { conversationEstablished: true });
+    await publishLabState('GREETING_PLAYED');
+  }
 
   return {
     dialogue,
