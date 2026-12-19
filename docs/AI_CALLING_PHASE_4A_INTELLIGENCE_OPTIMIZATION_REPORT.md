@@ -238,4 +238,4 @@ Implemented and executed [CallingPhase4AIntegratedAcceptancePostgresTest.java](f
 
 - **Branch:** `feat/calling-intelligence-optimization` (branched from verified Phase 3D `64f607e0bb01d049c8507ee69b5f2348e2dc728b`)
 - **Preserved Untracked Workspace Artifacts:** `docs/LOCAL_DEVELOPMENT_BASELINE_REPORT.md`, `docs/audit/*`, `voice-service/.env`, `server/.env`, and `.data/live-budget-guard.sqlite` left untouched and uncommitted.
-- **Exact Commit Hash:** Recorded in `docs/ENGINEERING_HANDOVER.md` immediately following commit creation.
+- **Phase 4A Implementation Checkpoint:** `81696986a16b0b837c90c9cdfb7b2d9f32270658` (`8169698`, recorded alongside handover checkpoint in `docs/ENGINEERING_HANDOVER.md`).
