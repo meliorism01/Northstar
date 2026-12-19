@@ -415,7 +415,8 @@ test('Full 20-stage LIVE_PROVIDER_WEBRTC subprocess + SarvamStreamingTTS/STT + n
           if (msg.type === 'config') stageLog.ttsConfigMsg = msg.data;
           if (msg.type === 'text') {
             stageLog.ttsTextChunks.push(msg.data.text);
-            const pcm = synthesizeSpeechEnvelopePcm(msg.data.text, 24000, 320);
+            // Synthesize realistic 1.6s greeting audio for the single-utterance prompt
+            const pcm = synthesizeSpeechEnvelopePcm(msg.data.text, 24000, 1600);
             const b64 = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64');
             socket.send(JSON.stringify({ type: 'audio', data: { audio: b64 } }));
           }
@@ -486,8 +487,9 @@ window.__stage20 = {
       } catch {}
     });
 
-    room.on(RoomEvent.TrackSubscribed, track => {
-      if (track.kind !== Track.Kind.Audio) return;
+    let pendingAgentTrack = null;
+    let clientAudioReady = false;
+    const attachRemoteAudioNow = track => {
       this.trackSubscribed = true;
       this.remoteTrack = track;
       track.attach(audioEl);
@@ -520,10 +522,29 @@ window.__stage20 = {
           this.audioElementCurrentTime = Number(audioEl.currentTime.toFixed(3));
         }
       }, 40);
+    };
+
+    room.on(RoomEvent.TrackSubscribed, track => {
+      if (track.kind !== Track.Kind.Audio) return;
+      if (clientAudioReady) {
+        attachRemoteAudioNow(track);
+      } else {
+        pendingAgentTrack = track;
+      }
     });
 
     await room.connect(wsUrl, token);
     await room.startAudio().catch(() => {});
+
+    // Reproduce Chrome's multi-NIC subscriber/audio setup delay (2,600 ms AFTER signaling connect,
+    // longer than the 1,600 ms greeting!) — without CLIENT_AUDIO_READY sync, the entire greeting
+    // finishes playing into the void before the browser attaches <audio>!
+    await new Promise(r => setTimeout(r, 2600));
+    clientAudioReady = true;
+    if (pendingAgentTrack) {
+      attachRemoteAudioNow(pendingAgentTrack);
+      pendingAgentTrack = null;
+    }
 
     // Publish real voiced audio track so SarvamStreamingSTT WS also receives frames
     const dest = audioCtx.createMediaStreamDestination();
@@ -536,6 +557,16 @@ window.__stage20 = {
     osc.start();
     const lkTrack = new LocalAudioTrack(dest.stream.getAudioTracks()[0], undefined, false, audioCtx);
     await room.localParticipant.publishTrack(lkTrack, { source: Track.Source.Microphone });
+
+    // Notify worker that browser <audio> output + mic track are 100% attached and ready for greeting!
+    await room.localParticipant.publishData(
+      new TextEncoder().encode(JSON.stringify({
+        type: 'CLIENT_AUDIO_READY',
+        audioContextState: audioCtx.state,
+        audioElementPaused: audioEl.paused,
+      })),
+      { reliable: true, topic: 'northstar.voice-lab.cue' },
+    );
 
     this._sync = setInterval(() => {
       if (this.labStates.some(s => s.eventKind === 'GREETING_PLAYED') || !this.room) {
@@ -774,15 +805,38 @@ window.__stage20 = {
     assert.equal(stageLog.ttsHandshakeQuery?.model, 'bulbul:v4-flash', 'Stage 10–11: Sarvam TTS WS connected');
     assert.equal(stageLog.ttsConfigMsg?.speaker, 'simran_enhi_customer');
     assert.equal(stageLog.ttsConfigMsg?.output_audio_codec, 'linear16');
-    assert.ok(stageLog.ttsTextChunks.length >= 2, 'Stage 12: Hindi greeting streamed across Devanagari sentences');
+    assert.equal(stageLog.ttsTextChunks.length, 1, 'Stage 12: Bounded greeting sent as single {type:text} + {type:flush} matching verified Stage C protocol');
     assert.equal(stageLog.ttsFlushed, true);
     assert.equal(snap.trackSubscribed, true, 'Stage 17: Browser subscribed to worker roomio_audio track');
-    assert.ok(snap.packetsReceived >= 15 && snap.bytesReceived >= 1500, `Stage 18: Browser received RTP packets (${snap.packetsReceived})`);
-    assert.ok(snap.peakOutputEnergy > 0.01, `Stage 19: Browser decoded non-silent audio (RMS ${snap.peakOutputEnergy})`);
-    assert.ok(snap.audioElementCurrentTime >= 0.3, `Stage 20: <audio>.currentTime advanced (${snap.audioElementCurrentTime}s)`);
+    assert.ok(snap.packetsReceived >= 50 && snap.bytesReceived >= 8000, `Stage 18: Browser received full greeting RTP packets (${snap.packetsReceived})`);
+    assert.ok(snap.peakOutputEnergy > 0.05, `Stage 19: Browser decoded non-silent greeting audio (RMS ${snap.peakOutputEnergy})`);
+    assert.ok(snap.audioElementCurrentTime >= 1.1, `Stage 20: <audio>.currentTime advanced across full greeting (${snap.audioElementCurrentTime}s)`);
     assert.equal(snap.greetingPlayed, true, 'Worker confirmed GREETING_PLAYED');
     assert.equal(stageLog.sttHandshakeQuery?.model, 'saaras:v4', 'Sarvam STT WS connected in parallel');
     assert.ok(stageLog.sttFramesReceived >= 1, 'Sarvam STT WS received resampled 16kHz PCM frames');
+
+    // Before BROWSER_AUDIO_METRIC is sent, conversation_established must still be 0 (never inferred from worker speak state alone!)
+    const resBeforeMetric = gateway.budgetGuard.getReservation(callSessionId);
+    assert.equal(resBeforeMetric.provider_request_initiated, 1);
+    assert.equal(resBeforeMetric.audio_generated, 1);
+    assert.equal(resBeforeMetric.conversation_established, 0, 'Must NOT infer CONVERSATION_ESTABLISHED from worker speaking state before browser audio verification');
+
+    await page.evaluate(() => {
+      window.__stage20.room.localParticipant.publishData(
+        new TextEncoder().encode(JSON.stringify({
+          type: 'BROWSER_AUDIO_METRIC',
+          turnEpoch: 0,
+          firstReceivedEpochMs: Date.now() - 1200,
+          playbackProgressedEpochMs: Date.now(),
+          packetsReceived: window.__stage20.packetsReceived,
+          bytesReceived: window.__stage20.bytesReceived,
+          audioEnergy: window.__stage20.peakOutputEnergy,
+          audioElementCurrentTimeSec: window.__stage20.audioElementCurrentTime,
+        })),
+        { reliable: true, topic: 'northstar.voice-lab.cue' },
+      );
+    });
+    await new Promise(r => setTimeout(r, 350));
 
     console.info('[STAGE_20_LIVE_AUDIO_EVIDENCE]', JSON.stringify({
       hungResumeSurvivedMs: snap.hungResumeSurvivedMs,

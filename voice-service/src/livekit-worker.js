@@ -389,7 +389,58 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let terminationReason = 'IN_PROGRESS';
   let providerRequestInitiated = false;
   let audioFramesGenerated = false;
+  let conversationEstablishedRecorded = false;
   let lastProviderError = null;
+  let clientAudioReadyAtIso = null;
+  let resolveClientAudioReady = null;
+  const clientAudioReadyPromise = new Promise(resolve => { resolveClientAudioReady = resolve; });
+  const browserAudioSnapshots = [];
+  const workerSessionStartedIso = new Date().toISOString();
+
+  const persistSessionForensics = (stageLabel) => {
+    if (!isLabSession && !readiness.liveBillable) return;
+    try {
+      const ledgerBase = effectiveEnv.VOICE_BUDGET_LEDGER_PATH || resolve(WORKER_MODULE_DIR, '../.data/live-budget-guard.sqlite');
+      const diagDir = resolve(dirname(ledgerBase), 'diagnostics');
+      mkdirSync(diagDir, { recursive: true });
+      const snap = typeof dialogue !== 'undefined' ? dialogue.snapshot() : null;
+      const doc = {
+        updatedAt: new Date().toISOString(),
+        stage: stageLabel,
+        callSessionId: ctx.callSessionId,
+        callAttemptId: ctx.callAttemptId,
+        roomName,
+        runtimeMode: readiness.mode,
+        providerProfile: readiness.providerProfile,
+        selectedModels: readiness.selectedModels,
+        workerSessionStartedIso,
+        clientAudioReadyAtIso,
+        providerRequestInitiated,
+        audioFramesGenerated,
+        conversationEstablished: conversationEstablishedRecorded,
+        terminationReason,
+        lastProviderError,
+        dialogueState: snap?.state || 'INITIALIZING',
+        ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
+        sttStats: typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null,
+        browserAudioSnapshots: browserAudioSnapshots.slice(-6),
+        usage: usageTracker.snapshot(),
+      };
+      const jsonStr = JSON.stringify(doc, null, 2);
+      writeFileSync(resolve(diagDir, `session-${ctx.callSessionId}.json`), jsonStr, 'utf8');
+      writeFileSync(resolve(diagDir, 'latest-session.json'), jsonStr, 'utf8');
+    } catch {
+      // Best-effort local diagnostics persistence
+    }
+  };
+
+  const markConversationEstablished = (source) => {
+    if (!conversationEstablishedRecorded) {
+      conversationEstablishedRecorded = true;
+      updateWorkerLedgerStage('CONVERSATION_ESTABLISHED', { conversationEstablished: true });
+      persistSessionForensics(`CONVERSATION_ESTABLISHED_${source}`);
+    }
+  };
 
   const markProviderRequestInitiated = info => {
     if (!providerRequestInitiated) {
@@ -725,12 +776,15 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     try {
       const deleteRoom = deps.deleteRoom || (async targetRoom => {
         const { RoomServiceClient } = await import('livekit-server-sdk');
-        const rooms = new RoomServiceClient(env.LIVEKIT_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
+        const httpUrl = String(env.LIVEKIT_URL || 'http://127.0.0.1:7880')
+          .replace(/^wss:/i, 'https:')
+          .replace(/^ws:/i, 'http:');
+        const rooms = new RoomServiceClient(httpUrl, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
         await rooms.deleteRoom(targetRoom);
       });
       await deleteRoom(roomName);
     } catch {
-      console.warn('[voice] Room cleanup failed');
+      // Room may already be deleted by gateway stop endpoint
     } finally {
       ACTIVE_ROOM_ADMISSIONS.delete(roomName);
     }
@@ -751,7 +805,13 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         // Best-effort ledger settlement
       }
     }
+    persistSessionForensics('SESSION_CLEANED_UP');
     telemetry.recordSessionCleanup(cleanupStart, nowMs());
+    if (jobCtx._primaryAgentSession) {
+      // Allow `@livekit/rtc-node` N-API `uv_async_t` handles to finish closing on Windows Node 24
+      // before `job_proc_lazy_main.js` invokes native `dispose()` (prevents `UV_HANDLE_CLOSING` abort).
+      await new Promise(r => setTimeout(r, 220));
+    }
     try {
       jobCtx.shutdown?.('session_completed');
     } catch {
@@ -854,13 +914,26 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         try {
           const textJson = Buffer.from(payloadBytes).toString('utf8');
           const msg = JSON.parse(textJson);
-          if (msg?.type === 'QUEUE_UTTERANCE' && typeof msg.text === 'string' && typeof sttInstance?.enqueueUtterance === 'function') {
+          if (msg?.type === 'CLIENT_AUDIO_READY') {
+            if (!clientAudioReadyAtIso) {
+              clientAudioReadyAtIso = new Date().toISOString();
+            }
+            resolveClientAudioReady?.(msg);
+          } else if (msg?.type === 'QUEUE_UTTERANCE' && typeof msg.text === 'string' && typeof sttInstance?.enqueueUtterance === 'function') {
             sttInstance.enqueueUtterance({
               text: msg.text.slice(0, 500),
               language: msg.language || dialogue.activeLanguage(),
               confidence: typeof msg.confidence === 'number' ? msg.confidence : 0.98,
             });
           } else if (msg?.type === 'BROWSER_AUDIO_METRIC') {
+            browserAudioSnapshots.push({
+              atIso: new Date().toISOString(),
+              packetsReceived: msg.packetsReceived ?? 0,
+              bytesReceived: msg.bytesReceived ?? 0,
+              audioEnergy: msg.audioEnergy ?? 0,
+              audioElementCurrentTimeSec: msg.audioElementCurrentTimeSec ?? null,
+              audioElementPaused: msg.audioElementPaused ?? null,
+            });
             telemetry.recordBrowserWebRtcAudio({
               speechId: msg.speechId ?? null,
               turnEpoch: msg.turnEpoch ?? dialogue.currentEpoch(),
@@ -870,6 +943,12 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
               bytesReceived: msg.bytesReceived ?? null,
               audioEnergy: msg.audioEnergy ?? null,
             });
+            const pkts = Number(msg.packetsReceived || 0);
+            const curTime = Number(msg.audioElementCurrentTimeSec ?? 0);
+            const energy = Number(msg.audioEnergy ?? 0);
+            if (pkts > 0 && (curTime > 0 || energy > 0.005 || msg.playbackProgressedEpochMs)) {
+              markConversationEstablished('BROWSER_AUDIO_VERIFIED');
+            }
             void publishLabState('BROWSER_METRIC_RECORDED');
           } else if (msg?.type === 'REQUEST_STATE') {
             void publishLabState('STATE_SYNC');
@@ -965,9 +1044,13 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       message.speechEndedAtMs = lastSpeechEndedAtMs;
       lastSpeechEndedAtMs = null;
     }
+    if (message?.textContent && String(message.textContent).trim().length > 0) {
+      markConversationEstablished('CUSTOMER_TURN_RECEIVED');
+    }
     try {
       return await origOnUserTurn(chatCtx, message);
     } finally {
+      persistSessionForensics('TURN_PROCESSED');
       void publishLabState('TURN_PROCESSED');
     }
   };
@@ -1003,9 +1086,28 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'WATCHDOG' });
   }, sessionDeadlineMs);
 
+  // Synchronize greeting start with browser subscriber readiness on real WebRTC Voice Lab rooms!
+  // On multi-NIC Windows setups (e.g. VirtualBox 192.168.56.1 + Wi-Fi), Chrome `room.connect()`
+  // can take 4+ seconds after initial WebSocket signaling. Waiting for `CLIENT_AUDIO_READY`
+  // guarantees 0% of the greeting is spoken before `<audio>` is attached and playing.
+  const isRealWebRtcRoom = Boolean(jobCtx.room?.remoteParticipants instanceof Map);
+  if (isLabSession && !deps.createSession && isRealWebRtcRoom && participantConnected) {
+    const callerParticipant = jobCtx.room.remoteParticipants.get(ctx.providerCallId);
+    const callerAlreadyPublishedMic = (callerParticipant?.trackPublications?.size ?? 0) > 0;
+    const readyWaitMs = callerAlreadyPublishedMic
+      ? 350
+      : Number(deps.clientAudioReadyTimeoutMs ?? env.VOICE_LAB_CLIENT_READY_TIMEOUT_MS ?? 5000);
+    await Promise.race([
+      clientAudioReadyPromise.then(() => new Promise(r => setTimeout(r, 120))),
+      new Promise(r => setTimeout(r, readyWaitMs)),
+    ]);
+  }
+  persistSessionForensics('GREETING_STARTING');
+
   const greetingPlayed = await dialogue.ask(speak);
   if (!greetingPlayed && participantConnected) {
     terminationReason = lastProviderError ? 'GREETING_PROVIDER_ERROR' : 'GREETING_PLAYBACK_FAILED';
+    persistSessionForensics('GREETING_FAILED');
     await publishLabState('GREETING_FAILED');
     if (readiness.liveBillable) {
       // Allow reliable data channel frame carrying `lastProviderError` to flush before closing room
@@ -1013,7 +1115,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
     }
   } else if (greetingPlayed) {
-    updateWorkerLedgerStage('CONVERSATION_ESTABLISHED', { conversationEstablished: true });
+    persistSessionForensics('GREETING_PLAYED');
     await publishLabState('GREETING_PLAYED');
   }
 

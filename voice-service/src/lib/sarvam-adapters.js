@@ -557,9 +557,14 @@ class SarvamSpeechStream extends stt.SpeechStream {
         };
 
         const handleClose = code => {
-          if (!streamClosing && !this.closed && !this.abortSignal.aborted && code !== 1000) {
-            rejectOnce(new APIError(`Sarvam STT WS closed unexpectedly (${code})`, { retryable: true }));
+          if (!streamClosing && !this.closed && !this.abortSignal.aborted &&
+              (code === 1002 || code === 1003 || code === 1007 || code === 1008 || code === 1011)) {
+            rejectOnce(new APIError(`Sarvam STT WS closed unexpectedly (${code})`, { retryable: false }));
           } else {
+            if (!this.closed && !this.abortSignal.aborted && code !== 1000) {
+              // Server closed idle stream; prevent tight reconnect loop if maxRetry === 0
+              inputExhausted = true;
+            }
             resolveOnce();
           }
         };
@@ -1010,35 +1015,48 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
 
       const sendTask = (async () => {
         let pendingText = '';
-        const flushSentences = (forceAll = false) => {
+        const sendTextFrame = str => {
+          const trimmed = String(str || '').trim();
+          if (!trimmed) return;
+          if (ws.readyState === WebSocket.OPEN && !aborted && !this.abortController.signal.aborted) {
+            ws.send(JSON.stringify({ type: 'text', data: { text: trimmed } }));
+          }
+        };
+        const flushPendingText = (forceAll = false) => {
           if (!pendingText.trim()) {
+            pendingText = '';
+            return;
+          }
+          // Standard NORTHSTAR prompts (<= 450 chars, e.g. 151-char Hindi greeting) are sent as
+          // a single `{type:'text'}` + `{type:'flush'}` sequence — matching the exact protocol
+          // verified against real Sarvam Cloud in `sarvam-stage-c-latest.wav`.
+          if (forceAll && pendingText.length <= 450) {
+            sendTextFrame(pendingText);
             pendingText = '';
             return;
           }
           if (forceAll) {
             for (const s of splitIndicSentences(pendingText, 12)) {
-              if (ws.readyState === WebSocket.OPEN && !aborted && !this.abortController.signal.aborted) {
-                ws.send(JSON.stringify({ type: 'text', data: { text: s } }));
-              }
+              sendTextFrame(s);
             }
             pendingText = '';
             return;
           }
-          // Emit completed sentences (ending in `.`, `?`, `!`, `।`, `॥`, `\n`) immediately
-          const lastBoundary = Math.max(
-            pendingText.lastIndexOf('.'),
-            pendingText.lastIndexOf('?'),
-            pendingText.lastIndexOf('!'),
-            pendingText.lastIndexOf('।'),
-            pendingText.lastIndexOf('\u0965'),
-            pendingText.lastIndexOf('\n'),
-          );
-          if (lastBoundary >= 10) {
-            const readyPart = pendingText.slice(0, lastBoundary + 1);
-            pendingText = pendingText.slice(lastBoundary + 1);
-            for (const s of splitIndicSentences(readyPart, 10)) {
-              if (ws.readyState === WebSocket.OPEN && !aborted && !this.abortController.signal.aborted) {
-                ws.send(JSON.stringify({ type: 'text', data: { text: s } }));
+          // Only pre-split mid-stream when accumulated text exceeds 450 chars
+          if (pendingText.length > 450) {
+            const lastBoundary = Math.max(
+              pendingText.lastIndexOf('.'),
+              pendingText.lastIndexOf('?'),
+              pendingText.lastIndexOf('!'),
+              pendingText.lastIndexOf('।'),
+              pendingText.lastIndexOf('\u0965'),
+              pendingText.lastIndexOf('\n'),
+            );
+            if (lastBoundary >= 40) {
+              const readyPart = pendingText.slice(0, lastBoundary + 1);
+              pendingText = pendingText.slice(lastBoundary + 1);
+              for (const s of splitIndicSentences(readyPart, 12)) {
+                sendTextFrame(s);
               }
             }
           }
@@ -1047,15 +1065,15 @@ class SarvamSynthesizeStream extends tts.SynthesizeStream {
         for await (const chunk of this.input) {
           if (aborted || this.abortController.signal.aborted || ws.readyState !== WebSocket.OPEN) break;
           if (chunk === tts.SynthesizeStream.FLUSH_SENTINEL) {
-            flushSentences(true);
+            flushPendingText(true);
             continue;
           }
           const str = String(chunk);
           totalTextLength += str.length;
           pendingText += str;
-          flushSentences(false);
+          flushPendingText(false);
         }
-        flushSentences(true);
+        flushPendingText(true);
 
         if (!aborted && !this.abortController.signal.aborted && ws.readyState === WebSocket.OPEN && totalTextLength > 0) {
           ws.send(JSON.stringify({ type: 'flush' }));

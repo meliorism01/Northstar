@@ -598,9 +598,31 @@ export function VoiceLabPage() {
       roomRef.current = room;
 
       let remoteAnalyser = null;
+      let remoteFallbackGain = null;
       let remoteAudioTrackRef = null;
       let localAnalyser = null;
       let playbackStartWallMs = null;
+      let roomConnectedReady = false;
+      let trackSubscribedReady = false;
+      let clientAudioReadySent = false;
+
+      const maybeSendClientAudioReady = () => {
+        if (clientAudioReadySent || !roomConnectedReady || !roomRef.current) return;
+        clientAudioReadySent = true;
+        const el = remoteAudioElRef.current;
+        const readyCue = JSON.stringify({
+          type: 'CLIENT_AUDIO_READY',
+          audioContextState: audioCtx?.state || 'none',
+          audioElementPaused: el ? Boolean(el.paused) : true,
+          trackSubscribed: trackSubscribedReady,
+        });
+        roomRef.current.localParticipant
+          .publishData(new TextEncoder().encode(readyCue), {
+            reliable: true,
+            topic: 'northstar.voice-lab.cue',
+          })
+          .catch(() => {});
+      };
 
       room.on(RoomEvent.ConnectionStateChanged, (state) => {
         setConnectionState(String(state).toUpperCase());
@@ -627,6 +649,7 @@ export function VoiceLabPage() {
       room.on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind !== Track.Kind.Audio) return;
         remoteAudioTrackRef = track;
+        trackSubscribedReady = true;
         const el = remoteAudioElRef.current || track.attach();
         if (remoteAudioElRef.current) {
           track.attach(remoteAudioElRef.current);
@@ -637,6 +660,9 @@ export function VoiceLabPage() {
         el.ontimeupdate = () => {
           const ct = Number((el.currentTime || 0).toFixed(2));
           if (ct > 0) {
+            if (remoteFallbackGain) {
+              remoteFallbackGain.gain.value = 0;
+            }
             setWebrtcStats((prev) => ({
               ...prev,
               audioElementCurrentTimeSec: Math.max(prev.audioElementCurrentTimeSec || 0, ct),
@@ -648,7 +674,42 @@ export function VoiceLabPage() {
           audioCtx.resume().catch(() => {});
         }
         room.startAudio().catch(() => {});
-        el.play?.().catch(() => { setAutoplayBlocked(true); });
+
+        if (track.mediaStreamTrack && audioCtx) {
+          try {
+            const remoteStream = new MediaStream([track.mediaStreamTrack]);
+            const sourceNode = audioCtx.createMediaStreamSource(remoteStream);
+            remoteAnalyser = audioCtx.createAnalyser();
+            remoteAnalyser.fftSize = 512;
+            remoteFallbackGain = audioCtx.createGain();
+            // Muted while `<audio>` plays normally; automatically promoted to 1.0 if `<audio>` is autoplay-paused!
+            remoteFallbackGain.gain.value = 0;
+            sourceNode.connect(remoteAnalyser);
+            remoteAnalyser.connect(remoteFallbackGain);
+            remoteFallbackGain.connect(audioCtx.destination);
+          } catch { /* analyser optional */ }
+        }
+
+        Promise.resolve(el.play?.())
+          .then(() => {
+            if (remoteFallbackGain) remoteFallbackGain.gain.value = 0;
+            maybeSendClientAudioReady();
+          })
+          .catch(() => {
+            setAutoplayBlocked(true);
+            // Audible WebAudio fallback through unlocked AudioContext so greeting is NEVER silent!
+            if (remoteFallbackGain && audioCtx?.state === 'running') {
+              remoteFallbackGain.gain.value = 1.0;
+            }
+            maybeSendClientAudioReady();
+          });
+
+        setTimeout(() => {
+          if (el.paused && remoteFallbackGain && audioCtx?.state === 'running') {
+            remoteFallbackGain.gain.value = 1.0;
+          }
+          maybeSendClientAudioReady();
+        }, 180);
 
         const firstRecvEpochMs = Date.now();
         if (playbackStartWallMs === null) {
@@ -659,20 +720,6 @@ export function VoiceLabPage() {
           trackState: track.mediaStreamTrack?.readyState || 'live',
           firstAudioReceivedAtMs: prev.firstAudioReceivedAtMs ?? firstRecvEpochMs,
         }));
-
-        if (track.mediaStreamTrack && audioCtx) {
-          try {
-            const remoteStream = new MediaStream([track.mediaStreamTrack]);
-            const sourceNode = audioCtx.createMediaStreamSource(remoteStream);
-            remoteAnalyser = audioCtx.createAnalyser();
-            remoteAnalyser.fftSize = 512;
-            const zeroSink = audioCtx.createGain();
-            zeroSink.gain.value = 0;
-            sourceNode.connect(remoteAnalyser);
-            remoteAnalyser.connect(zeroSink);
-            zeroSink.connect(audioCtx.destination);
-          } catch { /* analyser optional */ }
-        }
       });
 
       room.on(RoomEvent.Disconnected, () => {
@@ -735,7 +782,13 @@ export function VoiceLabPage() {
         source: Track.Source.Microphone,
       });
 
+      roomConnectedReady = true;
       setConnectionState('CONNECTED');
+      if (trackSubscribedReady) {
+        maybeSendClientAudioReady();
+      } else {
+        setTimeout(maybeSendClientAudioReady, 900);
+      }
 
       const timeBuf = new Float32Array(512);
       meterTimerRef.current = setInterval(() => {
@@ -807,7 +860,9 @@ export function VoiceLabPage() {
               jitterSeconds: Number((jitterSeconds || prev.jitterSeconds || 0).toFixed(4)),
             };
             const epoch = roomRef.current ? (workerState?.telemetry?.turnCount || 0) : 0;
-            if (packetsReceived > 0 && !reportedSpeechEpochsRef.current.has(epoch)) {
+            const elNow = remoteAudioElRef.current;
+            const elSec = Number((elNow?.currentTime || next.audioElementCurrentTimeSec || 0).toFixed(2));
+            if (packetsReceived > 0 && (elSec > 0 || next.peakOutputEnergy > 0.005) && !reportedSpeechEpochsRef.current.has(epoch)) {
               reportedSpeechEpochsRef.current.add(epoch);
               const metricCue = JSON.stringify({
                 type: 'BROWSER_AUDIO_METRIC',
@@ -817,6 +872,8 @@ export function VoiceLabPage() {
                 packetsReceived,
                 bytesReceived,
                 audioEnergy: next.peakOutputEnergy,
+                audioElementCurrentTimeSec: elSec,
+                audioElementPaused: elNow ? Boolean(elNow.paused) : null,
               });
               roomRef.current.localParticipant
                 .publishData(new TextEncoder().encode(metricCue), {
@@ -866,12 +923,12 @@ export function VoiceLabPage() {
       return { ok: false, error: 'Failed to initialize session' };
     }
 
-    const deadline = Date.now() + 7500;
+    const deadline = Date.now() + 10500;
     let passedStats = null;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 180));
       const s = latestWebrtcStatsRef.current;
-      if (s.trackState === 'live' && s.packetsReceived >= 10 && s.bytesReceived >= 800 && s.peakOutputEnergy > 0.005 && s.playbackProgressedSec >= 0.2) {
+      if (s.trackState === 'live' && s.packetsReceived >= 30 && s.bytesReceived >= 4000 && s.peakOutputEnergy > 0.01 && s.playbackProgressedSec >= 1.0) {
         passedStats = { ...s };
         break;
       }
@@ -1165,6 +1222,18 @@ export function VoiceLabPage() {
           </div>
         )}
 
+        {selectedMode === 'LIVE_PROVIDER_WEBRTC' &&
+          budgetStatus &&
+          (budgetStatus.totalAttemptsUsed ?? 0) >= (budgetStatus.limits?.maxAuthorizedAttempts ?? 1) && (
+          <div
+            data-testid="attempt-limit-banner"
+            className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-xl text-xs"
+          >
+            <strong>Live Attempt Allowance Used ({budgetStatus.totalAttemptsUsed}/{budgetStatus.limits.maxAuthorizedAttempts} · INR {Number(budgetStatus.committedSpendInr || 0).toFixed(2)} / INR {budgetStatus.limits.cumulativeSpendingLimitInr} spent):</strong>{' '}
+            Free audio checks (<strong>Test Speaker</strong>, <strong>Test Microphone</strong>, <strong>Test LiveKit Audio</strong>) remain available now. To authorize another live microphone call within your INR {budgetStatus.limits.cumulativeSpendingLimitInr} cap, increase <code>LIVE_BUDGET_MAX_ATTEMPTS</code> in <code>voice-service/.env</code>.
+          </div>
+        )}
+
         {/* SIMPLIFIED DEFAULT VIEW: Connection, Step-by-Step Audio Tests, Conversation Controls & Live Transcript */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
@@ -1367,7 +1436,7 @@ export function VoiceLabPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={!activeSession}
+                  disabled={!activeSession && connectionState !== 'INITIALIZING'}
                   onClick={stopAndCleanup}
                   data-testid="stop-cleanup-btn"
                   className="px-4 py-2.5 rounded-lg bg-rose-600 text-white text-sm font-bold hover:bg-rose-700 disabled:opacity-40"
