@@ -56,11 +56,12 @@ public class DispatchCoordinator {
     private final CallingProperties settings;
     private final Map<String, VoiceCallingProvider> providers;
     private final Clock clock;
+    private final boolean pstnPilotModeActive;
 
     public DispatchCoordinator(DispatchOutbox outbox, CallSessionRepository sessions, CallAttemptRepository attempts,
                                CallingConfigurationRepository configs, CustomerCallingPreferenceRepository preferences,
                                EntityManager em, CallingProperties settings, List<VoiceCallingProvider> providers, Clock clock) {
-        this(outbox, sessions, attempts, configs, preferences, null, em, settings, providers, clock);
+        this(outbox, sessions, attempts, configs, preferences, null, em, settings, providers, clock, false);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -68,7 +69,9 @@ public class DispatchCoordinator {
                                CallingConfigurationRepository configs, CustomerCallingPreferenceRepository preferences,
                                @org.springframework.beans.factory.annotation.Autowired(required = false)
                                CallBusinessActionRepository businessActions,
-                               EntityManager em, CallingProperties settings, List<VoiceCallingProvider> providers, Clock clock) {
+                               EntityManager em, CallingProperties settings, List<VoiceCallingProvider> providers, Clock clock,
+                               @org.springframework.beans.factory.annotation.Value("${ordexa.calling.pstn-pilot.enabled:false}")
+                               boolean pstnPilotModeActive) {
         this.outbox = outbox;
         this.sessions = sessions;
         this.attempts = attempts;
@@ -79,6 +82,7 @@ public class DispatchCoordinator {
         this.settings = settings;
         this.providers = providers.stream().collect(Collectors.toMap(VoiceCallingProvider::providerCode, Function.identity()));
         this.clock = clock;
+        this.pstnPilotModeActive = pstnPilotModeActive;
     }
 
     public record Work(VoiceCallingProvider provider, VoiceDispatchCommand command) {}
@@ -107,7 +111,8 @@ public class DispatchCoordinator {
         if (!intact || merchant == null || merchant.getStatus() != MerchantStatus.ACTIVE
                 || order == null || customer == null
                 || !eligible(s, a, row, command, order, customer, cfg)) {
-            close(row, s, a, CANCELLED, "ELIGIBILITY_REVOKED");
+            close(row, s, a, CANCELLED,
+                    pstnPilotModeActive ? "PSTN_PILOT_MODE_BLOCKS_GENERAL_DISPATCH" : "ELIGIBILITY_REVOKED");
             return Optional.empty();
         }
         var now = OffsetDateTime.now(clock);
@@ -136,7 +141,7 @@ public class DispatchCoordinator {
         String secret = settings.webhookSecret();
         boolean liveKeyOk = !"LIVE".equals(command.dispatchMode())
                 || (secret != null && secret.length() >= 32 && !secret.startsWith("northstar-dev-"));
-        return settings.enabled() && liveKeyOk && cfg != null && cfg.isEnabled() && cfg.getProvider().equals(a.getProvider())
+        return !pstnPilotModeActive && settings.enabled() && liveKeyOk && cfg != null && cfg.isEnabled() && cfg.getProvider().equals(a.getProvider())
                 && ("SANDBOX".equals(a.getProvider()) || a.getProvider().equals(settings.provider()))
                 && Arrays.asList(cfg.getSupportedLanguages().split(",")).contains(a.getLanguage())
                 && s.getStatus() == CallSessionStatus.DISPATCHING && !s.isDoNotCallFurther()
@@ -195,7 +200,9 @@ public class DispatchCoordinator {
     }
 
     static void hold(CallSession s, CallAttempt a, String reason, OffsetDateTime now) {
-        a.setStatus("DEFINITE_REJECTION".equals(reason) || "ELIGIBILITY_REVOKED".equals(reason)
+        a.setStatus("DEFINITE_REJECTION".equals(reason)
+                || "ELIGIBILITY_REVOKED".equals(reason)
+                || "PSTN_PILOT_MODE_BLOCKS_GENERAL_DISPATCH".equals(reason)
                 ? CallAttemptStatus.FAILED : CallAttemptStatus.TIMED_OUT);
         a.setFailureReason(reason);
         a.setEndedAt(now);

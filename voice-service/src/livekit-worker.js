@@ -45,6 +45,15 @@ import {
 } from './lib/sarvam-adapters.js';
 import { createSessionTelemetry } from './lib/telemetry.js';
 import {
+  awaitSipSessionReadiness,
+  classifySipDisconnectOrFailure,
+  createSingleGreetingGate,
+  detectParticipantTransport,
+  isSipCallAnswered,
+  SessionTransportKind,
+  TELEPHONY_OUTCOMES,
+} from './lib/sip-lifecycle.js';
+import {
   createSessionUsageTracker,
   INITIAL_CONTROLLED_TEST_LIMITS,
   openLiveBudgetGuard,
@@ -365,14 +374,33 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     }
   };
 
+  let initialCallerParticipant = null;
   try {
-    await jobCtx.waitForParticipant(ctx.providerCallId);
+    initialCallerParticipant = await jobCtx.waitForParticipant(ctx.providerCallId);
   } catch (err) {
     releasePreProviderReservation('PARTICIPANT_WAIT_TIMEOUT');
     ACTIVE_ROOM_ADMISSIONS.delete(roomName);
     jobCtx.shutdown?.('participant_wait_failed');
     throw err;
   }
+
+  const lookupCallerParticipant = () => {
+    if (jobCtx.room?.remoteParticipants instanceof Map) {
+      return jobCtx.room.remoteParticipants.get(ctx.providerCallId) || initialCallerParticipant;
+    }
+    return initialCallerParticipant;
+  };
+  const sessionTransportKind = detectParticipantTransport(
+    ctx,
+    jobCtx.room,
+    lookupCallerParticipant(),
+    { isHarness: Boolean(deps.createSession) },
+  );
+  const isSipSession = sessionTransportKind === SessionTransportKind.SIP_PSTN;
+  const greetingGate = createSingleGreetingGate();
+  let sipCallAnswered = !isSipSession || isSipCallAnswered(lookupCallerParticipant());
+  let hadPostAnswerCustomerSpeech = false;
+  let sipReadinessSummary = null;
 
   const { lang } = ctx;
   const voiceMod = deps.voice;
@@ -468,10 +496,14 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     };
   };
 
-  // Acoustic self-echo guard: ONLY active while agent TTS is actively playing (or within a short 120 ms reverb tail).
-  // Outside active TTS, returns `false` unconditionally so quiet customer speech is never discarded.
-  // During active TTS, suppresses weak speaker bleed (< 0.012 RMS) while permitting sustained (>= 2 frame) human barge-in.
+  // Acoustic self-echo & pre-answer SIP early-media guard:
+  // 1. On SIP/PSTN calls prior to `sip.callStatus === 'active'`, suppresses 100% of carrier ringback / caller-tunes.
+  // 2. Outside active TTS (after answer), returns `false` unconditionally so quiet customer speech is never discarded.
+  // 3. During active TTS, suppresses weak speaker bleed (< 0.012 RMS) while permitting sustained (>= 2 frame) human barge-in.
   const shouldSuppressAudioFrame = rms => {
+    if (isSipSession && !sipCallAnswered) {
+      return true;
+    }
     const agentAudibleOrTail = Boolean(activeSpeech && !activeSpeech.done) ||
       ((nowMs() - lastTtsEndedAtMs) <= echoTailMs);
     if (!agentAudibleOrTail) {
@@ -848,7 +880,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       setImmediate(async () => {
         try {
           await publishLabState('OUTCOME_ACKNOWLEDGED');
-          const spoken = outcome !== 'NO_ANSWER' && participantConnected
+          const spoken = !TELEPHONY_OUTCOMES.has(outcome) && participantConnected
             ? closing(result, dialogue.activeLanguage(), actionType)
             : '';
           if (spoken) {
@@ -887,15 +919,41 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   );
 
   if (typeof jobCtx.room?.on === 'function') {
+    if (isSipSession) {
+      jobCtx.room.on('participantAttributesChanged', (_changed, participant) => {
+        if (participant && participant.identity !== ctx.providerCallId) return;
+        if (isSipCallAnswered(participant || lookupCallerParticipant())) {
+          sipCallAnswered = true;
+        }
+      });
+    }
+
     jobCtx.room.on('participantDisconnected', participant => {
       if (!participant || participant.identity === ctx.providerCallId) {
         participantConnected = false;
-        terminationReason = 'CALLER_DISCONNECTED';
+        const callerObj = participant || lookupCallerParticipant();
+        const sipFailure = isSipSession
+          ? classifySipDisconnectOrFailure({
+            disconnectReason: callerObj?.disconnectReason,
+            attributes: callerObj?.attributes,
+            wasAnswered: sipCallAnswered,
+            hadCustomerSpeech: hadPostAnswerCustomerSpeech,
+          })
+          : null;
+        terminationReason = sipFailure ? sipFailure.failureCode : 'CALLER_DISCONNECTED';
         void (async () => {
           await interruptActiveSpeech(nowMs());
           const snap = dialogue.snapshot();
           if (snap.state !== 'CLOSING' && snap.state !== 'COMPLETED' && snap.state !== 'TERMINATED') {
-            await dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });
+            const disconnectOutcome = sipFailure ? sipFailure.outcome : 'UNCERTAIN';
+            await dialogue.propose(
+              disconnectOutcome,
+              {},
+              {
+                recognitionSource: 'SYSTEM',
+                ...(sipFailure?.failureCode ? { failureReason: sipFailure.failureCode } : {}),
+              },
+            );
           } else {
             dialogue.notifyDisconnected();
             await cleanupResources();
@@ -907,6 +965,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
               telemetry: dialogue.telemetryReport(),
               usage: usageTracker.snapshot(),
               phraseCache: phraseCache ? phraseCache.stats() : null,
+              transportKind: sessionTransportKind,
+              sipReadiness: sipReadinessSummary,
             });
           }
         })();
@@ -1043,6 +1103,10 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
 
   const origOnUserTurn = baseAgent.onUserTurnCompleted.bind(baseAgent);
   baseAgent.onUserTurnCompleted = async (chatCtx, message) => {
+    if (isSipSession && !sipCallAnswered) {
+      // Ignore carrier early-media / caller-tune transcripts prior to PSTN answer
+      return undefined;
+    }
     if (activeSpeech && activeSpeech.interruptible && !activeSpeech.done) {
       await interruptActiveSpeech(nowMs());
     }
@@ -1051,6 +1115,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       lastSpeechEndedAtMs = null;
     }
     if (message?.textContent && String(message.textContent).trim().length > 0) {
+      hadPostAnswerCustomerSpeech = true;
       markConversationEstablished('CUSTOMER_TURN_RECEIVED');
     }
     try {
@@ -1092,12 +1157,12 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'WATCHDOG' });
   }, sessionDeadlineMs);
 
-  // Synchronize greeting start with browser subscriber readiness on real WebRTC Voice Lab rooms!
-  // On multi-NIC Windows setups (e.g. VirtualBox 192.168.56.1 + Wi-Fi), Chrome `room.connect()`
-  // can take 4+ seconds after initial WebSocket signaling. Waiting for `CLIENT_AUDIO_READY`
-  // guarantees 0% of the greeting is spoken before `<audio>` is attached and playing.
+  // Transport-aware session readiness (Phase 4B.1 Section 5):
+  // - Browser Voice Lab (`BROWSER_VOICE_LAB`): waits for `CLIENT_AUDIO_READY` data-channel signal.
+  // - SIP/PSTN (`SIP_PSTN`): NEVER waits for `CLIENT_AUDIO_READY`; waits for `sip.callStatus === 'active'`
+  //   (suppressing ringing & early media), verifies inbound audio track readiness, and prevents duplicate greetings.
   const isRealWebRtcRoom = Boolean(jobCtx.room?.remoteParticipants instanceof Map);
-  if (isLabSession && !deps.createSession && isRealWebRtcRoom && participantConnected) {
+  if (sessionTransportKind === SessionTransportKind.BROWSER_VOICE_LAB && isRealWebRtcRoom && participantConnected) {
     const callerParticipant = jobCtx.room.remoteParticipants.get(ctx.providerCallId);
     const callerAlreadyPublishedMic = (callerParticipant?.trackPublications?.size ?? 0) > 0;
     const readyWaitMs = callerAlreadyPublishedMic
@@ -1107,10 +1172,57 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       clientAudioReadyPromise.then(() => new Promise(r => setTimeout(r, 25))),
       new Promise(r => setTimeout(r, readyWaitMs)),
     ]);
+  } else if (isSipSession) {
+    const sipRingTimeoutMs = Number(
+      deps.sipRingingTimeoutMs ?? ((Number(env.CALLING_SIP_RINGING_TIMEOUT_SEC ?? 25) + 3) * 1000),
+    );
+    const sipMediaTimeoutMs = Number(deps.sipMediaReadyTimeoutMs ?? env.CALLING_SIP_MEDIA_READY_TIMEOUT_MS ?? 2500);
+    const sipSettleMs = Number(deps.sipPostAnswerSettleMs ?? env.CALLING_SIP_POST_ANSWER_SETTLE_MS ?? 80);
+    sipReadinessSummary = await awaitSipSessionReadiness({
+      room: jobCtx.room,
+      ctx,
+      participant: lookupCallerParticipant(),
+      expectedTrunkId: ctx.sipTrunkId || null,
+      ringingTimeoutMs: sipRingTimeoutMs,
+      mediaReadyTimeoutMs: sipMediaTimeoutMs,
+      postAnswerSettleMs: sipSettleMs,
+      requireInboundAudioTrack: deps.requireSipInboundTrack !== false,
+      nowMs,
+    });
+    if (!sipReadinessSummary.ready) {
+      terminationReason = sipReadinessSummary.failureCode || 'SIP_READINESS_FAILED';
+      persistSessionForensics('SIP_READINESS_FAILED');
+      const snapNow = dialogue.snapshot();
+      if (snapNow.state !== 'CLOSING' && snapNow.state !== 'COMPLETED' && snapNow.state !== 'TERMINATED') {
+        await dialogue.propose(
+          sipReadinessSummary.outcome || 'CALL_FAILED',
+          {},
+          {
+            recognitionSource: 'SYSTEM',
+            ...(sipReadinessSummary.failureCode ? { failureReason: sipReadinessSummary.failureCode } : {}),
+          },
+        );
+      }
+      return {
+        dialogue,
+        agent: baseAgent,
+        session,
+        sttInstance,
+        llmInstance,
+        ttsInstance,
+        usageTracker,
+        interruptActiveSpeech,
+        transportKind: sessionTransportKind,
+        sipReadiness: sipReadinessSummary,
+        completion: completionPromise,
+      };
+    }
+    sipCallAnswered = true;
+    markConversationEstablished('SIP_CALL_ANSWERED_AND_MEDIA_READY');
   }
-  persistSessionForensics('GREETING_STARTING');
 
-  const greetingPlayed = await dialogue.ask(speak);
+  persistSessionForensics('GREETING_STARTING');
+  const greetingPlayed = participantConnected && greetingGate.claim() ? await dialogue.ask(speak) : false;
   if (!greetingPlayed && participantConnected) {
     terminationReason = lastProviderError ? 'GREETING_PROVIDER_ERROR' : 'GREETING_PLAYBACK_FAILED';
     persistSessionForensics('GREETING_FAILED');
@@ -1134,6 +1246,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     ttsInstance,
     usageTracker,
     interruptActiveSpeech,
+    transportKind: sessionTransportKind,
+    sipReadiness: sipReadinessSummary,
     completion: completionPromise,
   };
 }

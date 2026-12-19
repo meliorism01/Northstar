@@ -109,6 +109,11 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
   const evDistinct = evCheck.valid && env.CALLING_EVIDENCE_SECRET !== env.CALLING_WEBHOOK_SECRET;
   const vobizCheck = classifySecretValue(env.LIVEKIT_SIP_TRUNK_ID_VOBIZ, { minLength: 4 });
   const twilioCheck = classifySecretValue(env.LIVEKIT_SIP_TRUNK_ID_TWILIO, { minLength: 4 });
+  const callerIdCheck = classifySecretValue(env.CALLING_SIP_CALLER_ID, { minLength: 10 });
+  const provisionedCallerIdsCheck = classifySecretValue(env.CALLING_PROVISIONED_CALLER_IDS, { minLength: 10 });
+  const pilotAllowlistCheck = classifySecretValue(env.CALLING_PILOT_ALLOWLIST_E164, { minLength: 10 });
+  const telephonyEnabled = env.CALLING_TELEPHONY_ENABLED === 'true';
+  const pilotMode = env.CALLING_PSTN_PILOT_MODE === 'true';
 
   const variables = [
     {
@@ -166,13 +171,31 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
       name: 'LIVEKIT_SIP_TRUNK_ID_VOBIZ',
       category: 'TELEPHONY_CREDENTIALS',
       ...vobizCheck,
-      requirement: 'DISABLED_NOT_REQUIRED',
+      requirement: telephonyEnabled ? 'REQUIRED_FOR_INDIA_PSTN' : 'DISABLED_NOT_REQUIRED',
     },
     {
       name: 'LIVEKIT_SIP_TRUNK_ID_TWILIO',
       category: 'TELEPHONY_CREDENTIALS',
       ...twilioCheck,
-      requirement: 'DISABLED_NOT_REQUIRED',
+      requirement: 'OPTIONAL_INTERNATIONAL_SIP',
+    },
+    {
+      name: 'CALLING_SIP_CALLER_ID',
+      category: 'TELEPHONY_CREDENTIALS',
+      ...callerIdCheck,
+      requirement: telephonyEnabled ? 'REQUIRED_FOR_PSTN_CALLER_ID' : 'DISABLED_NOT_REQUIRED',
+    },
+    {
+      name: 'CALLING_PROVISIONED_CALLER_IDS',
+      category: 'TELEPHONY_CREDENTIALS',
+      ...provisionedCallerIdsCheck,
+      requirement: telephonyEnabled ? 'REQUIRED_ANTI_SPOOF_ALLOWLIST' : 'DISABLED_NOT_REQUIRED',
+    },
+    {
+      name: 'CALLING_PILOT_ALLOWLIST_E164',
+      category: 'TELEPHONY_CREDENTIALS',
+      ...pilotAllowlistCheck,
+      requirement: pilotMode ? 'REQUIRED_SINGLE_DEVELOPER_E164' : 'PILOT_DISABLED_NOT_REQUIRED',
     },
   ].map(v => Object.freeze(v));
 

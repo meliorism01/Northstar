@@ -815,3 +815,197 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     },
   };
 }
+
+/**
+ * Configurable Telephony Provider Rate Card (Phase 4B.1 Section 9).
+ *
+ * Honesty & provenance rules:
+ * - Sarvam `saaras:v4` (INR 0.49/min) and `bulbul:v4-flash` (INR 2.00/1k chars) are VERIFIED_PUBLISHED.
+ * - Vobiz, Twilio, monthly DID rental, LiveKit SIP, infrastructure, and tax rates are configurable and
+ *   explicitly tagged (`ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONTRACT` unless overridden via verified contract).
+ */
+export function createTelephonyRateCard(overrides = {}) {
+  const providerId = String(overrides.providerId || 'VOBIZ_INDIA').toUpperCase();
+  const sipRateExplicit = overrides.sipRatePerMinuteInr !== undefined;
+  const didExplicit = overrides.monthlyDidRentalInr !== undefined;
+  const pulseExplicit = overrides.billingPulseSeconds !== undefined;
+
+  return Object.freeze({
+    providerId,
+    currency: 'INR',
+    callSetupFeeInr: Math.max(0, Number(overrides.callSetupFeeInr ?? 0.0)),
+    // Vobiz public AI voice reference ~INR 0.42/min; conservative Indian SIP carrier estimate INR 0.65/min
+    sipRatePerMinuteInr: Math.max(0, Number(overrides.sipRatePerMinuteInr ?? (providerId === 'VOBIZ_INDIA' ? 0.42 : 0.65))),
+    sipRateProvenance: overrides.sipRateProvenance || (
+      sipRateExplicit ? 'CONFIGURED_CONTRACT_RATE' : 'ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONSOLE'
+    ),
+    billingPulseSeconds: Math.max(1, Math.round(Number(overrides.billingPulseSeconds ?? 1))),
+    billingPulseProvenance: pulseExplicit ? 'CONFIGURED_CONTRACT_PULSE' : 'ASSUMED_PER_SECOND_OR_VERIFY_PULSE',
+    ringingBillableOnPstn: Boolean(overrides.ringingBillableOnPstn ?? false),
+    monthlyDidRentalInr: Math.max(0, Number(overrides.monthlyDidRentalInr ?? 250.0)),
+    didRentalProvenance: didExplicit ? 'CONFIGURED_DID_RENTAL' : 'ASSUMED_INDIAN_DID_ESTIMATE',
+    expectedMonthlyCallsPerDid: Math.max(1, Math.round(Number(overrides.expectedMonthlyCallsPerDid ?? 3000))),
+    livekitSipPerMinuteInr: Math.max(0, Number(overrides.livekitSipPerMinuteInr ?? 0.0)), // 0.0 self-hosted; >0 LiveKit Cloud SIP
+    livekitProvenance: overrides.livekitSipPerMinuteInr > 0 ? 'ASSUMED_LIVEKIT_CLOUD_SIP_ESTIMATE' : 'SELF_HOSTED_INFRA_INCLUDED',
+    sttRatePerMinuteInr: Math.max(0, Number(overrides.sttRatePerMinuteInr ?? 0.49)),
+    sttProvenance: 'VERIFIED_SARVAM_PAYG_PUBLISHED',
+    ttsRatePer1kCharsInr: Math.max(0, Number(overrides.ttsRatePer1kCharsInr ?? 2.0)),
+    ttsProvenance: 'VERIFIED_SARVAM_BULBUL_V4_FLASH_PUBLISHED',
+    infraAllocationPerMinuteInr: Math.max(0, Number(overrides.infraAllocationPerMinuteInr ?? 0.08)),
+    taxRatePct: Math.max(0, Math.min(50, Number(overrides.taxRatePct ?? 18.0))), // Standard 18% Indian GST
+    unansweredAttemptRate: Math.max(0, Math.min(0.95, Number(overrides.unansweredAttemptRate ?? 0.22))),
+    connectedVerificationYield: Math.max(0.05, Math.min(1, Number(overrides.connectedVerificationYield ?? 0.72))),
+  });
+}
+
+/**
+ * Computes itemized telephony call accounting across setup, ringing, pulse-quantized connected duration,
+ * DID amortization, LiveKit SIP, Sarvam STT/TTS, infra, GST, failed-call overhead, and verified-order yield.
+ */
+export function computeTelephonyCallCostAccounting(callMetrics = {}, rateCardInput = {}) {
+  const card = rateCardInput?.sipRateProvenance ? rateCardInput : createTelephonyRateCard(rateCardInput);
+  const ringingSeconds = Math.max(0, Number(callMetrics.ringingSeconds ?? 12));
+  const connectedSeconds = Math.max(0, Number(callMetrics.connectedSeconds ?? 0));
+  const answered = connectedSeconds > 0 && callMetrics.answered !== false;
+  const sttAudioSeconds = Math.max(0, Number(callMetrics.sttAudioSeconds ?? (answered ? connectedSeconds * 0.86 : 0)));
+  const ttsBillableCharacters = Math.max(0, Math.round(Number(callMetrics.ttsBillableCharacters ?? (answered ? 134 : 0))));
+
+  const billedConnectedSeconds = answered
+    ? Math.ceil(connectedSeconds / card.billingPulseSeconds) * card.billingPulseSeconds
+    : 0;
+  const billedRingingSeconds = card.ringingBillableOnPstn ? ringingSeconds : 0;
+  const totalHoldMinutes = (ringingSeconds + connectedSeconds) / 60;
+
+  const setupInr = answered || callMetrics.chargeSetupOnUnanswered === true ? card.callSetupFeeInr : 0;
+  const sipTalkInr = ((billedConnectedSeconds + billedRingingSeconds) / 60) * card.sipRatePerMinuteInr;
+  const didAllocationInr = card.monthlyDidRentalInr / card.expectedMonthlyCallsPerDid;
+  const livekitInr = answered ? (connectedSeconds / 60) * card.livekitSipPerMinuteInr : 0;
+  const sttInr = (sttAudioSeconds / 60) * card.sttRatePerMinuteInr;
+  const ttsInr = (ttsBillableCharacters / 1000) * card.ttsRatePer1kCharsInr;
+  const infraInr = totalHoldMinutes * card.infraAllocationPerMinuteInr;
+
+  const subtotalExclTaxInr = setupInr + sipTalkInr + didAllocationInr + livekitInr + sttInr + ttsInr + infraInr;
+  const taxInr = subtotalExclTaxInr * (card.taxRatePct / 100);
+  const totalInclTaxInr = subtotalExclTaxInr + taxInr;
+
+  // Unanswered/failed attempt cost (0 connected seconds, ~18s ringing hold + DID share)
+  const failedHoldInfraInr = (18 / 60) * card.infraAllocationPerMinuteInr;
+  const failedAttemptExclTaxInr = didAllocationInr + failedHoldInfraInr;
+  const failedAttemptInclTaxInr = failedAttemptExclTaxInr * (1 + card.taxRatePct / 100);
+
+  const connectedSuccessProb = (1 - card.unansweredAttemptRate) * card.connectedVerificationYield;
+  const blendedAttemptExclTaxInr = answered
+    ? ((1 - card.unansweredAttemptRate) * subtotalExclTaxInr) + (card.unansweredAttemptRate * failedAttemptExclTaxInr)
+    : failedAttemptExclTaxInr;
+  const costPerSuccessfulVerificationExclTaxInr = answered
+    ? blendedAttemptExclTaxInr / Math.max(0.05, connectedSuccessProb)
+    : null;
+  const costPerSuccessfulVerificationInclTaxInr = costPerSuccessfulVerificationExclTaxInr !== null
+    ? costPerSuccessfulVerificationExclTaxInr * (1 + card.taxRatePct / 100)
+    : null;
+
+  const round6 = n => Number(n.toFixed(6));
+
+  return Object.freeze({
+    providerId: card.providerId,
+    answered,
+    durations: Object.freeze({
+      ringingSeconds,
+      connectedSeconds,
+      billedConnectedSeconds,
+      billingPulseSeconds: card.billingPulseSeconds,
+      sttAudioSeconds: round6(sttAudioSeconds),
+      ttsBillableCharacters,
+    }),
+    provenance: Object.freeze({
+      sipRate: card.sipRateProvenance,
+      billingPulse: card.billingPulseProvenance,
+      didRental: card.didRentalProvenance,
+      livekit: card.livekitProvenance,
+      stt: card.sttProvenance,
+      tts: card.ttsProvenance,
+    }),
+    breakdownExclTaxInr: Object.freeze({
+      setupInr: round6(setupInr),
+      sipTalkInr: round6(sipTalkInr),
+      didAllocationInr: round6(didAllocationInr),
+      livekitInr: round6(livekitInr),
+      sttInr: round6(sttInr),
+      ttsInr: round6(ttsInr),
+      infraInr: round6(infraInr),
+    }),
+    subtotalExclTaxInr: round6(subtotalExclTaxInr),
+    taxRatePct: card.taxRatePct,
+    taxInr: round6(taxInr),
+    totalInclTaxInr: round6(totalInclTaxInr),
+    failedCallEstimate: Object.freeze({
+      exclTaxInr: round6(failedAttemptExclTaxInr),
+      inclTaxInr: round6(failedAttemptInclTaxInr),
+    }),
+    costPerSuccessfulVerificationInr: costPerSuccessfulVerificationExclTaxInr !== null
+      ? Object.freeze({
+        exclTaxInr: round6(costPerSuccessfulVerificationExclTaxInr),
+        inclTaxInr: round6(costPerSuccessfulVerificationInclTaxInr),
+      })
+      : null,
+  });
+}
+
+/**
+ * Generates expected cost scenarios for a single Controlled Developer PSTN Pilot Call
+ * (comparing Vobiz 1s-pulse vs Vobiz 60s-pulse vs LiveKit Cloud India + Vobiz, plus unanswered/90s ceiling).
+ */
+export function computePilotTelephonyCostScenarios() {
+  const vobizPerSec = createTelephonyRateCard({
+    providerId: 'VOBIZ_INDIA',
+    sipRatePerMinuteInr: 0.42,
+    sipRateProvenance: 'ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONSOLE',
+    billingPulseSeconds: 1,
+    monthlyDidRentalInr: 250,
+    expectedMonthlyCallsPerDid: 3000,
+    livekitSipPerMinuteInr: 0.0,
+  });
+  const vobizPulse60 = createTelephonyRateCard({
+    providerId: 'VOBIZ_INDIA',
+    sipRatePerMinuteInr: 0.42,
+    sipRateProvenance: 'ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONSOLE',
+    billingPulseSeconds: 60,
+    monthlyDidRentalInr: 250,
+    expectedMonthlyCallsPerDid: 3000,
+    livekitSipPerMinuteInr: 0.0,
+  });
+  const lkCloudIndiaPlusVobiz = createTelephonyRateCard({
+    providerId: 'VOBIZ_INDIA_WITH_LIVEKIT_CLOUD_SIP',
+    sipRatePerMinuteInr: 0.42,
+    sipRateProvenance: 'ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONSOLE',
+    billingPulseSeconds: 1,
+    monthlyDidRentalInr: 250,
+    expectedMonthlyCallsPerDid: 3000,
+    // Assumed LiveKit Cloud SIP + WebRTC participant metered estimate (~$0.01/min = ~INR 0.87/min)
+    livekitSipPerMinuteInr: 0.87,
+    infraAllocationPerMinuteInr: 0.02,
+  });
+
+  return Object.freeze({
+    unansweredOrBusy20sRing: computeTelephonyCallCostAccounting(
+      { ringingSeconds: 20, connectedSeconds: 0, answered: false },
+      vobizPerSec,
+    ),
+    routine35sPilotVobizSelfHosted1sPulse: computeTelephonyCallCostAccounting(
+      { ringingSeconds: 10, connectedSeconds: 35, ttsBillableCharacters: 260 },
+      vobizPerSec,
+    ),
+    routine35sPilotVobizSelfHosted60sPulse: computeTelephonyCallCostAccounting(
+      { ringingSeconds: 10, connectedSeconds: 35, ttsBillableCharacters: 260 },
+      vobizPulse60,
+    ),
+    routine35sPilotLiveKitCloudIndiaVobiz: computeTelephonyCallCostAccounting(
+      { ringingSeconds: 10, connectedSeconds: 35, ttsBillableCharacters: 260 },
+      lkCloudIndiaPlusVobiz,
+    ),
+    worstCase90sPilotCapLiveKitCloudVobiz: computeTelephonyCallCostAccounting(
+      { ringingSeconds: 20, connectedSeconds: 90, sttAudioSeconds: 75, ttsBillableCharacters: 900 },
+      lkCloudIndiaPlusVobiz,
+    ),
+  });
+}

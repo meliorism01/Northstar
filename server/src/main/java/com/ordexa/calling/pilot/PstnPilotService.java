@@ -1,0 +1,496 @@
+package com.ordexa.calling.pilot;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ordexa.calling.config.CallingProperties;
+import com.ordexa.calling.dto.OutcomeDecision;
+import com.ordexa.calling.dto.OutcomeProposal;
+import com.ordexa.calling.entity.CallingConfiguration;
+import com.ordexa.calling.entity.CustomerCallingPreference;
+import com.ordexa.calling.integration.WebhookSignatureVerifier;
+import com.ordexa.calling.pilot.PstnPilotDtos.PilotOutcomeEvaluationRequest;
+import com.ordexa.calling.pilot.PstnPilotDtos.PilotReadinessDto;
+import com.ordexa.calling.pilot.PstnPilotDtos.PilotSessionDto;
+import com.ordexa.calling.pilot.PstnPilotDtos.StartPilotCallRequest;
+import com.ordexa.calling.pilot.PstnPilotDtos.SyntheticPilotOrderFixture;
+import com.ordexa.calling.repository.CallBusinessActionRepository;
+import com.ordexa.calling.repository.CallingConfigurationRepository;
+import com.ordexa.calling.repository.CustomerCallingPreferenceRepository;
+import com.ordexa.calling.service.CallingDndPolicy;
+import com.ordexa.calling.service.CallingIntentPolicy;
+import com.ordexa.common.exception.ErrorCode;
+import com.ordexa.common.exception.OrdexaException;
+import com.ordexa.customer.entity.Customer;
+import com.ordexa.customer.repository.CustomerRepository;
+import com.ordexa.tenant.context.TenantContextHolder;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+/**
+ * Isolated Developer-Only Controlled PSTN Pilot Coordinator (Phase 4B.1 Section 8).
+ *
+ * Enforces:
+ * - Disabled by default (`ordexa.calling.pstn-pilot.enabled=true` required) and blocked in `prod`/`production`.
+ * - Single explicit Indian mobile allowlist (`ordexa.calling.pstn-pilot.allowlist-e164`).
+ * - General merchant queue dispatch blocked in `DispatchCoordinator` whenever pilot mode is enabled.
+ * - One synthetic order (`PILOT-ORD-472951`), zero canonical `orders` / `customers` / `call_sessions` mutations.
+ * - One concurrent call, one authorized attempt, zero automatic redials, bounded `<= 90s` duration,
+ *   budget reservation ceiling, workspace quiet-hours DND check, customer opt-out check, and emergency shutdown.
+ */
+@Service
+@ConditionalOnProperty(prefix = "ordexa.calling.pstn-pilot", name = "enabled", havingValue = "true")
+public class PstnPilotService {
+
+    static final SyntheticPilotOrderFixture SYNTHETIC_PILOT_ORDER = new SyntheticPilotOrderFixture(
+            "PILOT-ORD-472951",
+            "Rohan Verma",
+            "Kaveri Crafts",
+            "Handwoven Cotton Kurta Set",
+            "1499.00",
+            "INR",
+            "COD",
+            "ISOLATED_SYNTHETIC_PILOT_ZERO_CANONICAL_DB_MUTATIONS");
+
+    private final CallingProperties callingProperties;
+    private final CallingConfigurationRepository configRepository;
+    private final CustomerRepository customerRepository;
+    private final CustomerCallingPreferenceRepository preferenceRepository;
+    private final CallBusinessActionRepository businessActionRepository;
+    private final CallingIntentPolicy intentPolicy;
+    private final WebhookSignatureVerifier signatureVerifier;
+    private final ObjectMapper objectMapper;
+    private final Environment environment;
+    private final Clock clock;
+    private final HttpClient httpClient;
+
+    private final String rawAllowlist;
+    private final int configuredMaxDurationSec;
+    private final BigDecimal budgetLimitInr;
+    private final BigDecimal defaultReservationInr;
+    private final boolean forwardToGateway;
+
+    private final Object pilotLock = new Object();
+    private boolean emergencyShutdown = false;
+    private String emergencyShutdownReason = null;
+    private int consumedAttempts = 0;
+    private BigDecimal committedSpendInr = BigDecimal.ZERO;
+    private PilotSessionRecord currentSession = null;
+
+    static final class PilotSessionRecord {
+        final UUID merchantId;
+        final UUID sessionId;
+        final UUID callAttemptId;
+        final String roomName;
+        final String providerCallId;
+        final String destinationE164;
+        final String language;
+        final int maxDurationSeconds;
+        final BigDecimal reservedInr;
+        final OffsetDateTime createdAt;
+        String status;
+        OutcomeDecision finalDecision;
+
+        PilotSessionRecord(
+                UUID merchantId,
+                UUID sessionId,
+                UUID callAttemptId,
+                String roomName,
+                String providerCallId,
+                String destinationE164,
+                String language,
+                int maxDurationSeconds,
+                BigDecimal reservedInr,
+                OffsetDateTime createdAt) {
+            this.merchantId = merchantId;
+            this.sessionId = sessionId;
+            this.callAttemptId = callAttemptId;
+            this.roomName = roomName;
+            this.providerCallId = providerCallId;
+            this.destinationE164 = destinationE164;
+            this.language = language;
+            this.maxDurationSeconds = maxDurationSeconds;
+            this.reservedInr = reservedInr;
+            this.createdAt = createdAt;
+            this.status = "ADMITTED";
+        }
+    }
+
+    public PstnPilotService(
+            CallingProperties callingProperties,
+            CallingConfigurationRepository configRepository,
+            CustomerRepository customerRepository,
+            CustomerCallingPreferenceRepository preferenceRepository,
+            CallBusinessActionRepository businessActionRepository,
+            CallingIntentPolicy intentPolicy,
+            WebhookSignatureVerifier signatureVerifier,
+            ObjectMapper objectMapper,
+            Environment environment,
+            Clock clock,
+            @Value("${ordexa.calling.pstn-pilot.allowlist-e164:}") String rawAllowlist,
+            @Value("${ordexa.calling.pstn-pilot.max-duration-seconds:90}") int configuredMaxDurationSec,
+            @Value("${ordexa.calling.pstn-pilot.budget-limit-inr:0.00}") BigDecimal budgetLimitInr,
+            @Value("${ordexa.calling.pstn-pilot.default-reservation-inr:4.00}") BigDecimal defaultReservationInr,
+            @Value("${ordexa.calling.pstn-pilot.forward-to-gateway:false}") boolean forwardToGateway) {
+        this.callingProperties = callingProperties;
+        this.configRepository = configRepository;
+        this.customerRepository = customerRepository;
+        this.preferenceRepository = preferenceRepository;
+        this.businessActionRepository = businessActionRepository;
+        this.intentPolicy = intentPolicy;
+        this.signatureVerifier = signatureVerifier;
+        this.objectMapper = objectMapper;
+        this.environment = environment;
+        this.clock = clock;
+        this.rawAllowlist = rawAllowlist == null ? "" : rawAllowlist.trim();
+        this.configuredMaxDurationSec = Math.max(15, Math.min(90, configuredMaxDurationSec));
+        this.budgetLimitInr = budgetLimitInr != null ? budgetLimitInr : BigDecimal.ZERO;
+        this.defaultReservationInr = defaultReservationInr != null ? defaultReservationInr : new BigDecimal("4.00");
+        this.forwardToGateway = forwardToGateway;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(4))
+                .build();
+    }
+
+    private void assertNonProductionProfile() {
+        for (String profile : environment.getActiveProfiles()) {
+            String lower = profile.toLowerCase(Locale.ROOT);
+            if ("prod".equals(lower) || "production".equals(lower)) {
+                throw new OrdexaException(
+                        "Controlled PSTN Pilot mode is strictly prohibited in production profiles",
+                        ErrorCode.ACCESS_DENIED,
+                        HttpStatus.FORBIDDEN);
+            }
+        }
+    }
+
+    private List<String> rawAllowlistTokens() {
+        if (rawAllowlist.isBlank()) return List.of();
+        return Arrays.stream(rawAllowlist.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private String resolveSingleAllowlistedIndianMobile() {
+        List<String> tokens = rawAllowlistTokens();
+        if (tokens.size() != 1) return null;
+        String normalized = CallingDndPolicy.normalizeToE164(tokens.get(0));
+        if (normalized == null || !normalized.matches("^\\+91[6-9]\\d{9}$")) {
+            return null;
+        }
+        return normalized;
+    }
+
+    public PilotReadinessDto getReadiness() {
+        assertNonProductionProfile();
+        TenantContextHolder.requireActiveWorkspace();
+        List<String> tokens = rawAllowlistTokens();
+        String singleValid = resolveSingleAllowlistedIndianMobile();
+        Map<String, Object> gwReadiness = fetchGatewayPilotReadinessBestEffort();
+        synchronized (pilotLock) {
+            return new PilotReadinessDto(
+                    true,
+                    true,
+                    emergencyShutdown,
+                    emergencyShutdownReason,
+                    singleValid != null,
+                    tokens.size(),
+                    singleValid != null ? CallingDndPolicy.maskPhone(singleValid) : null,
+                    1,
+                    1,
+                    consumedAttempts,
+                    configuredMaxDurationSec,
+                    0,
+                    budgetLimitInr,
+                    defaultReservationInr,
+                    committedSpendInr,
+                    SYNTHETIC_PILOT_ORDER,
+                    currentSession != null ? toDto(currentSession) : null,
+                    gwReadiness);
+        }
+    }
+
+    public PilotSessionDto admitPilotCall(StartPilotCallRequest request) {
+        assertNonProductionProfile();
+        UUID merchantId = TenantContextHolder.requireActiveWorkspace().merchantId();
+
+        if (!Boolean.TRUE.equals(request.confirmConsentingDeveloperDestination())) {
+            throw new OrdexaException(
+                    "Explicit confirmation of consenting developer-owned destination is required",
+                    ErrorCode.VALIDATION_ERROR,
+                    HttpStatus.BAD_REQUEST);
+        }
+
+        String allowlisted = resolveSingleAllowlistedIndianMobile();
+        if (allowlisted == null) {
+            throw new OrdexaException(
+                    "Pilot allowlist must contain exactly one valid Indian E.164 mobile number (+91[6-9]XXXXXXXXX)",
+                    ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                    HttpStatus.FORBIDDEN);
+        }
+
+        String normalizedDest = CallingDndPolicy.normalizeToE164(request.destinationPhone());
+        if (normalizedDest == null || !normalizedDest.equals(allowlisted)) {
+            throw new OrdexaException(
+                    "Destination phone number is not in the explicit developer PSTN pilot allowlist",
+                    ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                    HttpStatus.FORBIDDEN);
+        }
+
+        String lang = (request.language() == null || request.language().isBlank())
+                ? "hi-IN"
+                : request.language().trim();
+        if (!List.of("en-IN", "hi-IN").contains(lang)) {
+            throw new OrdexaException("Unsupported pilot language: " + lang, ErrorCode.VALIDATION_ERROR, HttpStatus.BAD_REQUEST);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        CallingConfiguration cfg = configRepository.findByMerchantId(merchantId).orElse(null);
+        if (cfg != null) {
+            var zone = CallingDndPolicy.resolveZoneOrDefault(cfg.getMerchantTimezone());
+            if (CallingDndPolicy.isInDndWindow(
+                    now, zone, cfg.getDndStartHourIst(), cfg.getDndEndHourIst(), cfg.getDndResumeMinuteIst())) {
+                throw new OrdexaException(
+                        "Cannot initiate PSTN pilot call during active merchant quiet-hours / DND window",
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        HttpStatus.UNPROCESSABLE_ENTITY);
+            }
+        }
+
+        // Honor existing workspace opt-out / provisional opt-out even in developer pilot mode
+        for (Customer c : customerRepository.findByMerchantIdOrderByCreatedAtDesc(merchantId)) {
+            if (normalizedDest.equals(CallingDndPolicy.normalizeToE164(c.getPhoneNumber()))) {
+                boolean permOptOut = preferenceRepository.findByMerchantIdAndCustomerId(merchantId, c.getId())
+                        .map(CustomerCallingPreference::isOptedOut).orElse(false);
+                boolean provOptOut = businessActionRepository
+                        .existsByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(merchantId, c.getId());
+                if (permOptOut || provOptOut) {
+                    throw new OrdexaException(
+                            "Destination phone has an active voice opt-out in this workspace",
+                            ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                            HttpStatus.UNPROCESSABLE_ENTITY);
+                }
+            }
+        }
+
+        int boundedDuration = request.maxDurationSeconds() != null
+                ? Math.min(configuredMaxDurationSec, request.maxDurationSeconds())
+                : configuredMaxDurationSec;
+        BigDecimal reservation = request.reservationInr() != null ? request.reservationInr() : defaultReservationInr;
+
+        synchronized (pilotLock) {
+            if (emergencyShutdown) {
+                throw new OrdexaException(
+                        "PSTN pilot emergency shutdown is active: " + emergencyShutdownReason,
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        HttpStatus.LOCKED);
+            }
+            if (currentSession != null && "ADMITTED".equals(currentSession.status)) {
+                throw new OrdexaException(
+                        "One controlled PSTN pilot call is already active (max concurrent = 1)",
+                        ErrorCode.CONCURRENT_MODIFICATION,
+                        HttpStatus.CONFLICT);
+            }
+            if (consumedAttempts >= 1) {
+                throw new OrdexaException(
+                        "Single authorized PSTN pilot attempt (1/1) has already been used; automatic redials are disabled",
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        HttpStatus.FORBIDDEN);
+            }
+            if (budgetLimitInr.compareTo(BigDecimal.ZERO) <= 0
+                    || committedSpendInr.add(reservation).compareTo(budgetLimitInr) > 0) {
+                throw new OrdexaException(
+                        "PSTN pilot budget limit (" + budgetLimitInr + " INR) is zero or insufficient for reservation",
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        HttpStatus.FORBIDDEN);
+            }
+
+            UUID sessionId = UUID.randomUUID();
+            UUID attemptId = UUID.randomUUID();
+            String account = callingProperties.providerAccount() != null && !callingProperties.providerAccount().isBlank()
+                    ? callingProperties.providerAccount().trim()
+                    : "default";
+            String roomName = "northstar-pilot-" + account + "-" + attemptId;
+            String providerCallId = "voice-" + account + "-" + attemptId;
+
+            if (forwardToGateway) {
+                forwardPilotOriginateToGateway(merchantId, sessionId, attemptId, normalizedDest, lang);
+            }
+
+            consumedAttempts++;
+            currentSession = new PilotSessionRecord(
+                    merchantId, sessionId, attemptId, roomName, providerCallId,
+                    normalizedDest, lang, boundedDuration, reservation, now);
+            return toDto(currentSession);
+        }
+    }
+
+    public PilotSessionDto evaluatePilotOutcome(UUID sessionId, PilotOutcomeEvaluationRequest request) {
+        assertNonProductionProfile();
+        UUID merchantId = TenantContextHolder.requireActiveWorkspace().merchantId();
+
+        synchronized (pilotLock) {
+            if (currentSession == null || !currentSession.sessionId.equals(sessionId)
+                    || !currentSession.merchantId.equals(merchantId)) {
+                throw new OrdexaException("Pilot session not found", ErrorCode.RESOURCE_NOT_FOUND, HttpStatus.NOT_FOUND);
+            }
+            if (!"ADMITTED".equals(currentSession.status)) {
+                throw new OrdexaException(
+                        "Pilot session is already closed (" + currentSession.status + "); redials and duplicate outcomes are blocked",
+                        ErrorCode.CONCURRENT_MODIFICATION,
+                        HttpStatus.CONFLICT);
+            }
+
+            OffsetDateTime now = OffsetDateTime.now(clock);
+            OutcomeProposal proposal = new OutcomeProposal(
+                    "pilot-evt-" + UUID.randomUUID(),
+                    "CALL_COMPLETED",
+                    currentSession.sessionId,
+                    currentSession.callAttemptId,
+                    currentSession.providerCallId,
+                    currentSession.roomName,
+                    request.outcome(),
+                    18,
+                    null,
+                    null,
+                    null,
+                    Boolean.TRUE.equals(request.customerOptOut()),
+                    request.failureReason(),
+                    request.transcriptTurns() != null ? request.transcriptTurns() : List.of(),
+                    2,
+                    merchantId,
+                    UUID.nameUUIDFromBytes(SYNTHETIC_PILOT_ORDER.syntheticOrderRef().getBytes()),
+                    "VOICE_SERVICE",
+                    "default",
+                    "LIVE",
+                    now,
+                    request.callbackPreference(),
+                    null);
+
+            OutcomeDecision decision = intentPolicy.evaluate(
+                    proposal,
+                    SYNTHETIC_PILOT_ORDER.customerName(),
+                    SYNTHETIC_PILOT_ORDER.syntheticOrderRef(),
+                    currentSession.language,
+                    currentSession.createdAt,
+                    true);
+
+            currentSession.finalDecision = decision;
+            currentSession.status = "COMPLETED_NO_REDIAL";
+            committedSpendInr = committedSpendInr.add(new BigDecimal("0.95"));
+            return toDto(currentSession);
+        }
+    }
+
+    public PilotReadinessDto triggerEmergencyShutdown(String reason) {
+        assertNonProductionProfile();
+        TenantContextHolder.requireActiveWorkspace();
+        synchronized (pilotLock) {
+            emergencyShutdown = true;
+            emergencyShutdownReason = (reason == null || reason.isBlank())
+                    ? "Triggered by workspace administrator"
+                    : reason.trim();
+            if (currentSession != null && "ADMITTED".equals(currentSession.status)) {
+                currentSession.status = "ABORTED_EMERGENCY_SHUTDOWN";
+            }
+        }
+        return getReadiness();
+    }
+
+    private PilotSessionDto toDto(PilotSessionRecord r) {
+        return new PilotSessionDto(
+                r.sessionId,
+                r.callAttemptId,
+                r.roomName,
+                r.providerCallId,
+                SYNTHETIC_PILOT_ORDER.syntheticOrderRef(),
+                CallingDndPolicy.maskPhone(r.destinationE164),
+                r.language,
+                r.status,
+                r.maxDurationSeconds,
+                0,
+                r.reservedInr,
+                r.createdAt,
+                r.finalDecision);
+    }
+
+    private void forwardPilotOriginateToGateway(
+            UUID merchantId, UUID sessionId, UUID attemptId, String destinationE164, String lang) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("merchantId", merchantId.toString());
+            body.put("orderId", UUID.nameUUIDFromBytes(SYNTHETIC_PILOT_ORDER.syntheticOrderRef().getBytes()).toString());
+            body.put("callSessionId", sessionId.toString());
+            body.put("callAttemptId", attemptId.toString());
+            body.put("syntheticOrderRef", SYNTHETIC_PILOT_ORDER.syntheticOrderRef());
+            body.put("phone", destinationE164);
+            body.put("lang", lang);
+            String raw = objectMapper.writeValueAsString(body);
+            String path = "/v1/dev/pstn-pilot/originate";
+            long ts = Instant.now(clock).getEpochSecond();
+            String sig = signatureVerifier.computeSignature(ts, "POST:" + path + ":" + raw);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(callingProperties.voiceServiceUrl().replaceAll("/+$", "") + path))
+                    .timeout(Duration.ofSeconds(8))
+                    .header("Content-Type", "application/json")
+                    .header("X-Northstar-Timestamp", Long.toString(ts))
+                    .header("X-Northstar-Signature", sig)
+                    .POST(HttpRequest.BodyPublishers.ofString(raw))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 400) {
+                throw new OrdexaException(
+                        "Voice gateway rejected pilot origination (HTTP " + resp.statusCode() + ")",
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        HttpStatus.BAD_GATEWAY);
+            }
+        } catch (OrdexaException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new OrdexaException(
+                    "Voice gateway unreachable during pilot origination",
+                    ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                    HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    private Map<String, Object> fetchGatewayPilotReadinessBestEffort() {
+        try {
+            String path = "/v1/dev/pstn-pilot/readiness";
+            long ts = Instant.now(clock).getEpochSecond();
+            String sig = signatureVerifier.computeSignature(ts, "GET:" + path + ":");
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(callingProperties.voiceServiceUrl().replaceAll("/+$", "") + path))
+                    .timeout(Duration.ofSeconds(2))
+                    .header("X-Northstar-Timestamp", Long.toString(ts))
+                    .header("X-Northstar-Signature", sig)
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 200) {
+                return objectMapper.readValue(resp.body(), new TypeReference<>() {});
+            }
+            return Map.of("gatewayPilotEnabled", false, "httpStatus", resp.statusCode());
+        } catch (Exception ex) {
+            return Map.of("gatewayPilotEnabled", false, "reason", "UNREACHABLE_OR_DISABLED");
+        }
+    }
+}

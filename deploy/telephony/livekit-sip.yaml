@@ -1,0 +1,11 @@
+# LiveKit SIP Bridge configuration (G.711 PCMU/PCMA 8 kHz <-> WebRTC Opus)
+api_key: REPLACE_WITH_PROD_LIVEKIT_API_KEY
+api_secret: REPLACE_WITH_PROD_LIVEKIT_API_SECRET_MIN_32_CHARS
+ws_url: ws://127.0.0.1:7880
+redis:
+  address: 127.0.0.1:6379
+sip_port: 5060
+rtp_port: 10000-20000
+use_external_ip: true
+logging:
+  level: info

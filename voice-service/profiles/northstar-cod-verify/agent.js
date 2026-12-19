@@ -165,9 +165,14 @@ function mapOutcomeToActionType(outcome, args = {}) {
 }
 
 const ALLOWED_LAB_RUNTIME_MODES = new Set(['LOCAL_WEBRTC_FAKE_PROVIDERS', 'LIVE_PROVIDER_WEBRTC']);
+const ALLOWED_TRANSPORTS = new Set(['SIP_PSTN', 'BROWSER_VOICE_LAB', 'DIRECT_WEBRTC']);
+const TELEPHONY_DIRECT_OUTCOMES = new Set(['NO_ANSWER', 'BUSY', 'CALL_FAILED', 'INVALID_NUMBER']);
 
 export function dispatchMetadata(body, roomName, providerCallId, secret) {
-  const { callSessionId, callAttemptId, orderId, merchantId, lang, providerAccount, labSession, labRuntimeMode } = body;
+  const {
+    callSessionId, callAttemptId, orderId, merchantId, lang,
+    providerAccount, labSession, labRuntimeMode, transport, sipTrunkId,
+  } = body;
   const acct = typeof providerAccount === 'string' && /^[a-z0-9][a-z0-9_-]{1,31}$/.test(providerAccount.trim())
     ? providerAccount.trim()
     : undefined;
@@ -175,11 +180,19 @@ export function dispatchMetadata(body, roomName, providerCallId, secret) {
   const validLabMode = isLab && typeof labRuntimeMode === 'string' && ALLOWED_LAB_RUNTIME_MODES.has(labRuntimeMode)
     ? labRuntimeMode
     : undefined;
+  const validTransport = !isLab && typeof transport === 'string' && ALLOWED_TRANSPORTS.has(transport)
+    ? transport
+    : undefined;
+  const validTrunkId = !isLab && typeof sipTrunkId === 'string' && /^(?:ST_[A-Za-z0-9]{4,64}|trunk[_-][A-Za-z0-9_-]{4,64})$/.test(sipTrunkId)
+    ? sipTrunkId
+    : undefined;
   const context = JSON.stringify({
     callSessionId, callAttemptId, orderId, merchantId, lang, providerCallId, roomName,
     ...(acct ? { providerAccount: acct } : {}),
     ...(isLab ? { labSession: true } : {}),
     ...(validLabMode ? { labRuntimeMode: validLabMode } : {}),
+    ...(validTransport ? { transport: validTransport } : {}),
+    ...(validTrunkId ? { sipTrunkId: validTrunkId } : {}),
   });
   const ts = Math.floor(Date.now() / 1000);
   return JSON.stringify({ context, ts, signature: signPayload(secret, ts, 'dispatch:' + context) });
@@ -199,8 +212,13 @@ export function readDispatch(metadata, room, secret, expectedAccount = process.e
     (ctx.labSession === true && typeof room === 'string' && room.startsWith('voice-lab-'));
   const validLabRuntimeMode = ctx.labRuntimeMode === undefined ||
     (ctx.labSession === true && typeof ctx.labRuntimeMode === 'string' && ALLOWED_LAB_RUNTIME_MODES.has(ctx.labRuntimeMode));
+  const validTransport = ctx.transport === undefined ||
+    (!ctx.labSession && typeof ctx.transport === 'string' && ALLOWED_TRANSPORTS.has(ctx.transport));
+  const validTrunk = ctx.sipTrunkId === undefined ||
+    (!ctx.labSession && typeof ctx.sipTrunkId === 'string' && /^(?:ST_[A-Za-z0-9]{4,64}|trunk[_-][A-Za-z0-9_-]{4,64})$/.test(ctx.sipTrunkId));
   if (!room || ctx.roomName !== room || !ctx.providerCallId || !ctx.callSessionId || !ctx.callAttemptId ||
       !ctx.orderId || !ctx.merchantId || !Object.hasOwn(PROMPTS, ctx.lang) || !validCtxAcct || !validLabFlag || !validLabRuntimeMode ||
+      !validTransport || !validTrunk ||
       (expectedAcct !== undefined && ctx.providerAccount !== expectedAcct)) {
     throw new Error('Invalid call binding');
   }
@@ -498,7 +516,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
 
   async function propose(outcome, args = {}, meta = {}) {
     if (isTerminalState(sessionCtx.state) || sessionCtx.state === ConversationState.CLOSING ||
-        (!Object.values(TOOLS).some(([value]) => value === outcome) && outcome !== 'NO_ANSWER')) {
+        (!Object.values(TOOLS).some(([value]) => value === outcome) && !TELEPHONY_DIRECT_OUTCOMES.has(outcome))) {
       return 'REJECTED';
     }
     if (!args || typeof args !== 'object' || Array.isArray(args) ||
@@ -524,7 +542,10 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     const recognitionSource = ['FAST_PATH', 'LLM_TOOL', 'WATCHDOG', 'SYSTEM'].includes(meta.recognitionSource)
       ? meta.recognitionSource
       : 'LLM_TOOL';
-    const actionType = outcome === 'NO_ANSWER' ? null : mapOutcomeToActionType(outcome, args);
+    const actionType = TELEPHONY_DIRECT_OUTCOMES.has(outcome) ? null : mapOutcomeToActionType(outcome, args);
+    const sanitizedFailureReason = typeof meta.failureReason === 'string' && meta.failureReason.trim()
+      ? meta.failureReason.trim().slice(0, 200)
+      : undefined;
     const actionProposal = actionType ? Object.freeze({
       actionType,
       sourceState,
@@ -554,6 +575,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       occurredAt: new Date().toISOString(),
       durationSeconds: Math.max(0, Math.round((Date.now() - startWallMs) / 1000)),
       outcome,
+      ...(sanitizedFailureReason ? { failureReason: sanitizedFailureReason } : {}),
       ...args,
       ...(actionProposal ? { actionProposal } : {}),
       transcriptTurns: frozenTurns,
