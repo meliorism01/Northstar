@@ -1,5 +1,6 @@
 package com.ordexa.calling.dto;
 
+import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionDto;
 import com.ordexa.calling.entity.CallAttemptStatus;
 import com.ordexa.calling.entity.CallOutcome;
 import com.ordexa.calling.entity.CallSessionStatus;
@@ -105,6 +106,7 @@ public final class CallingDtos {
 
     public record CallSessionDetailDto(
             CallQueueItemDto session,
+            long currentOrderVersion,
             String shippingAddress,
             List<OrderLineBriefDto> orderItems,
             String aiSummary,
@@ -114,8 +116,25 @@ public final class CallingDtos {
             RtoRiskAssessmentDto rtoAssessment,
             List<CallAttemptDto> attempts,
             List<CallTranscriptTurnDto> transcript,
-            List<CallEventDto> timeline
-    ) {}
+            List<CallEventDto> timeline,
+            List<CallBusinessActionDto> businessActions
+    ) {
+        public CallSessionDetailDto(
+                CallQueueItemDto session,
+                String shippingAddress,
+                List<OrderLineBriefDto> orderItems,
+                String aiSummary,
+                String customerIntent,
+                String lastError,
+                boolean customerOptedOut,
+                RtoRiskAssessmentDto rtoAssessment,
+                List<CallAttemptDto> attempts,
+                List<CallTranscriptTurnDto> transcript,
+                List<CallEventDto> timeline) {
+            this(session, 0L, shippingAddress, orderItems, aiSummary, customerIntent,
+                    lastError, customerOptedOut, rtoAssessment, attempts, transcript, timeline, List.of());
+        }
+    }
 
     public record OrderLineBriefDto(
             String productName,

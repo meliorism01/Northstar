@@ -1,5 +1,6 @@
 package com.ordexa.intervention.service;
 
+import com.ordexa.calling.entity.CallSessionStatus;
 import com.ordexa.intervention.assembler.InterventionInputContext;
 import com.ordexa.intervention.model.InterventionEnums.ConsentStatus;
 import com.ordexa.intervention.model.InterventionEnums.DispatchLifecycleState;
@@ -174,6 +175,11 @@ public class InterventionFeasibilityService {
         }
         if (channel == InterventionChannel.VOICE_SANDBOX && !ctx.callingChannelEnabled()) {
             return "VOICE_CALLING_CONFIGURATION_DISABLED";
+        }
+        if (channel == InterventionChannel.VOICE_SANDBOX
+                && (ctx.callingSessionStatus() == CallSessionStatus.IN_PROGRESS
+                        || ctx.callingSessionStatus() == CallSessionStatus.RETRY_SCHEDULED)) {
+            return "ACTIVE_OR_SCHEDULED_CALL_SESSION";
         }
         if (ctx.orderContactCount() >= ctx.policy().maxContactsPerOrder()) {
             return "ORDER_CONTACT_CAP_REACHED";

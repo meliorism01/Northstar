@@ -255,6 +255,14 @@ public class RtoRiskScoringService {
                         "Telephony Attempt Failed (Neutral)",
                         "Provider transport failure does not penalize customer risk score."));
             }
+        } else if (currentCallSession != null && currentCallSession.getStatus() == CallSessionStatus.ESCALATED) {
+            callingPoints += 12;
+            reasons.add(new RiskFactorReasonDto(
+                    "CALL_REQUIRES_HUMAN_FOLLOWUP",
+                    "CALLING_OUTCOME",
+                    12,
+                    "Pending Human Review / Escalation",
+                    "Call session requires operator review before any commercial order mutation."));
         }
 
         // ── Pillar 4: Historical Customer Confirmation Behaviour ────────────

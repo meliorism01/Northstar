@@ -171,12 +171,35 @@ public class DispatchOutbox {
                 """, Integer.class, sessionId, attemptId) > 0;
     }
 
-    boolean canRetry(CallSession s) {
-        // V12 transport failures and timeout sweeps could manufacture a retry without a real outcome.
+    boolean canScheduleCallback(CallSession s) {
+        if (s.getAttemptCount() == 0) {
+            return true;
+        }
         return db.queryForObject("""
                 select count(*) from call_dispatches d join call_attempts a on d.attempt_id=a.id
                 where d.session_id=? and d.merchant_id=? and a.attempt_number=? and d.state='ACCEPTED'
-                and a.ended_at is not null and a.outcome in ('NO_ANSWER','BUSY','CALL_FAILED')
+                and a.status='COMPLETED' and a.ended_at is not null
+                """, Integer.class, s.getId(), s.getMerchantId(), s.getAttemptCount()) == 1
+                && db.queryForObject("""
+                        select count(*) from call_dispatches d join call_attempts a on d.attempt_id=a.id
+                        where d.session_id=? and (d.state in ('CLAIMED','IN_FLIGHT','UNKNOWN','CHECKING','REVIEW')
+                             or (d.state='ACCEPTED' and a.ended_at is null))
+                        """, Integer.class, s.getId()) == 0;
+    }
+
+    boolean canRetry(CallSession s) {
+        // V12 transport failures and timeout sweeps could manufacture a retry without a real outcome.
+        // Operator-authorized callbacks (SCHEDULED in call_business_actions on a COMPLETED attempt) are also permitted.
+        return db.queryForObject("""
+                select count(*) from call_dispatches d join call_attempts a on d.attempt_id=a.id
+                where d.session_id=? and d.merchant_id=? and a.attempt_number=? and d.state='ACCEPTED'
+                and a.ended_at is not null
+                and (a.outcome in ('NO_ANSWER','BUSY','CALL_FAILED')
+                     or (a.status='COMPLETED' and exists (
+                         select 1 from call_business_actions ba
+                         where ba.call_session_id=d.session_id
+                           and ba.merchant_id=d.merchant_id
+                           and ba.status in ('SCHEDULED','APPROVED'))))
                 """, Integer.class, s.getId(), s.getMerchantId(), s.getAttemptCount()) == 1;
     }
 

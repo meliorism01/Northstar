@@ -1,0 +1,13 @@
+package com.ordexa.calling.entity;
+
+public enum CallBusinessActionType {
+    COD_CONFIRMATION,
+    CALLBACK_REQUEST,
+    CANCELLATION_REQUEST,
+    DELIVERY_DISPUTE,
+    ADDRESS_CHANGE_REQUEST,
+    OPT_OUT,
+    WRONG_RECIPIENT,
+    HUMAN_ESCALATION,
+    CLARIFICATION_REQUIRED
+}

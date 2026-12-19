@@ -134,7 +134,8 @@ public class RtoRiskAssessmentService {
         MerchantRiskConfiguration cfg = configService.getOrCreateForMerchant(merchantId);
         List<Order> customerOrders = orderRepository.findByMerchantIdAndCustomerIdOrderByCreatedAtDesc(merchantId, customer.getId());
         List<CallSession> callHistory = callSessionRepository.findByMerchantIdAndCustomer_IdOrderByCreatedAtDesc(merchantId, customer.getId());
-        CallSession activeCall = callHistory.isEmpty() ? null : callHistory.get(0);
+        CallSession activeCall = callSessionRepository.findByMerchantIdAndOrder_Id(merchantId, order.getId())
+                .orElse(null);
 
         RtoRiskAssessmentDto base = legacyScoringService.computeAssessment(order, customer, customerOrders, activeCall, callHistory);
         List<RiskFactorReasonDto> reasons = new ArrayList<>(base.reasons());

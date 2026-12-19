@@ -229,6 +229,9 @@ public class InterventionInputAssembler {
                 .orElse(null);
 
         CallOutcome lastCallOutcome = callSession != null ? callSession.getFinalOutcome() : null;
+        if (lastCallOutcome == CallOutcome.CONFIRMED) {
+            completedTypes.add(InterventionType.COD_CONFIRMATION);
+        }
         int callAttemptCount = callSession != null ? callSession.getAttemptCount() : 0;
         int maxCallAttempts = callSession != null ? callSession.getMaxAttempts() : 3;
         OffsetDateTime lastCallAttemptAt = callSession != null ? callSession.getLastAttemptAt() : null;
@@ -259,10 +262,13 @@ public class InterventionInputAssembler {
         boolean sessionOptedOut = callSession != null
                 && callSession.isDoNotCallFurther()
                 && (lastCallOutcome == CallOutcome.CANCELLATION_REQUESTED
-                        || lastCallOutcome == CallOutcome.REJECTED);
-        // Hold contact for this order during outcome review without declaring a global opt-out.
-        boolean reviewHold = callSession != null && callSession.getStatus() == CallSessionStatus.ESCALATED
-                && callSession.isDoNotCallFurther() && lastCallOutcome == null;
+                        || lastCallOutcome == CallOutcome.REJECTED
+                        || lastCallOutcome == CallOutcome.INVALID_NUMBER);
+        // Hold contact for this order during outcome review, human escalation, or manual operator stop.
+        boolean reviewHold = callSession != null
+                && callSession.isDoNotCallFurther()
+                && (callSession.getStatus() == CallSessionStatus.ESCALATED
+                        || callSession.getStatus() == CallSessionStatus.STOPPED);
         boolean dncOptedOut = prefOptedOut || sessionOptedOut || reviewHold;
 
         InterventionCustomerConsent consentEntity = consentRepository
@@ -349,6 +355,7 @@ public class InterventionInputAssembler {
                                         .toList()
                                 : Collections.emptyList();
                         rtoSnapshot = new RtoAssessmentSnapshot(
+                                rec.getId(),
                                 rec.getRiskScore(),
                                 rec.getRiskBand(),
                                 rec.getBehaviouralScore(),

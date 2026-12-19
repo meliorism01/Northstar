@@ -124,6 +124,8 @@ public class CallingWorkflowService {
     private final CustomerBehaviouralEventRepository behaviouralEventRepository;
     private final AuditLogRepository auditLogRepository;
     private final RtoRiskScoringService rtoRiskScoringService;
+    private final CallingBusinessActionService businessActionService;
+    private final PostCallIntelligenceService postCallIntelligence;
     private final Map<String, VoiceCallingProvider> providersByCode;
     private final Clock clock;
 
@@ -144,6 +146,8 @@ public class CallingWorkflowService {
             CustomerBehaviouralEventRepository behaviouralEventRepository,
             AuditLogRepository auditLogRepository,
             RtoRiskScoringService rtoRiskScoringService,
+            CallingBusinessActionService businessActionService,
+            PostCallIntelligenceService postCallIntelligence,
             List<VoiceCallingProvider> providers,
             Clock clock) {
         this.outbox = outbox;
@@ -162,6 +166,8 @@ public class CallingWorkflowService {
         this.behaviouralEventRepository = behaviouralEventRepository;
         this.auditLogRepository = auditLogRepository;
         this.rtoRiskScoringService = rtoRiskScoringService;
+        this.businessActionService = businessActionService;
+        this.postCallIntelligence = postCallIntelligence;
         this.providersByCode = providers.stream()
                 .collect(Collectors.toMap(
                         p -> p.providerCode().toUpperCase(Locale.ROOT),
@@ -305,7 +311,8 @@ public class CallingWorkflowService {
             CallSession saved = sessionRepository.save(invalidSession);
             recordEvent(saved, null, null, "INVALID_NUMBER_DETECTED", "SYSTEM",
                     "Phone number failed carrier validation prior to dialing", now);
-            return Optional.of(saved);
+            postCallIntelligence.synchronize(saved, null, "SYSTEM", null, true);
+            return Optional.of(sessionRepository.save(saved));
         }
 
         OffsetDateTime scheduledTime = CallingDndPolicy.adjustForDnd(
@@ -393,8 +400,9 @@ public class CallingWorkflowService {
         }
         OffsetDateTime now = OffsetDateTime.now(clock);
         outbox.cancelReadyForSession(session.getId(), now, "ORDER_INELIGIBLE");
+        String detail = (reason != null && !reason.isBlank()) ? reason.trim() : "Order no longer eligible for COD verification";
+        businessActionService.cancelOpenActionsForOrder(merchantId, orderId, "ORDER_LIFECYCLE_REVOKED", detail, now);
         if (!session.getStatus().isTerminal()) {
-            String detail = (reason != null && !reason.isBlank()) ? reason.trim() : "Order no longer eligible for COD verification";
             session.setDoNotCallFurther(true);
             session.setNextAttemptAt(null);
             session.setStatus(CallSessionStatus.STOPPED);
@@ -506,14 +514,15 @@ public class CallingWorkflowService {
         session.setRecommendedAction("Automated calling stopped (" + reason + "). Review manually before dispatch.");
         sessionRepository.save(session);
         outbox.cancelReadyForSession(session.getId(), now, "OPERATOR_STOPPED");
+        businessActionService.cancelOpenActionsForOrder(
+                ctx.merchantId(), session.getOrder().getId(), "OPERATOR_STOPPED", reason, now);
 
         if (request != null && Boolean.TRUE.equals(request.optOutCustomer())) {
-            CustomerCallingPreference pref = preferenceRepository
-                    .findByMerchantIdAndCustomerId(ctx.merchantId(), session.getCustomer().getId())
-                    .orElseGet(() -> new CustomerCallingPreference(ctx.merchantId(), session.getCustomer().getId()));
-            pref.markOptedOut(reason, now);
-            preferenceRepository.save(pref);
+            businessActionService.enforceWorkspaceCustomerOptOut(
+                    ctx.merchantId(), session.getCustomer().getId(), ctx.userId(), reason, now);
         }
+        postCallIntelligence.synchronize(session, ctx.userId(), ctx.fullName(), clientIp, false);
+        sessionRepository.save(session);
 
         recordEvent(session, null, null, "CALLS_STOPPED", ctx.fullName(), reason, now);
         auditLogRepository.save(new AuditLog(
@@ -558,6 +567,9 @@ public class CallingWorkflowService {
         session.setUpdatedRtoRiskBand(updatedRisk.riskBand());
         session.setRecommendedAction(updatedRisk.recommendedAction());
         sessionRepository.save(session);
+        var intel = postCallIntelligence.synchronize(session, ctx.userId(), ctx.fullName(), clientIp, true);
+        sessionRepository.save(session);
+        businessActionService.captureManualEscalation(session, ctx.userId(), ctx.fullName(), reason, intel, now);
 
         behaviouralEventRepository.save(new CustomerBehaviouralEvent(
                 UUID.randomUUID(),
@@ -624,19 +636,24 @@ public class CallingWorkflowService {
         if (decision.reviewRequired()) {
             attempt.setStatus(CallAttemptStatus.COMPLETED);
             attempt.setEndedAt(now);
+            attempt.setDurationSeconds(p.durationSeconds());
             session.setStatus(CallSessionStatus.ESCALATED);
             session.setDoNotCallFurther(true);
             session.setCompletedAt(now);
             session.setNextAttemptAt(null);
             session.setFinalOutcome(null);
             session.setRecommendedAction("Manual review: " + p.outcome() + " / " + decision.reason());
+            var intel = postCallIntelligence.synchronize(session, null, "VOICE_WEBHOOK", null, false);
+            businessActionService.captureWebhookOutcomeAction(session, attempt, p, decision, intel, now);
         } else if (decision.applied()) {
-            confirm(session, attempt, now);
-        } else if (decision.reason() == TELEPHONY_RESULT) {
-            finishTelephony(session, attempt, cfg, CallOutcome.valueOf(p.outcome().name()), now);
-        }
-        if (decision.reviewRequired() || decision.applied() || decision.reason() == TELEPHONY_RESULT) {
             attempt.setDurationSeconds(p.durationSeconds());
+            confirm(session, attempt, now);
+            var intel = postCallIntelligence.synchronize(session, null, "VOICE_WEBHOOK", null, true);
+            businessActionService.captureWebhookOutcomeAction(session, attempt, p, decision, intel, now);
+        } else if (decision.reason() == TELEPHONY_RESULT) {
+            attempt.setDurationSeconds(p.durationSeconds());
+            finishTelephony(session, attempt, cfg, CallOutcome.valueOf(p.outcome().name()), now);
+            postCallIntelligence.synchronize(session, null, "VOICE_WEBHOOK", null, true);
         }
         String actionMeta = p.actionProposal() != null
                 ? " action=" + p.actionProposal().actionType() + " source=" + p.actionProposal().recognitionSource()
@@ -1004,6 +1021,7 @@ public class CallingWorkflowService {
 
         return new CallSessionDetailDto(
                 toQueueItemDto(session, items),
+                order.getVersion(),
                 order.getShippingAddress(),
                 items.stream()
                         .map(i -> new OrderLineBriefDto(
@@ -1020,7 +1038,8 @@ public class CallingWorkflowService {
                 rtoAssessment,
                 attempts.stream().map(this::toAttemptDto).toList(),
                 transcripts.stream().map(this::toTranscriptDto).toList(),
-                events.stream().map(this::toEventDto).toList());
+                events.stream().map(this::toEventDto).toList(),
+                businessActionService.listSessionActions(ctx.merchantId(), session.getId()));
     }
 
     @Transactional(readOnly = true)

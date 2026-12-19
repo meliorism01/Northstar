@@ -792,7 +792,13 @@ window.__stage20 = {
         labStatesCount: window.__stage20.labStates.length,
         greetingPlayed: window.__stage20.labStates.some(s => s.eventKind === 'GREETING_PLAYED'),
       }));
-      if (snap.greetingPlayed && snap.packetsReceived >= 15 && snap.audioElementCurrentTime >= 0.3 && snap.peakOutputEnergy > 0.01) {
+      if (
+        snap.greetingPlayed &&
+        snap.packetsReceived >= 50 &&
+        snap.bytesReceived >= 8000 &&
+        snap.audioElementCurrentTime >= 1.1 &&
+        snap.peakOutputEnergy > 0.05
+      ) {
         break;
       }
       await new Promise(r => setTimeout(r, 200));

@@ -1,5 +1,14 @@
 package com.ordexa.calling.controller;
 
+import com.ordexa.calling.dto.CallBusinessActionDtos.ApproveAddressChangeActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.ApproveCancellationActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.ApproveOptOutActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.AssignEscalationActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionDto;
+import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionSummaryDto;
+import com.ordexa.calling.dto.CallBusinessActionDtos.RejectBusinessActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.ResolveEscalationActionRequest;
+import com.ordexa.calling.dto.CallBusinessActionDtos.ScheduleCallbackActionRequest;
 import com.ordexa.calling.dto.CallingDtos.CallQueueItemDto;
 import com.ordexa.calling.dto.CallingDtos.CallSessionDetailDto;
 import com.ordexa.calling.dto.CallingDtos.CallSimulationResultDto;
@@ -9,8 +18,11 @@ import com.ordexa.calling.dto.CallingDtos.ManualCallActionRequest;
 import com.ordexa.calling.dto.CallingDtos.SimulateCallOutcomeRequest;
 import com.ordexa.calling.dto.CallingDtos.SyncEligibleOrdersResponse;
 import com.ordexa.calling.dto.CallingDtos.UpdateCallingConfigurationRequest;
+import com.ordexa.calling.entity.CallBusinessActionStatus;
+import com.ordexa.calling.entity.CallBusinessActionType;
 import com.ordexa.calling.entity.CallOutcome;
 import com.ordexa.calling.entity.CallSessionStatus;
+import com.ordexa.calling.service.CallingBusinessActionService;
 import com.ordexa.calling.service.CallingWorkflowService;
 import com.ordexa.calling.service.CallingSimulatorService;
 import com.ordexa.common.response.ApiResponse;
@@ -41,11 +53,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class CallingController {
 
     private final CallingWorkflowService callingService;
+    private final CallingBusinessActionService businessActionService;
     private final CallingSimulatorService simulator;
     private final Clock clock;
 
-    public CallingController(CallingWorkflowService callingService, CallingSimulatorService simulator, Clock clock) {
+    public CallingController(
+            CallingWorkflowService callingService,
+            CallingBusinessActionService businessActionService,
+            CallingSimulatorService simulator,
+            Clock clock) {
         this.callingService = callingService;
+        this.businessActionService = businessActionService;
         this.simulator = simulator;
         this.clock = clock;
     }
@@ -173,5 +191,126 @@ public class CallingController {
         CallingConfigurationDto updated = callingService.updateConfiguration(
                 request, servletRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.success("Calling configuration updated", updated, clock));
+    }
+
+    // ── Phase 3D: Durable Business Action Queue & Operator Execution ─────────
+
+    @GetMapping("/actions/summary")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('VIEWER')")
+    @Operation(summary = "Get merchant-scoped calling business action queue summary KPIs")
+    public ResponseEntity<ApiResponse<CallBusinessActionSummaryDto>> getBusinessActionSummary() {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Calling business action summary retrieved",
+                businessActionService.getSummary(),
+                clock));
+    }
+
+    @GetMapping("/actions")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('VIEWER')")
+    @Operation(summary = "List merchant-scoped calling business actions (callbacks, cancellations, address reviews, opt-outs, escalations)")
+    public ResponseEntity<ApiResponse<PagedResponse<CallBusinessActionDto>>> listBusinessActions(
+            @RequestParam(required = false) CallBusinessActionType actionType,
+            @RequestParam(required = false) CallBusinessActionStatus status,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Calling business actions retrieved",
+                businessActionService.listActions(actionType, status, search, page, size),
+                clock));
+    }
+
+    @GetMapping("/actions/{actionId}")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('VIEWER')")
+    @Operation(summary = "Get calling business action detail")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> getBusinessAction(@PathVariable UUID actionId) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Calling business action retrieved",
+                businessActionService.getActionDetail(actionId),
+                clock));
+    }
+
+    @PostMapping("/actions/{actionId}/schedule-callback")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Schedule a TRAI-DND-compliant callback within bounded session attempts")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> scheduleCallback(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody(required = false) ScheduleCallbackActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.scheduleCallback(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Callback scheduled", updated, clock));
+    }
+
+    @PostMapping("/actions/{actionId}/approve-cancellation")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Approve customer cancellation or delivery-dispute proposal with optimistic order version check")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> approveCancellation(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody ApproveCancellationActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.approveCancellation(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Order cancellation approved", updated, clock));
+    }
+
+    @PostMapping("/actions/{actionId}/approve-address")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Approve verified shipping address update with PIN validation and optimistic order version check")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> approveAddressChange(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody ApproveAddressChangeActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.approveAddressChange(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Shipping address update approved", updated, clock));
+    }
+
+    @PostMapping("/actions/{actionId}/approve-opt-out")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Enforce workspace-wide customer Do-Not-Call opt-out across calling, NBIE, and WhatsApp")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> approveOptOut(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody(required = false) ApproveOptOutActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.approveOptOut(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Customer Do-Not-Call opt-out enforced", updated, clock));
+    }
+
+    @PostMapping("/actions/{actionId}/assign")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Claim or assign human specialist ownership on a calling business action")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> assignEscalation(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody(required = false) AssignEscalationActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.assignEscalation(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Business action assigned", updated, clock));
+    }
+
+    @PostMapping("/actions/{actionId}/resolve-escalation")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Resolve human specialist escalation with verified customer outcome")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> resolveEscalation(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody ResolveEscalationActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.resolveEscalation(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Escalation resolved", updated, clock));
+    }
+
+    @PostMapping("/actions/{actionId}/reject")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('OPERATOR')")
+    @Operation(summary = "Reject calling business action proposal without mutating canonical order or customer DNC state")
+    public ResponseEntity<ApiResponse<CallBusinessActionDto>> rejectBusinessAction(
+            @PathVariable UUID actionId,
+            @Valid @RequestBody RejectBusinessActionRequest request,
+            HttpServletRequest servletRequest) {
+        CallBusinessActionDto updated = businessActionService.rejectAction(
+                actionId, request, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("Business action proposal rejected", updated, clock));
     }
 }

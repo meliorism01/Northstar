@@ -1,5 +1,6 @@
 package com.ordexa.calling.service;
 
+import com.ordexa.calling.dto.OutcomeProposal.CallbackPreference;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -84,6 +85,50 @@ public final class CallingDndPolicy {
                 .withSecond(0)
                 .withNano(0);
         return nextSafeIst.toOffsetDateTime();
+    }
+
+    public static OffsetDateTime resolveCallbackSlot(
+            OffsetDateTime now,
+            CallbackPreference preference,
+            OffsetDateTime explicitScheduledAt,
+            int fallbackBackoffMinutes,
+            int dndStartHourIst,
+            int dndEndHourIst,
+            int dndResumeMinuteIst) {
+        if (explicitScheduledAt != null) {
+            OffsetDateTime base = explicitScheduledAt.isBefore(now) ? now.plusMinutes(1) : explicitScheduledAt;
+            return adjustForDnd(base, dndStartHourIst, dndEndHourIst, dndResumeMinuteIst);
+        }
+        ZonedDateTime nowIst = now.atZoneSameInstant(IST);
+        CallbackPreference pref = preference != null ? preference : CallbackPreference.LATER;
+        OffsetDateTime candidate = switch (pref) {
+            case MORNING -> {
+                int hour = Math.max(dndEndHourIst, 9);
+                int minute = hour == dndEndHourIst ? Math.max(30, dndResumeMinuteIst) : 30;
+                ZonedDateTime slot = nowIst.withHour(hour).withMinute(minute).withSecond(0).withNano(0);
+                if (!slot.isAfter(nowIst.plusMinutes(5))) {
+                    slot = slot.plusDays(1);
+                }
+                yield slot.toOffsetDateTime();
+            }
+            case AFTERNOON -> {
+                ZonedDateTime slot = nowIst.withHour(14).withMinute(0).withSecond(0).withNano(0);
+                if (!slot.isAfter(nowIst.plusMinutes(5))) {
+                    slot = slot.plusDays(1);
+                }
+                yield slot.toOffsetDateTime();
+            }
+            case EVENING -> {
+                int eveningHour = Math.max(dndEndHourIst + 1, Math.min(18, dndStartHourIst - 1));
+                ZonedDateTime slot = nowIst.withHour(eveningHour).withMinute(0).withSecond(0).withNano(0);
+                if (!slot.isAfter(nowIst.plusMinutes(5))) {
+                    slot = slot.plusDays(1);
+                }
+                yield slot.toOffsetDateTime();
+            }
+            case LATER -> now.plusMinutes(Math.max(5, fallbackBackoffMinutes));
+        };
+        return adjustForDnd(candidate, dndStartHourIst, dndEndHourIst, dndResumeMinuteIst);
     }
 
     public static String maskPhone(String phone) {

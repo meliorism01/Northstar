@@ -85,3 +85,74 @@ export async function updateCallingConfiguration(body) {
   });
   return res.data;
 }
+
+export async function fetchCallingActionSummary() {
+  const res = await apiRequest('/calling/actions/summary', { method: 'GET' });
+  return res.data;
+}
+
+export async function fetchCallingActions(params = {}) {
+  const res = await apiRequest(`/calling/actions${buildQuery(params)}`, { method: 'GET' });
+  return res.data;
+}
+
+export async function fetchCallingActionDetail(actionId) {
+  const res = await apiRequest(`/calling/actions/${actionId}`, { method: 'GET' });
+  return res.data;
+}
+
+export async function scheduleCallingCallback(actionId, body = {}) {
+  const res = await apiRequest(`/calling/actions/${actionId}/schedule-callback`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function approveCallingCancellation(actionId, body) {
+  const res = await apiRequest(`/calling/actions/${actionId}/approve-cancellation`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function approveCallingAddressChange(actionId, body) {
+  const res = await apiRequest(`/calling/actions/${actionId}/approve-address`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function approveCallingOptOut(actionId, body = {}) {
+  const res = await apiRequest(`/calling/actions/${actionId}/approve-opt-out`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function assignCallingEscalation(actionId, body = {}) {
+  const res = await apiRequest(`/calling/actions/${actionId}/assign`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function resolveCallingEscalation(actionId, body) {
+  const res = await apiRequest(`/calling/actions/${actionId}/resolve-escalation`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
+
+export async function rejectCallingBusinessAction(actionId, body) {
+  const res = await apiRequest(`/calling/actions/${actionId}/reject`, {
+    method: 'POST',
+    body,
+  });
+  return res.data;
+}
