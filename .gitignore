@@ -10,6 +10,8 @@ dist/
 .env.*.local
 *.pilot.env
 *voice-pilot*.env
+*.openai.env
+*openai-hybrid*.env
 server/.env
 voice-service/.env
 

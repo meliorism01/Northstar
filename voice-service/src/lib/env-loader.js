@@ -27,6 +27,14 @@ export function resolveDefaultPilotEnvPath(env = process.env) {
   return join(localAppData, 'Northstar', 'voice-pilot.env');
 }
 
+export function resolveDefaultOpenAiHybridEnvPath(env = process.env) {
+  if (typeof env?.NORTHSTAR_OPENAI_ENV_PATH === 'string' && env.NORTHSTAR_OPENAI_ENV_PATH.trim()) {
+    return resolve(env.NORTHSTAR_OPENAI_ENV_PATH.trim());
+  }
+  const localAppData = env?.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  return join(localAppData, 'Northstar', 'openai-hybrid.env');
+}
+
 export const VoiceEnvironmentProfile = Object.freeze({
   LOCAL_DEV: 'LOCAL_DEV',
   LOCAL_VOICE_LAB: 'LOCAL_VOICE_LAB',
@@ -35,6 +43,24 @@ export const VoiceEnvironmentProfile = Object.freeze({
 });
 
 const PLACEHOLDER_PATTERN = /^(?:your[_-]|changeme|replace[_-]?me|placeholder|todo|xxx+|sk-xxx+|northstar-dev-|insert[_-]|st_replace|\+91x+)/i;
+
+export const OPENAI_HYBRID_CONFIG_KEYS = Object.freeze([
+  'OPENAI_API_KEY',
+  'OPENAI_MODEL',
+  'OPENAI_FALLBACK_MODEL',
+  'OPENAI_API_ENDPOINT_MODE',
+  'OPENAI_REASONING_EFFORT',
+  'OPENAI_MAX_OUTPUT_TOKENS',
+  'OPENAI_MAX_INPUT_TOKENS_PER_CALL',
+  'OPENAI_TIMEOUT_MS',
+  'OPENAI_CIRCUIT_FAILURE_THRESHOLD',
+  'OPENAI_CIRCUIT_COOLDOWN_MS',
+  'OPENAI_ALLOW_CUSTOM_MODEL',
+  'OPENAI_BASE_URL',
+  'CALLING_LLM_MAX_REQUESTS_PER_CALL',
+  'CALLING_LLM_MAX_COST_INR_PER_CALL',
+  'CALLING_LLM_EMERGENCY_DISABLED',
+]);
 
 export const VOICE_DOTENV_AUTHORITATIVE_KEYS = Object.freeze([
   'VOICE_PROVIDER_PROFILE',
@@ -45,7 +71,14 @@ export const VOICE_DOTENV_AUTHORITATIVE_KEYS = Object.freeze([
   'SARVAM_SPEAKER',
   'OPENAI_API_KEY',
   'OPENAI_MODEL',
+  'OPENAI_API_ENDPOINT_MODE',
+  'OPENAI_REASONING_EFFORT',
+  'OPENAI_MAX_OUTPUT_TOKENS',
+  'OPENAI_TIMEOUT_MS',
   'CALLING_LLM_ENABLED',
+  'CALLING_LLM_MAX_REQUESTS_PER_CALL',
+  'CALLING_LLM_MAX_COST_INR_PER_CALL',
+  'CALLING_LLM_EMERGENCY_DISABLED',
   'LIVE_BUDGET_LIMIT_INR',
   'LIVE_BUDGET_MAX_ATTEMPTS',
 ]);
@@ -171,6 +204,7 @@ export function redactSensitiveText(rawText, env = {}) {
   }
   msg = msg.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
   msg = msg.replace(/\bBasic\s+[A-Za-z0-9+/=]+/gi, 'Basic [REDACTED]');
+  msg = msg.replace(/\bsk-(?:proj-|svcacct-|live-|test-)?[A-Za-z0-9_-]{10,}\b/g, 'sk-[REDACTED]');
   msg = msg.replace(/\bAPI[A-Za-z0-9]{8,}\b/g, 'API[REDACTED]');
   msg = msg.replace(/\+\d{10,15}\b/g, match => maskPhoneForDisplay(match) || '[REDACTED_PHONE]');
   return msg;
@@ -232,9 +266,28 @@ export function loadVoiceServiceEnvFile(
       loadedKeys.push(key);
     }
   }
+
+  const wantsOpenAiHybrid =
+    String(targetEnv?.VOICE_PROVIDER_PROFILE || '').trim().toUpperCase() === 'SARVAM_OPENAI_HYBRID' ||
+    targetEnv?.CALLING_LLM_ENABLED === 'true' ||
+    targetEnv?.NORTHSTAR_LOAD_OPENAI_HYBRID_ENV === 'true';
+  const openAiEnvPath = resolveDefaultOpenAiHybridEnvPath(targetEnv);
+  if (wantsOpenAiHybrid && existsSync(openAiEnvPath)) {
+    const openAiEntries = parseEnvFileKeysOnly(openAiEnvPath);
+    const allowedOpenAiSet = new Set(OPENAI_HYBRID_CONFIG_KEYS);
+    for (const [key, value] of openAiEntries.entries()) {
+      if (!allowedOpenAiSet.has(key)) continue;
+      if ((targetEnv[key] === undefined || targetEnv[key] === '') && value !== '') {
+        targetEnv[key] = value;
+        loadedKeys.push(key);
+      }
+    }
+  }
   return Object.freeze({
     envFilePath: effectivePath,
     fileExists: typeof effectivePath === 'string' && existsSync(effectivePath),
+    openAiEnvPath,
+    openAiEnvExists: existsSync(openAiEnvPath),
     loadedKeyNames: Object.freeze(loadedKeys),
   });
 }
@@ -259,12 +312,14 @@ export function buildIsolatedProfileEnv({
   serverEnvPath = DEFAULT_SERVER_ENV_PATH,
   voiceLabEnvPath = DEFAULT_VOICE_LAB_ENV_PATH,
   pilotEnvPath = undefined,
+  openAiEnvPath = undefined,
   authorizeLivePilot = false,
 } = {}) {
   const normalizedProfile = Object.values(VoiceEnvironmentProfile).includes(profile)
     ? profile
     : VoiceEnvironmentProfile.LOCAL_DEV;
   const resolvedPilotPath = pilotEnvPath || resolveDefaultPilotEnvPath(baseEnv);
+  const resolvedOpenAiPath = openAiEnvPath || resolveDefaultOpenAiHybridEnvPath(baseEnv);
 
   const serverMap = parseEnvFileKeysOnly(serverEnvPath);
   const labMap = parseEnvFileKeysOnly(voiceLabEnvPath);
@@ -293,6 +348,21 @@ export function buildIsolatedProfileEnv({
     if (val !== '') {
       out[sarvamKey] = String(val);
       reusedFromLocal.push(sarvamKey);
+    }
+  }
+
+  // 2b. Optional isolated private OpenAI hybrid config (loaded only when hybrid profile is requested)
+  const hybridRequested =
+    String(out.VOICE_PROVIDER_PROFILE || baseEnv.VOICE_PROVIDER_PROFILE || '').trim().toUpperCase() === 'SARVAM_OPENAI_HYBRID' ||
+    out.CALLING_LLM_ENABLED === 'true' ||
+    baseEnv.NORTHSTAR_LOAD_OPENAI_HYBRID_ENV === 'true';
+  if (hybridRequested && existsSync(resolvedOpenAiPath)) {
+    const openAiMap = parseEnvFileKeysOnly(resolvedOpenAiPath);
+    for (const oaiKey of OPENAI_HYBRID_CONFIG_KEYS) {
+      const candidate = baseEnv[oaiKey] ?? out[oaiKey] ?? openAiMap.get(oaiKey) ?? '';
+      if (candidate !== '' && !out[oaiKey]) {
+        out[oaiKey] = String(candidate);
+      }
     }
   }
 
@@ -343,6 +413,8 @@ export function buildIsolatedProfileEnv({
     profile: normalizedProfile,
     pilotEnvPath: resolvedPilotPath,
     pilotEnvExists: existsSync(resolvedPilotPath),
+    openAiEnvPath: resolvedOpenAiPath,
+    openAiEnvExists: existsSync(resolvedOpenAiPath),
     voiceEnvPath,
     voiceEnvExists: existsSync(voiceEnvPath),
     reusedLocalKeyNames: Object.freeze([...new Set(reusedFromLocal)]),
@@ -365,11 +437,16 @@ export function classifySecretValue(rawVal, { minLength = 8 } = {}) {
  * Audits credential readiness across all operational categories, returning ONLY variable names
  * and boolean validity flags (zero secret values).
  */
-export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = DEFAULT_VOICE_ENV_PATH } = {}) {
+export function inspectCredentialReadiness(
+  env = process.env,
+  { voiceEnvPath = DEFAULT_VOICE_ENV_PATH, openAiEnvPath = undefined } = {},
+) {
   const providerProfile = (env.VOICE_PROVIDER_PROFILE || 'SARVAM_ONLY').trim().toUpperCase();
   const llmExplicitlyEnabled = providerProfile === 'SARVAM_OPENAI_HYBRID' ||
     env.CALLING_LLM_ENABLED === 'true' ||
     (env.LLM_PROVIDER && env.LLM_PROVIDER.toLowerCase() === 'openai');
+  const resolvedOpenAiPath = openAiEnvPath || resolveDefaultOpenAiHybridEnvPath(env);
+  const openAiFileMap = existsSync(resolvedOpenAiPath) ? parseEnvFileKeysOnly(resolvedOpenAiPath) : new Map();
 
   const wsUrl = (env.LIVEKIT_URL || '').trim();
   const isLiveKitCloudUrl = isValidLiveKitCloudUrl(wsUrl);
@@ -379,7 +456,9 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
   const lkKeyCheck = classifySecretValue(env.LIVEKIT_API_KEY, { minLength: 6 });
   const lkSecretCheck = classifySecretValue(env.LIVEKIT_API_SECRET, { minLength: 24 });
   const sarvamCheck = classifySecretValue(env.SARVAM_API_KEY, { minLength: 8 });
-  const openaiCheck = classifySecretValue(env.OPENAI_API_KEY, { minLength: 8 });
+  const openaiRawKey = env.OPENAI_API_KEY || openAiFileMap.get('OPENAI_API_KEY') || '';
+  const openaiCheck = classifySecretValue(openaiRawKey, { minLength: 12 });
+  const configuredOpenAiModel = (env.OPENAI_MODEL || openAiFileMap.get('OPENAI_MODEL') || 'gpt-6-luna').trim();
   const elevenCheck = classifySecretValue(env.ELEVENLABS_API_KEY, { minLength: 8 });
   const whCheck = classifySecretValue(env.CALLING_WEBHOOK_SECRET, { minLength: 32 });
   const evCheck = classifySecretValue(env.CALLING_EVIDENCE_SECRET, { minLength: 32 });
@@ -483,6 +562,10 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
   return Object.freeze({
     providerProfile,
     llmEnabled: llmExplicitlyEnabled,
+    configuredOpenAiModel,
+    openAiHybridEnvPath: resolvedOpenAiPath,
+    openAiHybridEnvPresent: existsSync(resolvedOpenAiPath),
+    openAiCredentialsReady: openaiCheck.valid,
     voiceEnvFilePath: voiceEnvPath,
     voiceEnvFilePresent: existsSync(voiceEnvPath),
     localLiveKitWithoutCloudOrSipReady: localLiveKitReady,

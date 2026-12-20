@@ -443,6 +443,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     maxTotalTurns = 16,
     retainCustomerLanguage = false,
     llmEnabled = true,
+    structuredInterpreter = null,
     echoGuardWindowMs = 800,
   } = options;
 
@@ -454,6 +455,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
   let turnEpoch = 0;
   let queuedPrompt = { kind: 'GREETING_IDENTITY', reason: 'INITIAL_GREETING' };
   let pendingFastPath = null;
+  let pendingContextualTurn = null;
   let activeAgentSpeech = null;
   let recentAgentPlayback = { text: '', endedAtMs: -Infinity, speaking: false };
 
@@ -567,6 +569,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     transitionState(sessionCtx, ConversationState.CLOSING, `PROPOSE_${outcome}`, nowMs);
     listening = false;
     pendingFastPath = null;
+    pendingContextualTurn = null;
 
     const frozenTurns = Object.freeze(turns.slice());
     const payload = sealObject({
@@ -924,10 +927,115 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
 
       sessionCtx.counters.llmInvocations++;
       pendingFastPath = null;
+      pendingContextualTurn = Object.freeze({
+        text,
+        expectedEpoch: turnEpoch,
+        snapshot: snapshotContext(sessionCtx),
+      });
       return 'CLASSIFY';
     },
 
+    hasStructuredInterpreter() {
+      return Boolean(structuredInterpreter && typeof structuredInterpreter.interpret === 'function');
+    },
+
+    async resolveContextualTurn() {
+      const pending = pendingContextualTurn;
+      pendingContextualTurn = null;
+      if (!pending || !structuredInterpreter || typeof structuredInterpreter.interpret !== 'function') {
+        return {
+          action: 'PROPOSE',
+          outcome: 'UNCERTAIN',
+          args: {},
+          recognitionSource: 'SYSTEM',
+          expectedEpoch: pending?.expectedEpoch ?? turnEpoch,
+        };
+      }
+      const snapWithBounds = {
+        ...pending.snapshot,
+        maxClarifications,
+      };
+      const validated = await structuredInterpreter.interpret(pending.text, snapWithBounds, {
+        expectedEpoch: pending.expectedEpoch,
+        recentTurns: turns.slice(-4).map(t => ({
+          ...t,
+          callSessionId: sessionCtx.binding.callSessionId,
+          merchantId: sessionCtx.binding.merchantId,
+        })),
+      });
+
+      if (
+        validated?.cancelled ||
+        validated?.staleRejected ||
+        pending.expectedEpoch !== turnEpoch ||
+        isTerminalState(sessionCtx.state) ||
+        sessionCtx.state === ConversationState.CLOSING
+      ) {
+        return { action: 'IGNORED_STALE_OR_CANCELLED', validated };
+      }
+
+      sessionCtx.latestCustomerIntent = {
+        label: validated.primaryIntent || IntentLabel.NEEDS_LLM,
+        source: validated.invokedModel ? 'OPENAI_CONTEXTUAL_VALIDATED' : 'LEVEL3_SAFE_FALLBACK',
+        confidence: null,
+        turnEpoch: pending.expectedEpoch,
+      };
+      if (retainCustomerLanguage && validated.valid && ['en-IN', 'hi-IN'].includes(validated.language)) {
+        sessionCtx.languagePreference = validated.language;
+      }
+
+      // Level-2 Grounded Question Continuity: answer from static/authorized NORTHSTAR templates & resume COD objective!
+      if (validated.dialogueDirective === 'ANSWER_QUESTION' && validated.promptKind) {
+        if (sessionCtx.questionsAnswered < maxQuestions && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.questionsAnswered++;
+          transitionState(sessionCtx, ConversationState.CUSTOMER_QUESTION, validated.primaryIntent, nowMs);
+          queuedPrompt = { kind: validated.promptKind, reason: validated.primaryIntent };
+          return { action: 'SPEAK_PROMPT', stage: 'ANSWER_QUESTION', validated };
+        }
+        return {
+          action: 'PROPOSE',
+          outcome: 'UNCERTAIN',
+          args: {},
+          recognitionSource: validated.invokedModel ? 'LLM_TOOL' : 'SYSTEM',
+          expectedEpoch: pending.expectedEpoch,
+          validated,
+        };
+      }
+
+      // Level-2 / Level-3 Bounded Clarification: ask targeted clarification without confirming or cancelling
+      if (validated.dialogueDirective === 'CLARIFY_INTENT' || validated.requiresClarification) {
+        if (sessionCtx.clarificationAttempts < maxClarifications && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.clarificationAttempts++;
+          transitionState(sessionCtx, ConversationState.CLARIFICATION, validated.primaryIntent || 'LLM_CLARIFY', nowMs);
+          sessionCtx.currentObjective = DialogueObjective.RESOLVE_CLARIFICATION;
+          queuedPrompt = {
+            kind: validated.promptKind || 'CLARIFY_INTENT',
+            reason: validated.fallbackReason || validated.primaryIntent || 'LLM_CLARIFY',
+          };
+          return { action: 'SPEAK_PROMPT', stage: 'CLARIFY_INTENT', validated };
+        }
+        return {
+          action: 'PROPOSE',
+          outcome: 'UNCERTAIN',
+          args: {},
+          recognitionSource: validated.invokedModel ? 'LLM_TOOL' : 'SYSTEM',
+          expectedEpoch: pending.expectedEpoch,
+          validated,
+        };
+      }
+
+      return {
+        action: 'PROPOSE',
+        outcome: validated.mappedOutcome || 'UNCERTAIN',
+        args: validated.args || {},
+        recognitionSource: validated.invokedModel ? 'LLM_TOOL' : 'SYSTEM',
+        expectedEpoch: pending.expectedEpoch,
+        validated,
+      };
+    },
+
     notifyInterrupted(detectedAtMs = nowMs(), stoppedAtMs = nowMs()) {
+      structuredInterpreter?.cancelActiveRequest?.('CUSTOMER_BARGE_IN');
       sessionCtx.interruptionState.interrupted = true;
       sessionCtx.interruptionState.interruptionCount++;
       sessionCtx.interruptionState.lastInterruptedAtMs = detectedAtMs;
@@ -952,9 +1060,11 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     },
 
     notifyDisconnected() {
+      structuredInterpreter?.cancelActiveRequest?.('PARTICIPANT_DISCONNECTED');
       turnEpoch++;
       listening = false;
       pendingFastPath = null;
+      pendingContextualTurn = null;
       if (!isTerminalState(sessionCtx.state)) {
         transitionState(sessionCtx, ConversationState.TERMINATED, 'PARTICIPANT_DISCONNECTED', nowMs);
       }
@@ -1067,6 +1177,18 @@ export function verificationAgent(
             recognitionSource: 'SYSTEM',
             expectedEpoch: dialogue.currentEpoch?.(),
           });
+          throw new voice.StopResponse();
+        }
+        if (dialogue.hasStructuredInterpreter?.()) {
+          const resolved = await dialogue.resolveContextualTurn();
+          if (resolved.action === 'SPEAK_PROMPT') {
+            await dialogue.ask(speak);
+          } else if (resolved.action === 'PROPOSE') {
+            await dialogue.propose(resolved.outcome, resolved.args, {
+              recognitionSource: resolved.recognitionSource,
+              expectedEpoch: resolved.expectedEpoch,
+            });
+          }
           throw new voice.StopResponse();
         }
         const armedEpoch = dialogue.currentEpoch?.();

@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { APIError, DEFAULT_API_CONNECT_OPTIONS, initializeLogger, llm, log, stt, tts } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
 import { classifySecretValue } from './env-loader.js';
+import { DEFAULT_OPENAI_HYBRID_MODEL, OPENAI_MODEL_CATALOG, OpenAiConfigError, resolveOpenAiModelConfig } from './openai-interpreter.js';
 import {
   DEFAULT_BULBUL_V3_SPEAKER,
   DEFAULT_BULBUL_V4_SPEAKER,
@@ -111,15 +112,26 @@ export const PROVIDER_COMPATIBILITY_MATRIX = Object.freeze([
     status: 'IMPLEMENTED_AND_VERIFIED',
   }),
   Object.freeze({
-    stage: 'LLM (Optional)',
+    stage: 'LLM (Optional Hybrid)',
     provider: 'openai',
-    package: '@livekit/agents-plugin-openai@1.2.6',
-    model: 'gpt-4o-mini',
+    package: 'openai@6.49.0 (openai-interpreter.js Responses API SSE)',
+    model: 'gpt-6-luna',
     streaming: true,
     telephony8kHz: true,
-    hindiHinglishCodeSwitch: 'Optional Tier-2 tool-only fallback (`VOICE_PROVIDER_PROFILE=SARVAM_OPENAI_HYBRID`)',
-    billingUnit: 'Input/output tokens ($0.15 / 1M in, $0.60 / 1M out)',
-    status: 'IMPLEMENTED_BUT_UNVERIFIED',
+    hindiHinglishCodeSwitch: 'Optional Level-2 PII-redacted strict JSON-schema interpreter (`VOICE_PROVIDER_PROFILE=SARVAM_OPENAI_HYBRID`, `reasoning.effort="none"`)',
+    billingUnit: 'Input/output tokens ($0.10 / 1M in, $0.01 / 1M cached in, $0.50 / 1M out)',
+    status: 'IMPLEMENTED_OFFLINE_VERIFIED_LIVE_KEY_PENDING',
+  }),
+  Object.freeze({
+    stage: 'LLM (Compat)',
+    provider: 'openai',
+    package: 'openai@6.49.0 / @livekit/agents-plugin-openai@1.2.6',
+    model: 'gpt-5-nano / gpt-4.1-nano / gpt-4o-mini',
+    streaming: true,
+    telephony8kHz: true,
+    hindiHinglishCodeSwitch: 'Configurable drop-in replacement models via OPENAI_MODEL',
+    billingUnit: 'Input/output tokens ($0.05–$0.15 / 1M in, $0.40–$0.60 / 1M out)',
+    status: 'IMPLEMENTED_COMPATIBILITY_OPTION',
   }),
   Object.freeze({
     stage: 'TTS (Primary)',
@@ -851,9 +863,22 @@ export function resolveVoiceRuntimeReadiness(env = process.env, budgetStatus = n
       }
     }
 
-    const llmModel = llmEnabled ? (env.OPENAI_MODEL || 'gpt-4o-mini') : 'none:disabled';
-    if (llmEnabled && !['gpt-4o-mini', 'gpt-4o'].includes(llmModel)) {
-      throw new ProviderReadinessError('UNSUPPORTED_LLM_MODEL', `Unsupported OPENAI_MODEL "${llmModel}"`, { llmModel });
+    const llmModel = llmEnabled ? (env.OPENAI_MODEL || DEFAULT_OPENAI_HYBRID_MODEL) : 'none:disabled';
+    if (llmEnabled) {
+      const legacyCompatModels = new Set(['gpt-4o', ...Object.keys(OPENAI_MODEL_CATALOG)]);
+      if (!legacyCompatModels.has(llmModel) && env.OPENAI_ALLOW_CUSTOM_MODEL !== 'true') {
+        throw new ProviderReadinessError('UNSUPPORTED_LLM_MODEL', `Unsupported OPENAI_MODEL "${llmModel}"`, { llmModel });
+      }
+      if (OPENAI_MODEL_CATALOG[llmModel] || env.OPENAI_ALLOW_CUSTOM_MODEL === 'true') {
+        try {
+          resolveOpenAiModelConfig({ ...env, OPENAI_MODEL: llmModel });
+        } catch (err) {
+          if (err instanceof OpenAiConfigError) {
+            throw new ProviderReadinessError(err.code, err.message, err.details);
+          }
+          throw err;
+        }
+      }
     }
 
     const missingKeys = [];

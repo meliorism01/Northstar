@@ -27,6 +27,11 @@ export function summarizeLatencySeries(values) {
  * P50 / P95 / P99 distributions separated by measurementScope and turn position (first vs subsequent).
  */
 export function aggregateTelemetryReports(reports = []) {
+  const sttFinal = [];
+  const intentClassify = [];
+  const llmFirstToken = [];
+  const llmComplete = [];
+  const ttsFirstFrame = [];
   const firstTurnAudible = [];
   const subsequentTurnAudible = [];
   const allAudible = [];
@@ -34,8 +39,15 @@ export function aggregateTelemetryReports(reports = []) {
   const interruptionStops = [];
   const backendContext = [];
   const backendOutcome = [];
+  let llmCancelledTotal = 0;
+  let staleLlmRejectedTotal = 0;
   for (const r of reports) {
     if (!r) continue;
+    if (Array.isArray(r.rawSamples?.sttFinalMs)) sttFinal.push(...r.rawSamples.sttFinalMs);
+    if (Array.isArray(r.rawSamples?.intentClassifyMs)) intentClassify.push(...r.rawSamples.intentClassifyMs);
+    if (Array.isArray(r.rawSamples?.llmFirstTokenMs)) llmFirstToken.push(...r.rawSamples.llmFirstTokenMs);
+    if (Array.isArray(r.rawSamples?.llmCompleteMs)) llmComplete.push(...r.rawSamples.llmCompleteMs);
+    if (Array.isArray(r.rawSamples?.ttsFirstFrameMs)) ttsFirstFrame.push(...r.rawSamples.ttsFirstFrameMs);
     if (Array.isArray(r.rawSamples?.firstTurnAudibleMs)) firstTurnAudible.push(...r.rawSamples.firstTurnAudibleMs);
     if (Array.isArray(r.rawSamples?.subsequentTurnAudibleMs)) subsequentTurnAudible.push(...r.rawSamples.subsequentTurnAudibleMs);
     if (Array.isArray(r.rawSamples?.allAudibleMs)) allAudible.push(...r.rawSamples.allAudibleMs);
@@ -43,9 +55,16 @@ export function aggregateTelemetryReports(reports = []) {
     if (Array.isArray(r.rawSamples?.interruptionStopMs)) interruptionStops.push(...r.rawSamples.interruptionStopMs);
     if (Array.isArray(r.rawSamples?.backendContextMs)) backendContext.push(...r.rawSamples.backendContextMs);
     if (Array.isArray(r.rawSamples?.backendOutcomeMs)) backendOutcome.push(...r.rawSamples.backendOutcomeMs);
+    llmCancelledTotal += Number(r.llmCancelledCount || 0);
+    staleLlmRejectedTotal += Number(r.staleLlmRejectedCount || 0);
   }
   return Object.freeze({
     sessions: reports.length,
+    sttFinalLatencyMs: summarizeLatencySeries(sttFinal),
+    intentClassificationMs: summarizeLatencySeries(intentClassify),
+    llmFirstTokenMs: summarizeLatencySeries(llmFirstToken),
+    llmCompleteResponseMs: summarizeLatencySeries(llmComplete),
+    ttsFirstFrameMs: summarizeLatencySeries(ttsFirstFrame),
     firstTurnAudibleResponseLatencyMs: summarizeLatencySeries(firstTurnAudible),
     subsequentTurnAudibleResponseLatencyMs: summarizeLatencySeries(subsequentTurnAudible),
     audibleResponseLatencyMs: summarizeLatencySeries(allAudible),
@@ -53,6 +72,8 @@ export function aggregateTelemetryReports(reports = []) {
     interruptionStopLatencyMs: summarizeLatencySeries(interruptionStops),
     backendContextAckMs: summarizeLatencySeries(backendContext),
     backendOutcomeAckMs: summarizeLatencySeries(backendOutcome),
+    llmCancelledCount: llmCancelledTotal,
+    staleLlmRejectedCount: staleLlmRejectedTotal,
   });
 }
 
@@ -68,6 +89,8 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
   let activeTurn = null;
   let cleanupSpan = null;
   let staticPhraseCacheHits = 0;
+  let llmCancelledCount = 0;
+  let staleLlmRejectedCount = 0;
 
   function toEpochMs(workerMonoMs) {
     return typeof workerMonoMs === 'number' && Number.isFinite(workerMonoMs)
@@ -87,6 +110,8 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
         intentLabel: null,
         llmRequestedAtMs: null,
         llmFirstChunkAtMs: null,
+        llmCompletedAtMs: null,
+        llmCancelled: false,
         ttsRequestedAtMs: null,
         ttsFirstFrameAtMs: null,
         workerPlayoutStartedAtMs: null,
@@ -127,6 +152,23 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
     markLlmFirstChunk(turnEpoch, atMs = nowMs()) {
       const t = ensureTurn(turnEpoch);
       if (t.llmFirstChunkAtMs === null) t.llmFirstChunkAtMs = atMs;
+    },
+    markLlmFirstToken(turnEpoch, atMs = nowMs()) {
+      const t = ensureTurn(turnEpoch);
+      if (t.llmFirstChunkAtMs === null) t.llmFirstChunkAtMs = atMs;
+    },
+    markLlmCompleted(turnEpoch, atMs = nowMs()) {
+      const t = ensureTurn(turnEpoch);
+      t.llmCompletedAtMs = atMs;
+    },
+    markLlmCancelled(turnEpoch) {
+      if (typeof turnEpoch === 'number') {
+        ensureTurn(turnEpoch).llmCancelled = true;
+      }
+      llmCancelledCount++;
+    },
+    markStaleLlmRejected() {
+      staleLlmRejectedCount++;
     },
     markStaticPhraseCacheHit() {
       staticPhraseCacheHits++;
@@ -217,6 +259,7 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
       const sttLatencies = [];
       const classifyLatencies = [];
       const llmFirstChunkLatencies = [];
+      const llmCompleteLatencies = [];
       const audibleResponseLatencies = [];
       const firstTurnAudibleLatencies = [];
       const subsequentTurnAudibleLatencies = [];
@@ -243,6 +286,9 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
           llmCount++;
           if (t.llmFirstChunkAtMs !== null) {
             llmFirstChunkLatencies.push(Math.max(0, t.llmFirstChunkAtMs - t.llmRequestedAtMs));
+          }
+          if (t.llmCompletedAtMs !== null) {
+            llmCompleteLatencies.push(Math.max(0, t.llmCompletedAtMs - t.llmRequestedAtMs));
           }
         }
         if (t.speechEndedAtMs !== null && t.ttsFirstFrameAtMs !== null) {
@@ -305,12 +351,16 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
         turnCount: turns.length,
         fastPathCount,
         llmInvocationCount: llmCount,
+        llmCancelledCount,
+        staleLlmRejectedCount,
         staticPhraseCacheHits,
         fastPathHitRate: totalClassified > 0 ? Number((fastPathCount / totalClassified).toFixed(4)) : 1,
         greetingTtsFirstFrameMs: greetingSpan?.ttsRequestToFirstFrameMs ?? null,
         sttFinalLatencyMs: summarizeLatencySeries(sttLatencies),
         intentClassificationMs: summarizeLatencySeries(classifyLatencies),
         llmFirstChunkMs: summarizeLatencySeries(llmFirstChunkLatencies),
+        llmFirstTokenMs: summarizeLatencySeries(llmFirstChunkLatencies),
+        llmCompleteResponseMs: summarizeLatencySeries(llmCompleteLatencies),
         ttsFirstFrameMs: summarizeLatencySeries(ttsFirstFrameLatencies),
         firstTurnAudibleResponseLatencyMs: summarizeLatencySeries(firstTurnAudibleLatencies),
         subsequentTurnAudibleResponseLatencyMs: summarizeLatencySeries(subsequentTurnAudibleLatencies),
@@ -330,6 +380,11 @@ export function createSessionTelemetry(binding, nowMs = () => performance.now(),
         backendOutcomeAckMs: summarizeLatencySeries(outcomeAckLatencies),
         sessionCleanupLatencyMs: cleanupSpan ? cleanupSpan.cleanupLatencyMs : null,
         rawSamples: Object.freeze({
+          sttFinalMs: Object.freeze(sttLatencies.slice()),
+          intentClassifyMs: Object.freeze(classifyLatencies.slice()),
+          llmFirstTokenMs: Object.freeze(llmFirstChunkLatencies.slice()),
+          llmCompleteMs: Object.freeze(llmCompleteLatencies.slice()),
+          ttsFirstFrameMs: Object.freeze(ttsFirstFrameLatencies.slice()),
           firstTurnAudibleMs: Object.freeze(firstTurnAudibleLatencies.slice()),
           subsequentTurnAudibleMs: Object.freeze(subsequentTurnAudibleLatencies.slice()),
           allAudibleMs: Object.freeze(audibleResponseLatencies.slice()),

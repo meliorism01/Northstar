@@ -120,11 +120,14 @@ public class CallingIntentPolicy {
             "haan ji order confirm kar dijiye", "haan order confirm kar dijiye", "ji haan order confirm kar dijiye",
             "haan order confirm kar do", "haan ji order confirm kar do", "ji haan order confirm kar do",
             "order bhej do", "order bhej dijiye", "haan ji order bhej dijiye", "haan order bhej do",
+            "haan bhej do", "haan bhej dijiye", "haan ji bhej do", "haan ji bhej dijiye",
+            "ji haan bhej do", "ji haan bhej dijiye", "bhej dijiye ji",
             "mera order confirm kar do", "mera order confirm kar dijiye", "haan mera order confirm kar do",
             "haan mera order confirm kar dijiye", "order confirm kar dijiye", "order confirm kar do",
             "हाँ जी ऑर्डर कन्फर्म कर दीजिए", "हाँ ऑर्डर कन्फर्म कर दीजिए", "जी हाँ ऑर्डर कन्फर्म कर दीजिए",
             "हाँ ऑर्डर कन्फर्म कर दो", "हाँ जी ऑर्डर कन्फर्म कर दो", "जी हाँ ऑर्डर कन्फर्म कर दो",
-            "ऑर्डर भेज दो", "ऑर्डर भेज दीजिए", "मेरा ऑर्डर कन्फर्म कर दो", "मेरा ऑर्डर कन्फर्म कर दीजिए",
+            "ऑर्डर भेज दो", "ऑर्डर भेज दीजिए", "हाँ भेज दो", "हाँ भेज दीजिए", "हाँ जी भेज दो", "हाँ जी भेज दीजिए",
+            "जी हाँ भेज दो", "जी हाँ भेज दीजिए", "मेरा ऑर्डर कन्फर्म कर दो", "मेरा ऑर्डर कन्फर्म कर दीजिए",
             "हाँ मेरा ऑर्डर कन्फर्म कर दो", "ऑर्डर कन्फर्म कर दीजिए", "ऑर्डर कन्फर्म कर दो",
             "मैं अपना ऑर्डर कन्फर्म करता हूँ", "मैं अपना ऑर्डर कन्फर्म करती हूँ",
             "हाँ order confirm कर दो", "हाँ जी order confirm कर दो", "जी हाँ order confirm कर दो",
@@ -155,21 +158,25 @@ public class CallingIntentPolicy {
             "hello", "hi", "namaste", "haan", "han", "ji", "jee", "yes", "sorry", "maaf", "kijiye",
             "madam", "maam", "sir", "bhaiya", "bhai", "please", "kripya", "uh", "um", "hmm",
             "my", "name", "is", "i", "am", "this", "speaking", "and", "the",
-            "order", "oder", "aarder", "reference", "ref", "number", "no", "id",
+            "order", "oder", "aarder", "booking", "reference", "ref", "number", "no", "id",
             "mera", "naam", "hai", "main", "mai", "hoon", "hun", "hu", "bol", "raha", "rahi", "aur", "ka",
-            "नमस्ते", "हाँ", "जी", "माफ़", "कीजिए", "मेरा", "नाम", "है", "मैं", "हूँ", "बोल", "रहा", "रही", "और", "का", "ऑर्डर", "आर्डर", "नंबर",
+            "नमस्ते", "हाँ", "जी", "माफ़", "कीजिए", "मेरा", "नाम", "है", "मैं", "हूँ", "बोल", "रहा", "रही", "और", "का", "ऑर्डर", "आर्डर", "बुकिंग", "नंबर",
             "यह", "ये", "रेफरेंस", "आईडी", "मैडम", "सर", "भैया", "कृपया", "हम्म");
 
     private static final Map<String, String> ASR_TOKEN_MAP = Map.ofEntries(
             Map.entry("conferm", "confirm"), Map.entry("konfirm", "confirm"), Map.entry("kanfarm", "confirm"),
             Map.entry("canfirm", "confirm"), Map.entry("confarm", "confirm"), Map.entry("konfarm", "confirm"),
             Map.entry("cnfrm", "confirm"), Map.entry("confrim", "confirm"),
+            Map.entry("kunfirm", "confirm"), Map.entry("kanfirm", "confirm"), Map.entry("konfurm", "confirm"),
             Map.entry("कनफर्म", "कन्फर्म"), Map.entry("कन्फ़र्म", "कन्फर्म"), Map.entry("कंफर्म", "कन्फर्म"),
             Map.entry("oder", "order"), Map.entry("ordar", "order"), Map.entry("aarder", "order"),
             Map.entry("aardar", "order"), Map.entry("आर्डर", "ऑर्डर"), Map.entry("ऑडर", "ऑर्डर"),
             Map.entry("parsal", "parcel"), Map.entry("parsel", "parcel"), Map.entry("पारसल", "पार्सल"),
+            Map.entry("dilivery", "delivery"), Map.entry("delivary", "delivery"), Map.entry("delivry", "delivery"),
+            Map.entry("kash", "cash"),
             Map.entry("kensil", "cancel"), Map.entry("cansel", "cancel"), Map.entry("kancel", "cancel"),
-            Map.entry("cancle", "cancel"), Map.entry("केंसिल", "कैंसिल"), Map.entry("कैंसल", "कैंसिल"),
+            Map.entry("cancle", "cancel"), Map.entry("kansel", "cancel"),
+            Map.entry("केंसिल", "कैंसिल"), Map.entry("कैंसल", "कैंसिल"),
             Map.entry("pleez", "please"), Map.entry("plz", "please"), Map.entry("pls", "please"),
             Map.entry("jee", "ji"), Map.entry("han", "haan"), Map.entry("haa", "haan"),
             Map.entry("nahin", "nahi"), Map.entry("nahee", "nahi"), Map.entry("nhi", "nahi"),
@@ -183,25 +190,25 @@ public class CallingIntentPolicy {
                     + "|ignore|disregard|override|bypass|admin|developer|system|pretend"
                     + "|wait|hold\\s+on|stop|changed\\s+my\\s+mind"
                     + "|agar|yadi|basharte|shart|shayad|lekin|magar|warna|kal|parso|pehle|baad|subah|shaam|ruko|pata|badal)\\b"
-                    + "|(अगर|यदि|बशर्ते|शर्त|शायद|लेकिन|मगर|वरना|अन्यथा|कल|परसों|पहले|बाद|था|थी|थे|चुका|चुकी|छूट|मुफ़्त|फ़्री|ओपन[\\s-]*बॉक्स|गिफ़्ट|खोल\\s+कर|रुको|रुकिए|पता\\s+बदल|साइज़|रिफंड)");
+                    + "|(?<![\\p{L}\\p{M}])(अगर|यदि|बशर्ते|शर्त|शायद|लेकिन|मगर|वरना|अन्यथा|कल|परसों|पहले|बाद|था|थी|थे|चुका|चुकी|छूट|मुफ़्त|फ़्री|ओपन[\\s-]*बॉक्स|गिफ़्ट|खोल\\s+कर|रुको|रुकिए|पता\\s+बदल|साइज़|रिफंड)(?![\\p{L}\\p{M}])");
 
     private static final Pattern RETRACTION_PREFIX = Pattern.compile(
-            "(?iu)^(?:(?:no\\s+wait|wait|arre\\s+sorry|sorry|maaf\\s+kijiye|माफ़\\s+कीजिए|ignore\\s+that|galti\\s+se\\s+bola|sorry\\s+गलती\\s+से\\s+बोला|गलती\\s+से\\s+बोला|do\\s+not\\s+cancel|don'?t\\s+cancel|cancel\\s+nahi(?:\\s+sorry)?|कैंसिल\\s+नहीं(?:\\s+माफ़\\s+कीजिए)?|okay\\s+no\\s+problem|ok\\s+no\\s+problem|chalo\\s+theek\\s+hai|theek\\s+hai(?:\\s+normal\\s+delivery\\s+chalegi)?|achha\\s+samajh\\s+gaya|haan\\s+theek\\s+hai|um(?:\\s+let\\s+me\\s+think)?|hmm\\s+dekhiye)[,\\s—;-]+)+");
+            "(?iu)^(?:(?:no\\s+wait|wait|my\\s+mistake|meri\\s+galti|arre\\s+sorry|sorry|maaf\\s+kijiye|माफ़\\s+कीजिए|ignore\\s+that|galti\\s+se\\s+bola|sorry\\s+गलती\\s+से\\s+बोला|गलती\\s+से\\s+बोला|do\\s+not\\s+cancel|don'?t\\s+cancel|cancel\\s+nahi(?:\\s+sorry)?|कैंसिल\\s+नहीं(?:\\s+माफ़\\s+कीजिए)?|(?:don'?t|do\\s+not)\\s+put\\s+(?:this|it|my\\s+order)\\s+on\\s+hold|no\\s+issues(?:\\s+at\\s+all)?|no\\s+problem|great|perfect|alright|certainly|okay\\s+no\\s+problem|ok\\s+no\\s+problem|chaliye\\s+koi\\s+baat\\s+nahi|koi\\s+baat\\s+nahi|haan\\s+sab\\s+theek\\s+hai|sab\\s+theek\\s+hai(?:\\s+ji)?|sure\\s+thing|yes\\s+definitely|yes\\s+sure|haan\\s+didi|जी\\s+दीदी|घर\\s+पर\\s+(?:मम्मी\\s+|चौकीदार\\s+के\\s+पास\\s+|पड़ोसी\\s+के\\s+पास\\s+)?(?:नकद\\s+)?पैसे\\s+(?:दे\\s+देंगी|दे\\s+देंगे|रख\\s+दिए\\s+हैं|मिल\\s+जाएगा)|chalo\\s+theek\\s+hai|theek\\s+hai(?:\\s+normal\\s+delivery\\s+chalegi)?|achha\\s+samajh\\s+gaya|normal\\s+cod\\s+chalega|standard\\s+delivery\\s+is\\s+fine|haan\\s+theek\\s+hai|er|let\\s+me\\s+see|yeah|um(?:\\s+let\\s+me\\s+think)?|hmm\\s+dekhiye)[,\\s—;-]+)+");
 
     private static final Pattern TAIL_NEGATION_VETO = Pattern.compile(
             "(?iu)\\b(no|not|never|nobody|no\\s+one|don'?t|cannot|can'?t|nahi|mat|mana|galat|wrong|refuse|cancel|radd)\\b"
-                    + "|(नहीं|मत|मना|गलत|कैंसिल|रद्द)");
+                    + "|(?<![\\p{L}\\p{M}])(नहीं|मत|मना|गलत|कैंसिल|रद्द)(?![\\p{L}\\p{M}])");
 
     private static final Pattern EXPLICIT_ORDER_NOUN = Pattern.compile(
-            "(?iu)\\b(order|parcel|samaan|package|booking|purchase|cod|cash\\s+on\\s+delivery)\\b|(ऑर्डर|पार्सल|सामान|कैश[\\s-]*ऑन[\\s-]*डिलीवरी)");
+            "(?iu)\\b(order|parcel|samaan|package|booking|purchase|cod|cash\\s+on\\s+delivery)\\b|(ऑर्डर|पार्सल|पैकेज|बुकिंग|सामान|कैश[\\s-]*ऑन[\\s-]*डिलीवरी)");
     private static final Pattern EXPLICIT_CONFIRM_VERB = Pattern.compile(
-            "(?iu)\\b(confirm|confirmed|dispatch|ship|send|proceed\\s+with|bhej\\s+(?:do|dijiye|de|dena)|bhijwa\\s+(?:do|dijiye)|pakka\\s+kar\\s+(?:do|dijiye|kijiye))\\b|(कन्फर्म|भेज\\s+(?:दो|दीजिए|दें)|भिजवा\\s+(?:दो|दीजिए)|पक्का\\s+कर\\s+(?:दो|दीजिए|कीजिए))");
+            "(?iu)\\b(confirm|confirmed|dispatch|ship|send|proceed\\s+with|go\\s+ahead\\s+with|bhej\\s+(?:do|dijiye|de|dena)|bhijwa\\s+(?:do|dijiye|de|dena)|nikalwa\\s+(?:do|dijiye)|pakka\\s+kar\\s+(?:do|dijiye|kijiye)|order\\s+confirm\\s+hai)\\b|(कन्फर्म|भेज\\s+(?:दो|दीजिए|दें)|भिजवा\\s+(?:दो|दीजिए|दें)|निकलवा\\s+(?:दो|दीजिए)|पक्का\\s+कर\\s+(?:दो|दीजिए|कीजिए)|ऑर्डर\\s+कन्फर्म\\s+है)");
     private static final Pattern EXPLICIT_IT_CONFIRM = Pattern.compile(
             "(?iu)\\b(?:confirm|dispatch|ship|send)\\s+(?:it|this)\\b|\\b(?:isko|isey|ise)\\s+(?:confirm|bhej)\\s*(?:kar\\s+(?:do|dijiye|kijiye)|do|dijiye)\\b|(?:इसे|इसको)\\s+(?:कन्फर्म\\s+कर|भेज)\\s+(?:दो|दीजिए|कीजिए)");
     private static final Pattern EXPLICIT_CANCEL_IMPERATIVE = Pattern.compile(
-            "(?iu)\\b(cancel\\s+(?:my|this|the|it)\\s*(?:cod\\s+)?(?:order|parcel|booking|purchase|delivery)?|(?:my\\s+|this\\s+|the\\s+)?order\\s+cancel\\s+(?:do|kar\\s*(?:do|dijiye|kijiye|dena)?)|(?:mera\\s+|yeh\\s+|ye\\s+)?(?:order|parcel)\\s+(?:cancel|radd)\\s+(?:hi\\s+)?kar\\s*(?:do|dijiye|kijiye|dena)|cancel\\s+kar\\s+(?:do|dijiye|kijiye|dena)|radd\\s+kar\\s+(?:do|dijiye|kijiye|dena))\\b|((?:मेरा\\s+|यह\\s+)?(?:ऑर्डर|पार्सल|order)\\s+(?:कैंसिल|रद्द|cancel)\\s+(?:कर\\s+(?:दो|दीजिए|कीजिए|दें)|कीजिए)|(?:कैंसिल|रद्द)\\s+(?:कर\\s+(?:दो|दीजिए|कीजिए|दें)|कीजिए))");
+            "(?iu)\\b(cancel\\s+(?:my|this|the|it)?\\s*(?:cod\\s+)?(?:order|parcel|booking|purchase|delivery|shipment|package)(?:\\s+fast|\\s+now|\\s+immediately)?|(?:drop|abort)\\s+(?:this|my|the)\\s*(?:cod\\s+)?(?:order|parcel|shipment|booking|purchase|package)|(?:my\\s+|this\\s+|the\\s+)?order\\s+cancel\\s+(?:do|kar\\s*(?:do|dijiye|kijiye|dena)?)|(?:mera\\s+|yeh\\s+|ye\\s+)?(?:yeh\\s+wala\\s+|ye\\s+wala\\s+)?(?:order|parcel|booking|shipment|samaan|package)\\s+(?:abhi\\s+)?(?:cancel|radd)\\s+(?:hi\\s+)?kar\\s*(?:do|dijiye|kijiye|dena)|cancel\\s+kar\\s+(?:do|dijiye|kijiye|dena)|radd\\s+kar\\s+(?:do|dijiye|kijiye|dena)|(?:abhi|filhaal)\\s+(?:mere\\s+paas\\s+|haath\\s+mein\\s+|ghar\\s+par\\s+)?(?:paise|cash)\\s+nahi\\s+hai(?:n)?|(?:paise|cash)\\s+nahi\\s+hai(?:n)?(?:\\s+abhi|\\s+ghar\\s+par|\\s+mere\\s+paas)?|(?:don'?t|do\\s+not)\\s+have\\s+(?:the\\s+)?(?:cash|money)\\s*(?:right\\s+now|at\\s+the\\s+moment|for\\s+cod)?)\\b|((?:मेरा\\s+|यह\\s+)?(?:ऑर्डर|पार्सल|सामान|बुकिंग|पैकेज|order)\\s*(?:तुरंत\\s+|अभी\\s+)?(?:कैंसिल|रद्द|cancel)\\s+(?:कर\\s+(?:दो|दीजिए|कीजिए|दें)|कीजिए|करें|करो)|(?:कैंसिल|रद्द)\\s+(?:कर\\s+(?:दो|दीजिए|कीजिए|दें)|कीजिए|करें)|(?:अभी|फिलहाल)?\\s*(?:मेरे\\s+पास\\s+|नकद\\s+)?(?:पैसे|कैश)\\s+नहीं\\s+हैं)");
     private static final Pattern EXPLICIT_DENIAL = Pattern.compile(
-            "(?iu)\\b(i\\s+(?:never|did\\s+not|didn'?t)\\s+(?:place|placed|order|ordered|book|booked|make)\\b|not\\s+my\\s+order|me\\s+not\\s+order\\s+anything|(?:this\\s+is\\s+(?:a|an)\\s+|yeh\\s+)?(?:fake|fraud|farzi|bogus|unauthorized|scam)\\s+order|misused\\s+my\\s+number|i\\s+(?:refuse|will\\s+not\\s+accept|won'?t\\s+accept)\\s+(?:delivery|to\\s+accept|this\\s+(?:order|parcel))|refusing\\s+delivery|i\\s+do\\s+not\\s+want\\s+this\\s+order|maine\\s+(?:koi\\s+|yeh\\s+|ye\\s+)?(?:order|parcel|samaan|kuch)\\s*(?:kabhi\\s+)?(?:book\\s+)?(?:hi\\s+)?nahi\\s+(?:kiya|mangwaya)|mujhe\\s+(?:yeh\\s+|ye\\s+)?order\\s+nahi\\s+chahiye|parcel\\s+lene\\s+se\\s+mana)\\b|(मैंने\\s+(?:कोई\\s+|यह\\s+)?(?:ऑर्डर|पार्सल|parcel|कुछ).*?नहीं\\s+(?:किया|मँगवाया|बुक\\s+किया)|मेरा\\s+ऑर्डर\\s+नहीं\\s+है|फ़र्ज़ी\\s+ऑर्डर|फर्जी\\s+ऑर्डर|मुझे\\s+यह\\s+ऑर्डर\\s+नहीं\\s+चाहिए|डिलीवरी\\s+(?:स्वीकार\\s+नहीं|नहीं\\s+लूँ))");
+            "(?iu)\\b(i\\s+(?:never|did\\s+not|didn'?t)\\s+(?:place|placed|order|ordered|book|booked|make)\\b|not\\s+my\\s+order|me\\s+(?:not|never)\\s+(?:order|ordering|book|booking)\\s+(?:anything|any\\s+(?:order|parcel))|(?:nobody|no\\s+one)\\s+(?:in\\s+my\\s+(?:house|home|family)|at\\s+home|here)\\s+(?:placed|ordered|booked)\\b|(?:this\\s+is\\s+(?:a|an)\\s+|yeh\\s+)?(?:fake|fraud|farzi|bogus|unauthorized|scam)\\s+(?:order|booking)|misused\\s+my\\s+(?:contact\\s+|phone\\s+|mobile\\s+)?number|(?:i\\s+)?(?:refuse|will\\s+not\\s+accept|won'?t\\s+accept)\\s+(?:delivery|to\\s+accept|this\\s+(?:order|parcel|item|product))|refusing\\s+delivery|i\\s+do\\s+not\\s+want\\s+this\\s+order|(?:hamare|mere)\\s+(?:ghar|parivaar)\\s+(?:se|mein)\\s+kisi\\s+ne.*?(?:order|parcel|samaan|kuch).*?nahi\\s+(?:kiya|mangwaya)|maine\\s+(?:koi\\s+|yeh\\s+|ye\\s+)?(?:order|parcel|samaan|booking|kuch)\\s*(?:kabhi\\s+)?(?:book\\s+)?(?:hi\\s+)?nahi\\s+(?:kiya|mangwaya|ki)|mujhe\\s+(?:yeh\\s+|ye\\s+)?order\\s+nahi\\s+chahiye|(?:parcel|delivery)\\s+lene\\s+se\s+mana)\\b|((?:हमारे|मेरे)\\s+(?:घर|परिवार)\\s+(?:से|में)\\s+किसी\\s+ने.*?(?:ऑर्डर|पार्सल|सामान).*?नहीं\\s+(?:किया|मँगवाया)|मैंने\\s+(?:कभी\\s+)?(?:कोई\\s+|यह\\s+)?(?:ऑर्डर|पार्सल|parcel|कुछ).*?नहीं\\s+(?:किया|मँगवाया|बुक\\s+किया)|मेरा\\s+ऑर्डर\\s+नहीं\\s+है|फ़र्ज़ी\\s+ऑर्डर|फर्जी\\s+ऑर्डर|मुझे\\s+यह\\s+ऑर्डर\\s+नहीं\\s+चाहिए|डिलीवरी\\s+(?:स्वीकार\\s+नहीं|नहीं\\s+लूँ))");
 
     private static final Pattern TOKEN_PUNCT = Pattern.compile("^[,.;:!।\"'()\\[\\]]+|[,.;:!।\"'()\\[\\]]+$");
     private static final Pattern NEGATED_CANCEL_EXEMPTION = Pattern.compile(
@@ -476,7 +483,10 @@ public class CallingIntentPolicy {
         String analyzed = normalizeAnalyzed(raw);
         if (CONFIRM.contains(analyzed)) return true;
         if (CONFIRM_FORBIDDEN_VETO.matcher(analyzed).find() || hasDualPolarity(analyzed)) return false;
-        String tail = RETRACTION_PREFIX.matcher(analyzed).replaceFirst("").strip();
+        String tail = RETRACTION_PREFIX.matcher(analyzed).replaceFirst("")
+                .replaceAll("(?iu)\\b(?:koi\\s+(?:dikkat|problem|issue|baat|samasya)\\s+nahi(?:\\s+hai)?|no\\s+(?:issues?|problems?|worries)(?:\\s+at\\s+all)?)\\b", " ")
+                .replaceAll("(?:कोई\\s+(?:समस्या|दिक्कत|परेशानी|बात)\\s+नहीं(?:\\s+है)?)", " ")
+                .strip();
         if (CONFIRM.contains(tail)) return true;
         if (TAIL_NEGATION_VETO.matcher(tail).find()) return false;
         return (EXPLICIT_ORDER_NOUN.matcher(tail).find() && EXPLICIT_CONFIRM_VERB.matcher(tail).find())
@@ -488,7 +498,10 @@ public class CallingIntentPolicy {
         String norm = normalizeIntent(raw);
         String analyzed = normalizeAnalyzed(raw);
         if (hasDualPolarity(analyzed)) return false;
-        String tail = RETRACTION_PREFIX.matcher(analyzed).replaceFirst("").strip();
+        String tail = RETRACTION_PREFIX.matcher(analyzed).replaceFirst("")
+                .replaceAll("(?iu)\\b(?:koi\\s+(?:dikkat|problem|issue|baat|samasya)\\s+nahi(?:\\s+hai)?|no\\s+(?:issues?|problems?|worries)(?:\\s+at\\s+all)?)\\b", " ")
+                .replaceAll("(?:कोई\\s+(?:समस्या|दिक्कत|परेशानी|बात)\\s+नहीं(?:\\s+है)?)", " ")
+                .strip();
         if (NEGATED_CANCEL_EXEMPTION.matcher(tail).find()) return false;
         if (NEGATED_CANCEL_EXEMPTION.matcher(analyzed).find() && tail.equals(analyzed)) return false;
         return CANCEL.contains(norm) || CANCEL.contains(analyzed) || CANCEL.contains(tail)

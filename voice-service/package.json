@@ -11,6 +11,8 @@
     "worker:dev": "node src/livekit-worker.js dev",
     "preflight:config": "node scripts/livekit-vobiz-preflight.mjs --offline",
     "preflight:cloud": "node scripts/livekit-vobiz-preflight.mjs",
+    "benchmark:v1": "node benchmarks/run-benchmark.mjs",
+    "benchmark:v2": "node benchmarks/run-benchmark-v2.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
@@ -22,6 +24,7 @@
     "@livekit/agents-plugin-silero": "1.2.6",
     "@livekit/rtc-node": "0.13.25",
     "livekit-server-sdk": "2.15.1",
+    "openai": "6.49.0",
     "zod": "3.25.76"
   },
   "license": "MIT"

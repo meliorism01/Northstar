@@ -33,7 +33,17 @@ import {
   verificationAgent,
 } from '../profiles/northstar-cod-verify/agent.js';
 import { createStaticPhraseAudioCache } from './lib/phrase-cache.js';
-import { isLikelyAgentEcho } from './lib/intent-recognizer.js';
+import {
+  hasNegatedCancellation,
+  isExplicitUnconditionalConfirmation,
+  isLikelyAgentEcho,
+} from './lib/intent-recognizer.js';
+import {
+  createLlmCircuitBreaker,
+  createOpenAiContextualInterpreter,
+  DEFAULT_OPENAI_HYBRID_MODEL,
+  resolveOpenAiModelConfig,
+} from './lib/openai-interpreter.js';
 import {
   DeterministicFallbackLLM,
   DeterministicStreamingSTT,
@@ -70,6 +80,7 @@ loadVoiceServiceEnvFile(undefined, process.env, { overrideKeys: VOICE_DOTENV_AUT
 
 const WORKER_MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const ACTIVE_ROOM_ADMISSIONS = new Set();
+const SHARED_LLM_CIRCUIT_BREAKER = createLlmCircuitBreaker();
 
 function openWorkerBudgetGuard(env) {
   const ledgerPath = env.VOICE_BUDGET_LEDGER_PATH || resolve(WORKER_MODULE_DIR, '../.data/live-budget-guard.sqlite');
@@ -201,13 +212,15 @@ export function buildLLM(plugins, env = process.env, options = {}) {
     return new DeterministicFallbackLLM(options.fakeLlmOptions || {});
   }
   const { llmEnabled } = resolveProviderProfile(env);
-  if (!llmEnabled || explicitProvider === 'disabled' || explicitProvider === 'none') {
+  if (!llmEnabled || explicitProvider === 'disabled' || explicitProvider === 'none' || options.useStructuredContextualInterpreter) {
     return undefined;
   }
+  const modelCfg = resolveOpenAiModelConfig(env);
   const instance = new plugins.openai.LLM({
-    model: env.OPENAI_MODEL || 'gpt-4o-mini',
-    temperature: 0.1,
-    maxCompletionTokens: 90,
+    model: modelCfg.model || DEFAULT_OPENAI_HYBRID_MODEL,
+    ...(modelCfg.includeTemperature ? { temperature: 0 } : {}),
+    maxCompletionTokens: modelCfg.maxOutputTokens,
+    store: false,
     toolChoice: 'required',
   });
   if (typeof instance.prewarm === 'function') {
@@ -458,6 +471,32 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let sttInstance = null;
   let llmInstance = null;
   let ttsInstance = null;
+  let dialogueRef = null;
+  const usePhase4CStructuredInterpreter = Boolean(
+    deps.structuredInterpreter ||
+    deps.openAiClient ||
+    (readiness.mode === VoiceRuntimeMode.LIVE_PROVIDER_WEBRTC && readiness.llmEnabled && !deps.useLegacyPluginLlm),
+  );
+  const sessionStructuredInterpreter = deps.structuredInterpreter || (
+    usePhase4CStructuredInterpreter
+      ? createOpenAiContextualInterpreter({
+        enabled: readiness.llmEnabled !== false,
+        env: effectiveEnv,
+        client: deps.openAiClient || null,
+        fetchImpl: deps.openAiFetch,
+        circuitBreaker: deps.llmCircuitBreaker || SHARED_LLM_CIRCUIT_BREAKER,
+        usageTracker,
+        sessionId: ctx.callSessionId,
+        validators: {
+          canConfirmDeterministically: isExplicitUnconditionalConfirmation,
+          hasNegatedCancel: hasNegatedCancellation,
+        },
+        telemetry,
+        getCurrentEpoch: () => dialogueRef?.currentEpoch?.(),
+        nowMs,
+      })
+      : null
+  );
   let activeSpeech = null;
   let lastTtsEndedAtMs = -Infinity;
   let consecutiveBargeInFrames = 0;
@@ -577,7 +616,10 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         onProviderRequest: markProviderRequestInitiated,
         onProviderError: e => recordProviderError(e?.stage || 'STT', e?.message),
       });
-      llmInstance = buildLLM(plugins, effectiveEnv, { fakeLlmOptions: deps.fakeLlmOptions });
+      llmInstance = buildLLM(plugins, effectiveEnv, {
+        fakeLlmOptions: deps.fakeLlmOptions,
+        useStructuredContextualInterpreter: Boolean(sessionStructuredInterpreter),
+      });
       ttsInstance = buildTTS(lang, plugins, effectiveEnv, {
         onFirstFrame: ({ atMs }) => { latestTtsFirstFrameAtMs = atMs ?? nowMs(); },
         onProviderRequest: markProviderRequestInitiated,
@@ -852,6 +894,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     const cleanupStart = nowMs();
     clearTimeout(sessionDeadline);
     clearTimeout(classifyDeadline);
+    sessionStructuredInterpreter?.cancelActiveRequest?.('SESSION_CLEANUP');
     try {
       if (typeof session.close === 'function') await session.close();
     } catch {
@@ -968,6 +1011,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       telemetry,
       nowMs,
       llmEnabled: readiness.llmEnabled !== false,
+      structuredInterpreter: sessionStructuredInterpreter,
       retainCustomerLanguage: env.CALLING_RETAIN_LANGUAGE !== 'false',
       ...(deps.maxIdentityRetries !== undefined ? { maxIdentityRetries: deps.maxIdentityRetries } : {}),
       ...(deps.maxClarifications !== undefined ? { maxClarifications: deps.maxClarifications } : {}),
@@ -975,6 +1019,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       ...(deps.maxTotalTurns !== undefined ? { maxTotalTurns: deps.maxTotalTurns } : {}),
     },
   );
+  dialogueRef = dialogue;
 
   if (typeof jobCtx.room?.on === 'function') {
     if (isSipSession) {

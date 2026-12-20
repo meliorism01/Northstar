@@ -100,9 +100,9 @@ export const IDENTITY_FRAMING_WORDS = new Set([
   'hello', 'hi', 'namaste', 'haan', 'han', 'ji', 'jee', 'yes', 'sorry', 'maaf', 'kijiye',
   'madam', 'maam', 'sir', 'bhaiya', 'bhai', 'please', 'kripya', 'uh', 'um', 'hmm',
   'my', 'name', 'is', 'i', 'am', 'this', 'speaking', 'and', 'the',
-  'order', 'oder', 'aarder', 'reference', 'ref', 'number', 'no', 'id',
+  'order', 'oder', 'aarder', 'booking', 'reference', 'ref', 'number', 'no', 'id',
   'mera', 'naam', 'hai', 'main', 'mai', 'hoon', 'hun', 'hu', 'bol', 'raha', 'rahi', 'aur', 'ka',
-  'नमस्ते', 'हाँ', 'जी', 'माफ़', 'कीजिए', 'मेरा', 'नाम', 'है', 'मैं', 'हूँ', 'बोल', 'रहा', 'रही', 'और', 'का', 'ऑर्डर', 'आर्डर', 'नंबर',
+  'नमस्ते', 'हाँ', 'जी', 'माफ़', 'कीजिए', 'मेरा', 'नाम', 'है', 'मैं', 'हूँ', 'बोल', 'रहा', 'रही', 'और', 'का', 'ऑर्डर', 'आर्डर', 'बुकिंग', 'नंबर',
   'यह', 'ये', 'रेफरेंस', 'आईडी', 'मैडम', 'सर', 'भैया', 'कृपया', 'हम्म',
 ]);
 
@@ -207,8 +207,8 @@ function consumeReferenceAtom(tokens, index, currentAcc = '') {
   if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tok) && !IDENTITY_FRAMING_WORDS.has(tok) && /\d/.test(tok)) {
     return { chars: tok.replace(/-/g, ''), consumed: 1, separator: false, compactWithDigits: true };
   }
-  // Short prefix before digits/separator (e.g. "ord" in "ord 1001" or "ord dash 1001")
-  if (/^[a-z]{2,5}$/.test(tok) && !IDENTITY_FRAMING_WORDS.has(tok) && index + 1 < tokens.length) {
+  // Short prefix before digits/separator (e.g. "ord" in "ord 1001", "ref" in "ref 1001" when followed directly by digits/separator)
+  if (/^[a-z]{2,5}$/.test(tok) && (!IDENTITY_FRAMING_WORDS.has(tok) || tok === 'ref') && index + 1 < tokens.length) {
     const next = tokens[index + 1];
     if (SPOKEN_SEPARATORS.has(next) || SINGLE_DIGIT_WORDS.has(next) || TWO_DIGIT_WORDS.has(next) ||
         REPEAT_MULTIPLIERS.has(next) || /^\d+$/.test(next)) {

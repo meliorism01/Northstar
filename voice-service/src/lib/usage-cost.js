@@ -16,7 +16,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const PRICING_SNAPSHOT_DATE = '2026-12-19';
+export const PRICING_SNAPSHOT_DATE = '2026-12-20';
 
 export const DEFAULT_PRICING_CONFIG = Object.freeze({
   snapshotDate: PRICING_SNAPSHOT_DATE,
@@ -42,13 +42,49 @@ export const DEFAULT_PRICING_CONFIG = Object.freeze({
     'openai:gpt-4o-transcribe': { unit: 'per_second_usd', rateUsd: 0.006 / 60, source: 'OpenAI gpt-4o-transcribe ($0.006/min)' },
   }),
   llm: Object.freeze({
-    'fake:deterministic': { inputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Local deterministic fake LLM' },
-    'none:disabled': { inputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Contextual LLM explicitly disabled (Sarvam-only profile)' },
-    // Official OpenAI pricing (2026-12): gpt-4.1-nano ($0.10/$0.40 per 1M), gpt-4o-mini ($0.15/$0.60 per 1M)
-    'openai:gpt-4.1-nano': { inputPer1MUsd: 0.10, outputPer1MUsd: 0.40, source: 'OpenAI gpt-4.1-nano ($0.10/$0.40 per 1M tokens)' },
-    'openai:gpt-4o-mini': { inputPer1MUsd: 0.15, outputPer1MUsd: 0.60, source: 'OpenAI gpt-4o-mini ($0.15/$0.60 per 1M tokens)' },
+    'fake:deterministic': { inputPer1MUsd: 0, cachedInputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Local deterministic fake LLM' },
+    'none:disabled': { inputPer1MUsd: 0, cachedInputPer1MUsd: 0, outputPer1MUsd: 0, source: 'Contextual LLM explicitly disabled (Sarvam-only profile)' },
+    // Official OpenAI pricing verified against platform.openai.com (2026-12-20):
+    // gpt-6-luna (<272K context): $0.10 / 1M input, $0.01 / 1M cached input, $0.125 / 1M cache write, $0.50 / 1M output
+    'openai:gpt-6-luna': {
+      inputPer1MUsd: 0.10,
+      cachedInputPer1MUsd: 0.01,
+      cacheWritePer1MUsd: 0.125,
+      outputPer1MUsd: 0.50,
+      source: 'OpenAI gpt-6-luna official pricing ($0.10/1M in, $0.01/1M cached in, $0.50/1M out)',
+    },
+    'openai:gpt-5-nano': {
+      inputPer1MUsd: 0.05,
+      cachedInputPer1MUsd: 0.005,
+      outputPer1MUsd: 0.40,
+      source: 'OpenAI gpt-5-nano official pricing ($0.05/1M in, $0.005/1M cached in, $0.40/1M out)',
+    },
+    'openai:gpt-4.1-nano': {
+      inputPer1MUsd: 0.10,
+      cachedInputPer1MUsd: 0.025,
+      outputPer1MUsd: 0.40,
+      source: 'OpenAI gpt-4.1-nano ($0.10/$0.025 cached/$0.40 per 1M tokens)',
+    },
+    'openai:gpt-4.1-mini': {
+      inputPer1MUsd: 0.40,
+      cachedInputPer1MUsd: 0.10,
+      outputPer1MUsd: 1.60,
+      source: 'OpenAI gpt-4.1-mini ($0.40/$0.10 cached/$1.60 per 1M tokens)',
+    },
+    'openai:gpt-5-mini': {
+      inputPer1MUsd: 0.25,
+      cachedInputPer1MUsd: 0.025,
+      outputPer1MUsd: 2.00,
+      source: 'OpenAI gpt-5-mini ($0.25/$0.025 cached/$2.00 per 1M tokens)',
+    },
+    'openai:gpt-4o-mini': {
+      inputPer1MUsd: 0.15,
+      cachedInputPer1MUsd: 0.075,
+      outputPer1MUsd: 0.60,
+      source: 'OpenAI gpt-4o-mini ($0.15/$0.075 cached/$0.60 per 1M tokens)',
+    },
     // Official Google Gemini pricing (2026-12): gemini-2.5-flash-lite ($0.10/$0.40 per 1M)
-    'google:gemini-2.5-flash-lite': { inputPer1MUsd: 0.10, outputPer1MUsd: 0.40, source: 'Google Gemini 2.5 Flash-Lite ($0.10/$0.40 per 1M tokens)' },
+    'google:gemini-2.5-flash-lite': { inputPer1MUsd: 0.10, cachedInputPer1MUsd: 0.025, outputPer1MUsd: 0.40, source: 'Google Gemini 2.5 Flash-Lite ($0.10/$0.40 per 1M tokens)' },
     // Official Sarvam LLM pricing (2026-12): sarvam-105b (INR 10 / INR 25 per 1M tokens)
     'sarvam:sarvam-105b': { unit: 'per_1m_inr', inputPer1MInr: 10.0, outputPer1MInr: 25.0, source: 'Sarvam AI sarvam-105b (INR 10/INR 25 per 1M tokens)' },
   }),
@@ -112,11 +148,17 @@ export function computeUsageCostEstimate(usage = {}, pricing = DEFAULT_PRICING_C
     ? (usage.sttAudioSeconds || 0) * sttSpec.rateInr
     : (usage.sttAudioSeconds || 0) * (sttSpec.rateUsd || 0) * usdToInr;
 
+  const totalInTokens = Math.max(0, Number(usage.llmInputTokens || 0));
+  const cachedInTokens = Math.min(totalInTokens, Math.max(0, Number(usage.llmCachedInputTokens || 0)));
+  const uncachedInTokens = Math.max(0, totalInTokens - cachedInTokens);
+  const outTokens = Math.max(0, Number(usage.llmOutputTokens || 0));
+
   const llmInr = llmSpec.unit === 'per_1m_inr'
-    ? (((usage.llmInputTokens || 0) * (llmSpec.inputPer1MInr || 0)) +
-      ((usage.llmOutputTokens || 0) * (llmSpec.outputPer1MInr || 0))) / 1_000_000
-    : ((((usage.llmInputTokens || 0) * (llmSpec.inputPer1MUsd || 0)) +
-      ((usage.llmOutputTokens || 0) * (llmSpec.outputPer1MUsd || 0))) / 1_000_000) * usdToInr;
+    ? (((totalInTokens * (llmSpec.inputPer1MInr || 0)) +
+      (outTokens * (llmSpec.outputPer1MInr || 0))) / 1_000_000)
+    : ((((uncachedInTokens * (llmSpec.inputPer1MUsd || 0)) +
+      (cachedInTokens * (llmSpec.cachedInputPer1MUsd ?? llmSpec.inputPer1MUsd ?? 0)) +
+      (outTokens * (llmSpec.outputPer1MUsd || 0))) / 1_000_000) * usdToInr);
 
   const ttsInr = ttsSpec.unit === 'per_char_inr'
     ? (usage.ttsBillableCharacters || 0) * ttsSpec.rateInr
@@ -371,8 +413,20 @@ export function createSessionUsageTracker({
   const startedAtMs = nowMs();
   let sttAudioSeconds = 0;
   let llmInputTokens = 0;
+  let llmCachedInputTokens = 0;
   let llmOutputTokens = 0;
+  let llmReasoningTokens = 0;
   let llmRequests = 0;
+  const llmFailures = {
+    timeout: 0,
+    rateLimit: 0,
+    authOrAccess: 0,
+    schemaOrMalformed: 0,
+    cancelled: 0,
+    circuitOpen: 0,
+    capExceeded: 0,
+    other: 0,
+  };
   let ttsGeneratedCharacters = 0;
   let ttsCachedCharacters = 0;
   let ttsAudioSeconds = 0;
@@ -384,10 +438,16 @@ export function createSessionUsageTracker({
     addSttAudioSeconds(sec) {
       if (typeof sec === 'number' && Number.isFinite(sec) && sec > 0) sttAudioSeconds += sec;
     },
-    addLlmUsage({ inputTokens = 0, outputTokens = 0 } = {}) {
+    addLlmUsage({ inputTokens = 0, cachedInputTokens = 0, outputTokens = 0, reasoningTokens = 0 } = {}) {
       llmRequests++;
       if (inputTokens > 0) llmInputTokens += inputTokens;
+      if (cachedInputTokens > 0) llmCachedInputTokens += Math.min(inputTokens || cachedInputTokens, cachedInputTokens);
       if (outputTokens > 0) llmOutputTokens += outputTokens;
+      if (reasoningTokens > 0) llmReasoningTokens += reasoningTokens;
+    },
+    recordLlmFailure(reason = 'other') {
+      if (Object.hasOwn(llmFailures, reason)) llmFailures[reason]++;
+      else llmFailures.other++;
     },
     addTtsUsage({ characters = 0, audioSeconds = 0, cached = false } = {}) {
       if (characters > 0) {
@@ -420,7 +480,13 @@ export function createSessionUsageTracker({
         sttAudioSeconds: round6(sttAudioSeconds),
         llmRequests,
         llmInputTokens,
+        llmCachedInputTokens,
         llmOutputTokens,
+        llmReasoningTokens,
+        llmFailures: Object.freeze({
+          ...llmFailures,
+          total: Object.values(llmFailures).reduce((a, b) => a + b, 0),
+        }),
         ttsBillableCharacters: ttsGeneratedCharacters,
         ttsCachedCharacters,
         ttsTotalCharacters: ttsGeneratedCharacters + ttsCachedCharacters,
@@ -477,6 +543,20 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       audio_generated INTEGER NOT NULL DEFAULT 0,
       conversation_established INTEGER NOT NULL DEFAULT 0,
       failure_reason TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS llm_usage_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      model_key TEXT NOT NULL,
+      status TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      estimated_inr REAL NOT NULL DEFAULT 0,
+      latency_ms REAL NOT NULL DEFAULT 0,
+      failure_code TEXT,
+      created_at INTEGER NOT NULL
     );
   `);
 
@@ -745,6 +825,66 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       return db.prepare('SELECT * FROM budget_reservations ORDER BY created_at DESC, rowid DESC LIMIT ?').all(bounded);
     },
 
+    recordLlmEvent({
+      sessionId,
+      modelKey = 'openai:gpt-6-luna',
+      status = 'COMPLETED',
+      inputTokens = 0,
+      cachedInputTokens = 0,
+      outputTokens = 0,
+      estimatedInr = 0,
+      latencyMs = 0,
+      failureCode = null,
+      nowSec = Math.floor(Date.now() / 1000),
+    } = {}) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return null;
+      db.prepare(`
+        INSERT INTO llm_usage_events (
+          session_id, model_key, status, input_tokens, cached_input_tokens,
+          output_tokens, estimated_inr, latency_ms, failure_code, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        sessionId.trim().slice(0, 128),
+        String(modelKey || 'openai:gpt-6-luna').slice(0, 64),
+        String(status || 'COMPLETED').slice(0, 48),
+        Math.max(0, Math.round(Number(inputTokens || 0))),
+        Math.max(0, Math.round(Number(cachedInputTokens || 0))),
+        Math.max(0, Math.round(Number(outputTokens || 0))),
+        round6(estimatedInr),
+        round6(latencyMs),
+        failureCode ? String(failureCode).slice(0, 80) : null,
+        nowSec,
+      );
+      return this.llmUsageSummary();
+    },
+
+    llmUsageSummary() {
+      const row = db.prepare(`
+        SELECT COUNT(*) AS total_events,
+               SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_events,
+               SUM(CASE WHEN status = 'TIMEOUT' THEN 1 ELSE 0 END) AS timeout_events,
+               SUM(CASE WHEN status NOT IN ('COMPLETED', 'CANCELLED') THEN 1 ELSE 0 END) AS failed_events,
+               SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled_events,
+               COALESCE(SUM(input_tokens), 0) AS input_tokens,
+               COALESCE(SUM(cached_input_tokens), 0) AS cached_input_tokens,
+               COALESCE(SUM(output_tokens), 0) AS output_tokens,
+               COALESCE(SUM(estimated_inr), 0) AS estimated_inr
+          FROM llm_usage_events
+      `).get();
+      return Object.freeze({
+        totalEvents: Number(row?.total_events || 0),
+        completedEvents: Number(row?.completed_events || 0),
+        timeoutEvents: Number(row?.timeout_events || 0),
+        failedEvents: Number(row?.failed_events || 0),
+        cancelledEvents: Number(row?.cancelled_events || 0),
+        inputTokens: Number(row?.input_tokens || 0),
+        cachedInputTokens: Number(row?.cached_input_tokens || 0),
+        outputTokens: Number(row?.output_tokens || 0),
+        estimatedInr: round6(row?.estimated_inr || 0),
+      });
+    },
+
     checkMidSessionBounds(usageSnapshot) {
       if (!usageSnapshot) return { ok: true };
       if ((usageSnapshot.llmRequests || 0) > limits.maxLlmRequests) {
@@ -1007,5 +1147,115 @@ export function computePilotTelephonyCostScenarios() {
       { ringingSeconds: 20, connectedSeconds: 90, sttAudioSeconds: 75, ttsBillableCharacters: 900 },
       lkCloudIndiaPlusVobiz,
     ),
+  });
+}
+
+/**
+ * Compares deterministic-only (`SARVAM_ONLY`) against hybrid contextual operation
+ * (`SARVAM_OPENAI_HYBRID` with `gpt-6-luna`, `gpt-5-nano`, `gpt-4.1-nano`, `gpt-4.1-mini`, `gpt-4o-mini`)
+ * across 20s–90s call durations, computing exact incremental LLM cost per attempted call,
+ * per completed call, and per verified COD order.
+ */
+export function computeHybridVsDeterministicCostComparison({
+  durationsSec = [20, 30, 45, 60, 90],
+  llmInvocationRatePerPostVerifyTurn = 0.055,
+  avgPromptTokensPerLlmCall = 260,
+  avgCachedPromptTokensPerLlmCall = 175,
+  avgOutputTokensPerLlmCall = 72,
+  sipBillingMode = 'PER_SECOND_SIP',
+  sipRatePerMinuteInr = 0.65,
+  unansweredAttemptRate = 0.22,
+  connectedVerificationYield = 0.72,
+  pricing = DEFAULT_PRICING_CONFIG,
+} = {}) {
+  const baselineMatrix = computeCallDurationEconomicsMatrix({
+    durationsSec,
+    llmModelKey: 'none:disabled',
+    fastPathHitRate: 1,
+    sipBillingMode,
+    sipRatePerMinuteInr,
+    unansweredAttemptRate,
+    connectedVerificationYield,
+    pricing,
+  });
+
+  const candidateModels = [
+    'openai:gpt-6-luna',
+    'openai:gpt-5-nano',
+    'openai:gpt-4.1-nano',
+    'openai:gpt-4.1-mini',
+    'openai:gpt-4o-mini',
+  ];
+
+  const comparisons = candidateModels.map(modelKey => {
+    const modelRows = baselineMatrix.rows.map(baseRow => {
+      const postVerifyTurns = baseRow.durationSeconds <= 30 ? 1 : (baseRow.durationSeconds <= 45 ? 2 : (baseRow.durationSeconds <= 60 ? 3 : 4));
+      const expectedLlmCalls = postVerifyTurns * llmInvocationRatePerPostVerifyTurn;
+      const uncachedEst = computeUsageCostEstimate({
+        sttModelKey: 'fake:deterministic',
+        ttsModelKey: 'fake:deterministic',
+        llmModelKey: modelKey,
+        llmInputTokens: expectedLlmCalls * avgPromptTokensPerLlmCall,
+        llmCachedInputTokens: 0,
+        llmOutputTokens: expectedLlmCalls * avgOutputTokensPerLlmCall,
+      }, pricing);
+      const cachedEst = computeUsageCostEstimate({
+        sttModelKey: 'fake:deterministic',
+        ttsModelKey: 'fake:deterministic',
+        llmModelKey: modelKey,
+        llmInputTokens: expectedLlmCalls * avgPromptTokensPerLlmCall,
+        llmCachedInputTokens: expectedLlmCalls * avgCachedPromptTokensPerLlmCall,
+        llmOutputTokens: expectedLlmCalls * avgOutputTokensPerLlmCall,
+      }, pricing);
+
+      const incCompletedUncachedInr = uncachedEst.breakdownInr.llmInr;
+      const incCompletedCachedInr = cachedEst.breakdownInr.llmInr;
+      const incAttemptedCachedInr = (1 - unansweredAttemptRate) * incCompletedCachedInr;
+      const connectedSuccessProb = Math.max(0.05, (1 - unansweredAttemptRate) * connectedVerificationYield);
+      const incVerifiedOrderCachedInr = incAttemptedCachedInr / connectedSuccessProb;
+
+      const hybridCompletedCachedInr = round6(baseRow.costPerCompletedCallInr + incCompletedCachedInr);
+      const hybridAttemptedCachedInr = round6(baseRow.costPerAttemptedCallInr + incAttemptedCachedInr);
+      const hybridVerifiedCachedInr = round6(baseRow.costPerVerifiedOrderInr + incVerifiedOrderCachedInr);
+
+      return Object.freeze({
+        durationSeconds: baseRow.durationSeconds,
+        expectedLlmCallsPerConnectedSession: round6(expectedLlmCalls),
+        deterministicCompletedInr: baseRow.costPerCompletedCallInr,
+        hybridCompletedCachedInr,
+        hybridCompletedUncachedInr: round6(baseRow.costPerCompletedCallInr + incCompletedUncachedInr),
+        incrementalLlmPerCompletedCallCachedInr: round6(incCompletedCachedInr),
+        incrementalLlmPerCompletedCallUncachedInr: round6(incCompletedUncachedInr),
+        incrementalLlmPerAttemptedCallCachedInr: round6(incAttemptedCachedInr),
+        incrementalLlmPerVerifiedOrderCachedInr: round6(incVerifiedOrderCachedInr),
+        hybridAttemptedCachedInr,
+        hybridVerifiedOrderCachedInr: hybridVerifiedCachedInr,
+        meetsOneInrRoutineTarget: hybridCompletedCachedInr <= 1.0,
+      });
+    });
+
+    return Object.freeze({
+      llmModelKey: modelKey,
+      pricingSource: pricing.llm[modelKey]?.source || 'Configured LLM rate',
+      rows: Object.freeze(modelRows),
+    });
+  });
+
+  return Object.freeze({
+    pricingSnapshotDate: pricing.snapshotDate || PRICING_SNAPSHOT_DATE,
+    usdToInr: pricing.usdToInr,
+    assumptions: Object.freeze({
+      llmInvocationRatePerPostVerifyTurn,
+      avgPromptTokensPerLlmCall,
+      avgCachedPromptTokensPerLlmCall,
+      avgOutputTokensPerLlmCall,
+      sipBillingMode,
+      sipRatePerMinuteInr,
+      unansweredAttemptRate,
+      connectedVerificationYield,
+      exclusions: 'Excludes 18% GST, monthly DID fixed rental (~INR 250/mo), and optional LiveKit Cloud SIP media surcharge (~USD 0.01/min when not self-hosted).',
+    }),
+    deterministicBaseline: baselineMatrix,
+    hybridModels: Object.freeze(comparisons),
   });
 }

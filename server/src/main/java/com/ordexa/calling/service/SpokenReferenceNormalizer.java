@@ -257,7 +257,9 @@ final class SpokenReferenceNormalizer {
         if (COMPACT_ALNUM_TOKEN.matcher(tok).matches() && !framingWords.contains(tok) && hasDigit(tok)) {
             return new Atom(tok.replace("-", ""), 1, false, false, false, true);
         }
-        if (SHORT_PREFIX_TOKEN.matcher(tok).matches() && !framingWords.contains(tok) && index + 1 < tokens.size()) {
+        if (SHORT_PREFIX_TOKEN.matcher(tok).matches()
+                && (!framingWords.contains(tok) || "ref".equals(tok))
+                && index + 1 < tokens.size()) {
             String next = tokens.get(index + 1);
             if (SPOKEN_SEPARATORS.contains(next) || SINGLE_DIGIT_WORDS.containsKey(next)
                     || TWO_DIGIT_WORDS.containsKey(next) || REPEAT_MULTIPLIERS.containsKey(next)
