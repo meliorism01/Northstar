@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -99,6 +100,17 @@ public class VoiceLabController {
         return ResponseEntity.ok(ApiResponse.success(
                 "Voice Lab TTS diagnostic completed",
                 voiceLabService.runTtsDiagnostic(request),
+                clock));
+    }
+
+    @GetMapping("/telephony-preflight")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('ADMIN')")
+    @Operation(summary = "Execute read-only LiveKit Cloud + Vobiz outbound SIP preflight check (zero calls, zero secrets)")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getTelephonyPreflight(
+            @RequestParam(name = "liveCloud", defaultValue = "false") boolean liveCloud) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Read-only telephony preflight completed",
+                voiceLabService.runTelephonyPreflight(liveCloud),
                 clock));
     }
 }

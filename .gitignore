@@ -8,7 +8,10 @@ dist/
 .env
 .env.local
 .env.*.local
+*.pilot.env
+*voice-pilot*.env
 server/.env
+voice-service/.env
 
 # Local PostgreSQL cluster data directory & database dumps
 .pgdata/

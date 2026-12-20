@@ -1,19 +1,40 @@
 /**
- * Safe local `.env` loader and secret-free credential readiness inspector for `voice-service`.
+ * Safe local `.env` loader, 4-profile environment isolator (`LOCAL_DEV`, `LOCAL_VOICE_LAB`,
+ * `CLOUD_PREFLIGHT`, `AUTHORIZED_PSTN_PILOT`), and secret/PII redaction utilities for `voice-service`.
  *
  * Security invariants:
- * - Never overwrites variables already set in `process.env`.
- * - Never returns, logs, or serializes secret values, prefixes, or hashes — only variable names
- *   and boolean readiness flags (`present`, `placeholderDetected`, `valid`, `requirement`).
+ * - Never overwrites variables already set in `process.env` unless explicitly listed in `overrideKeys`.
+ * - Never loads `%LOCALAPPDATA%\Northstar\voice-pilot.env` into `LOCAL_DEV` or `LOCAL_VOICE_LAB`
+ *   processes, ensuring cloud pilot credentials can never override the local browser laboratory.
+ * - Never returns, logs, or serializes secret values, prefixes, hashes, or unmasked phone numbers —
+ *   only variable names, boolean readiness flags, and masked E.164 identifiers (`+91******3210`).
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_VOICE_ENV_PATH = resolve(__dirname, '../../.env');
+export const DEFAULT_SERVER_ENV_PATH = resolve(__dirname, '../../../server/.env');
+export const DEFAULT_VOICE_LAB_ENV_PATH = resolve(__dirname, '../../../server/target/phase0/voice-lab.env');
 
-const PLACEHOLDER_PATTERN = /^(?:your[_-]|changeme|replace[_-]?me|placeholder|todo|xxx+|sk-xxx+|northstar-dev-|insert[_-])/i;
+export function resolveDefaultPilotEnvPath(env = process.env) {
+  if (typeof env?.NORTHSTAR_PILOT_ENV_PATH === 'string' && env.NORTHSTAR_PILOT_ENV_PATH.trim()) {
+    return resolve(env.NORTHSTAR_PILOT_ENV_PATH.trim());
+  }
+  const localAppData = env?.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+  return join(localAppData, 'Northstar', 'voice-pilot.env');
+}
+
+export const VoiceEnvironmentProfile = Object.freeze({
+  LOCAL_DEV: 'LOCAL_DEV',
+  LOCAL_VOICE_LAB: 'LOCAL_VOICE_LAB',
+  CLOUD_PREFLIGHT: 'CLOUD_PREFLIGHT',
+  AUTHORIZED_PSTN_PILOT: 'AUTHORIZED_PSTN_PILOT',
+});
+
+const PLACEHOLDER_PATTERN = /^(?:your[_-]|changeme|replace[_-]?me|placeholder|todo|xxx+|sk-xxx+|northstar-dev-|insert[_-]|st_replace|\+91x+)/i;
 
 export const VOICE_DOTENV_AUTHORITATIVE_KEYS = Object.freeze([
   'VOICE_PROVIDER_PROFILE',
@@ -26,12 +47,138 @@ export const VOICE_DOTENV_AUTHORITATIVE_KEYS = Object.freeze([
   'OPENAI_MODEL',
   'CALLING_LLM_ENABLED',
   'LIVE_BUDGET_LIMIT_INR',
+  'LIVE_BUDGET_MAX_ATTEMPTS',
 ]);
+
+export const CLOUD_TELEPHONY_ISOLATED_KEYS = Object.freeze([
+  'LIVEKIT_SIP_TRUNK_ID_VOBIZ',
+  'LIVEKIT_SIP_TRUNK_ID_TWILIO',
+  'LIVEKIT_SIP_TRUNK_ID',
+  'CALLING_SIP_CALLER_ID',
+  'CALLING_PROVISIONED_CALLER_IDS',
+  'CALLING_PILOT_ALLOWLIST_E164',
+  'VOBIZ_SIP_DOMAIN',
+  'VOBIZ_SIP_USERNAME',
+  'VOBIZ_SIP_PASSWORD',
+  'VOBIZ_KYC_STATUS',
+  'VOBIZ_TRIAL_OUTBOUND_ELIGIBLE',
+  'LIVEKIT_CLOUD_DATA_REGION',
+]);
+
+export const SENSITIVE_ENV_KEY_NAMES = Object.freeze([
+  'LIVEKIT_API_KEY',
+  'LIVEKIT_API_SECRET',
+  'SARVAM_API_KEY',
+  'OPENAI_API_KEY',
+  'ELEVENLABS_API_KEY',
+  'CALLING_WEBHOOK_SECRET',
+  'CALLING_EVIDENCE_SECRET',
+  'VOBIZ_SIP_PASSWORD',
+  'VOBIZ_SIP_USERNAME',
+  'JWT_SECRET',
+  'DB_PASSWORD',
+  'SPRING_DATASOURCE_PASSWORD',
+  'SUPABASE_SERVICE_ROLE_KEY',
+]);
+
+/**
+ * Validates that `rawUrl` is a well-formed `wss://<subdomain>.livekit.cloud` URL
+ * (supporting regional subdomains such as `<proj>.india.rtc.livekit.cloud` while
+ * rejecting suffix-spoofed domains like `foo.livekit.cloud.evil.com` or embedded credentials).
+ */
+export function isValidLiveKitCloudUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'wss:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith('.livekit.cloud') || host === 'livekit.cloud') return false;
+    const prefix = host.slice(0, -'.livekit.cloud'.length);
+    if (!prefix) return false;
+    return prefix
+      .split('.')
+      .every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates that `rawUrl` is a local loopback WebSocket URL (`ws://127.0.0.1[:port]` or `ws://localhost[:port]`).
+ */
+export function isValidLocalLiveKitUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'ws:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalizes `ws://` / `wss://` (case-insensitive) to `http://` / `https://` for LiveKit Twirp HTTP RPC clients.
+ */
+export function normalizeLiveKitHttpUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/^wss:\/\//i, 'https://')
+    .replace(/^ws:\/\//i, 'http://');
+}
+
+/**
+ * Masks an E.164 or local phone number so full private numbers never appear in logs, UI, or reports.
+ */
+export function maskPhoneForDisplay(rawPhone) {
+  if (typeof rawPhone !== 'string' || !rawPhone.trim()) return null;
+  const cleaned = rawPhone.trim().replace(/[\s\-().]/g, '');
+  if (cleaned.length < 7) return '[REDACTED_PHONE]';
+  const prefix = cleaned.startsWith('+91') ? '+91' : cleaned.slice(0, Math.min(3, cleaned.length - 4));
+  const last4 = cleaned.slice(-4);
+  const maskedLen = Math.max(4, cleaned.length - prefix.length - 4);
+  return `${prefix}${'*'.repeat(maskedLen)}${last4}`;
+}
+
+/**
+ * Redacts secret values, LiveKit API keys, Bearer tokens, and full phone numbers from error/log strings.
+ */
+export function redactSensitiveText(rawText, env = {}) {
+  let msg = String(rawText ?? '');
+  if (!msg) return '';
+  for (const keyName of SENSITIVE_ENV_KEY_NAMES) {
+    const val = env?.[keyName];
+    if (typeof val === 'string' && val.trim().length >= 5) {
+      msg = msg.split(val.trim()).join('[REDACTED]');
+    }
+  }
+  for (const phoneKey of ['CALLING_PILOT_ALLOWLIST_E164', 'CALLING_SIP_CALLER_ID', 'CALLING_PROVISIONED_CALLER_IDS']) {
+    const rawList = String(env?.[phoneKey] || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => s.length >= 7);
+    for (const item of rawList) {
+      msg = msg.split(item).join(maskPhoneForDisplay(item) || '[REDACTED_PHONE]');
+      const bare = item.replace(/^\+/, '');
+      if (bare.length >= 10) {
+        msg = msg.split(bare).join(maskPhoneForDisplay(item) || '[REDACTED_PHONE]');
+      }
+    }
+  }
+  msg = msg.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
+  msg = msg.replace(/\bBasic\s+[A-Za-z0-9+/=]+/gi, 'Basic [REDACTED]');
+  msg = msg.replace(/\bAPI[A-Za-z0-9]{8,}\b/g, 'API[REDACTED]');
+  msg = msg.replace(/\+\d{10,15}\b/g, match => maskPhoneForDisplay(match) || '[REDACTED_PHONE]');
+  return msg;
+}
 
 export function parseEnvFileKeysOnly(filePath) {
   const map = new Map();
   if (typeof filePath !== 'string' || !filePath || !existsSync(filePath)) return map;
-  // Strip UTF-8 BOM (\uFEFF) if written by Windows editors/PowerShell
   const content = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   for (const rawLine of content.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
@@ -50,7 +197,10 @@ export function parseEnvFileKeysOnly(filePath) {
 
 /**
  * Loads `voice-service/.env` (if present) into `targetEnv` without overriding already-set variables
- * unless a key is listed in `overrideKeys` (used for live `.env` hot-reload of `SARVAM_API_KEY` / `LIVE_BUDGET_LIMIT_INR`).
+ * unless a key is listed in `overrideKeys`.
+ *
+ * Isolation rule: When `targetEnv.VOICE_ENV_PROFILE` is `LOCAL_DEV` or `LOCAL_VOICE_LAB` (default),
+ * cloud SIP/pilot keys in `.env` are ignored if local loopback LiveKit (`ws://127.0.0.1:*`) is active.
  */
 export function loadVoiceServiceEnvFile(
   envFilePath = undefined,
@@ -60,8 +210,23 @@ export function loadVoiceServiceEnvFile(
   const effectivePath = envFilePath || targetEnv?.VOICE_DOTENV_PATH || DEFAULT_VOICE_ENV_PATH;
   const entries = parseEnvFileKeysOnly(effectivePath);
   const overrideSet = overrideKeys ? new Set(overrideKeys) : null;
+  const profile = String(targetEnv?.VOICE_ENV_PROFILE || VoiceEnvironmentProfile.LOCAL_DEV).trim().toUpperCase();
+  const protectLocalLab =
+    profile === VoiceEnvironmentProfile.LOCAL_VOICE_LAB ||
+    (targetEnv?.VOICE_LAB_ENABLED === 'true' && isValidLocalLiveKitUrl(targetEnv?.LIVEKIT_URL));
+  const blockedInLab = new Set([
+    'LIVEKIT_URL',
+    'LIVEKIT_API_KEY',
+    'LIVEKIT_API_SECRET',
+    'CALLING_TELEPHONY_ENABLED',
+    'CALLING_PSTN_PILOT_MODE',
+    'CALLING_DISPATCH_MODE',
+    ...CLOUD_TELEPHONY_ISOLATED_KEYS,
+  ]);
+
   const loadedKeys = [];
   for (const [key, value] of entries.entries()) {
+    if (protectLocalLab && blockedInLab.has(key)) continue;
     if (targetEnv[key] === undefined || targetEnv[key] === '' || (overrideSet && overrideSet.has(key) && value !== '')) {
       targetEnv[key] = value;
       loadedKeys.push(key);
@@ -71,6 +236,118 @@ export function loadVoiceServiceEnvFile(
     envFilePath: effectivePath,
     fileExists: typeof effectivePath === 'string' && existsSync(effectivePath),
     loadedKeyNames: Object.freeze(loadedKeys),
+  });
+}
+
+/**
+ * Builds an isolated environment snapshot for one of the four runtime profiles WITHOUT mutating `process.env`.
+ *
+ * Precedence & Isolation Rules:
+ * - `LOCAL_DEV` / `LOCAL_VOICE_LAB`: Reuses `server/.env` + `voice-lab.env` + `voice-service/.env` (`SARVAM_*` only),
+ *   NEVER reads `voice-pilot.env`, and forces `CALLING_TELEPHONY_ENABLED=false`, `CALLING_PSTN_PILOT_MODE=false`,
+ *   `CALLING_DISPATCH_MODE=DRY_RUN`.
+ * - `CLOUD_PREFLIGHT`: Reuses `SARVAM_*` from `voice-service/.env` and internal HMAC secrets from `server/.env` /
+ *   `voice-lab.env` (excluding local `ws://127.0.0.1` `LIVEKIT_*`), overlays `voice-pilot.env`, and hard-locks
+ *   `CALLING_DISPATCH_MODE=DRY_RUN`, `CALLING_TELEPHONY_ENABLED=false`, `CALLING_PSTN_PILOT_MODE=false`.
+ * - `AUTHORIZED_PSTN_PILOT`: Same credential sources as `CLOUD_PREFLIGHT`, preserving pilot flags from `voice-pilot.env`
+ *   only when explicit operator authorization (`authorizeLivePilot === true`) is supplied.
+ */
+export function buildIsolatedProfileEnv({
+  profile = VoiceEnvironmentProfile.LOCAL_DEV,
+  baseEnv = {},
+  voiceEnvPath = DEFAULT_VOICE_ENV_PATH,
+  serverEnvPath = DEFAULT_SERVER_ENV_PATH,
+  voiceLabEnvPath = DEFAULT_VOICE_LAB_ENV_PATH,
+  pilotEnvPath = undefined,
+  authorizeLivePilot = false,
+} = {}) {
+  const normalizedProfile = Object.values(VoiceEnvironmentProfile).includes(profile)
+    ? profile
+    : VoiceEnvironmentProfile.LOCAL_DEV;
+  const resolvedPilotPath = pilotEnvPath || resolveDefaultPilotEnvPath(baseEnv);
+
+  const serverMap = parseEnvFileKeysOnly(serverEnvPath);
+  const labMap = parseEnvFileKeysOnly(voiceLabEnvPath);
+  const voiceMap = parseEnvFileKeysOnly(voiceEnvPath);
+  const pilotMap = (normalizedProfile === VoiceEnvironmentProfile.CLOUD_PREFLIGHT ||
+    normalizedProfile === VoiceEnvironmentProfile.AUTHORIZED_PSTN_PILOT)
+    ? parseEnvFileKeysOnly(resolvedPilotPath)
+    : new Map();
+
+  const out = {};
+  const reusedFromLocal = [];
+  const loadedFromPilot = [];
+
+  // 1. Internal HMAC secrets (reused without duplication across all profiles)
+  for (const internalKey of ['CALLING_WEBHOOK_SECRET', 'CALLING_EVIDENCE_SECRET', 'NORTHSTAR_BACKEND_URL']) {
+    const val = baseEnv[internalKey] || serverMap.get(internalKey) || labMap.get(internalKey) || '';
+    if (val) {
+      out[internalKey] = val;
+      reusedFromLocal.push(internalKey);
+    }
+  }
+
+  // 2. Sarvam & model profile settings from `voice-service/.env` (reused without duplication)
+  for (const sarvamKey of VOICE_DOTENV_AUTHORITATIVE_KEYS) {
+    const val = baseEnv[sarvamKey] ?? voiceMap.get(sarvamKey) ?? '';
+    if (val !== '') {
+      out[sarvamKey] = String(val);
+      reusedFromLocal.push(sarvamKey);
+    }
+  }
+
+  if (normalizedProfile === VoiceEnvironmentProfile.LOCAL_DEV ||
+      normalizedProfile === VoiceEnvironmentProfile.LOCAL_VOICE_LAB) {
+    for (const lkLocalKey of ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET']) {
+      const candidate = baseEnv[lkLocalKey] || labMap.get(lkLocalKey) || '';
+      if (candidate) out[lkLocalKey] = candidate;
+    }
+    if (!isValidLocalLiveKitUrl(out.LIVEKIT_URL)) {
+      out.LIVEKIT_URL = 'ws://127.0.0.1:7880';
+    }
+    out.VOICE_ENV_PROFILE = normalizedProfile;
+    out.CALLING_PROVIDER = 'SANDBOX';
+    out.CALLING_DISPATCH_MODE = 'DRY_RUN';
+    out.CALLING_TELEPHONY_ENABLED = 'false';
+    out.CALLING_PSTN_PILOT_MODE = 'false';
+    out.VOICE_LAB_ENABLED = normalizedProfile === VoiceEnvironmentProfile.LOCAL_VOICE_LAB ? 'true' : 'false';
+  } else {
+    // Cloud Preflight or Authorized PSTN Pilot: NEVER inherit local loopback `ws://127.0.0.1:7880` LiveKit keys!
+    for (const [k, v] of pilotMap.entries()) {
+      if (v !== '') {
+        out[k] = v;
+        loadedFromPilot.push(k);
+      } else if (!(k in out)) {
+        out[k] = '';
+      }
+    }
+    // Allow explicit `baseEnv` overrides in unit tests / controlled CLI invocations
+    for (const [k, v] of Object.entries(baseEnv)) {
+      if (v !== undefined && v !== null && !['VOICE_LAB_ENABLED'].includes(k)) {
+        out[k] = String(v);
+      }
+    }
+    out.VOICE_ENV_PROFILE = normalizedProfile;
+    out.VOICE_LAB_ENABLED = 'false';
+
+    if (normalizedProfile === VoiceEnvironmentProfile.CLOUD_PREFLIGHT || !authorizeLivePilot) {
+      // Read-only preflight hard-locks all dialing & live spend flags OFF
+      out.CALLING_PROVIDER = 'SANDBOX';
+      out.CALLING_DISPATCH_MODE = 'DRY_RUN';
+      out.CALLING_TELEPHONY_ENABLED = 'false';
+      out.CALLING_PSTN_PILOT_MODE = 'false';
+    }
+  }
+
+  return Object.freeze({
+    profile: normalizedProfile,
+    pilotEnvPath: resolvedPilotPath,
+    pilotEnvExists: existsSync(resolvedPilotPath),
+    voiceEnvPath,
+    voiceEnvExists: existsSync(voiceEnvPath),
+    reusedLocalKeyNames: Object.freeze([...new Set(reusedFromLocal)]),
+    loadedPilotKeyNames: Object.freeze([...new Set(loadedFromPilot)]),
+    env: Object.freeze(out),
   });
 }
 
@@ -85,7 +362,7 @@ export function classifySecretValue(rawVal, { minLength = 8 } = {}) {
 }
 
 /**
- * Audits credential readiness across all five operational categories, returning ONLY variable names
+ * Audits credential readiness across all operational categories, returning ONLY variable names
  * and boolean validity flags (zero secret values).
  */
 export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = DEFAULT_VOICE_ENV_PATH } = {}) {
@@ -95,8 +372,8 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
     (env.LLM_PROVIDER && env.LLM_PROVIDER.toLowerCase() === 'openai');
 
   const wsUrl = (env.LIVEKIT_URL || '').trim();
-  const isLiveKitCloudUrl = /^wss:\/\/[a-z0-9-]+\.livekit\.cloud\b/i.test(wsUrl);
-  const isLocalLoopbackUrl = /^ws:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\b/i.test(wsUrl);
+  const isLiveKitCloudUrl = isValidLiveKitCloudUrl(wsUrl);
+  const isLocalLoopbackUrl = isValidLocalLiveKitUrl(wsUrl);
 
   const lkUrlCheck = classifySecretValue(wsUrl, { minLength: 10 });
   const lkKeyCheck = classifySecretValue(env.LIVEKIT_API_KEY, { minLength: 6 });
@@ -200,7 +477,8 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
   ].map(v => Object.freeze(v));
 
   const localLiveKitReady = isLocalLoopbackUrl && lkKeyCheck.valid && lkSecretCheck.valid;
-  const sarvamOnlyLiveReady = localLiveKitReady && sarvamCheck.valid && whCheck.valid && evDistinct;
+  const cloudLiveKitReady = isLiveKitCloudUrl && lkKeyCheck.valid && lkSecretCheck.valid;
+  const sarvamOnlyLiveReady = (localLiveKitReady || cloudLiveKitReady) && sarvamCheck.valid && whCheck.valid && evDistinct;
 
   return Object.freeze({
     providerProfile,
@@ -208,6 +486,7 @@ export function inspectCredentialReadiness(env = process.env, { voiceEnvPath = D
     voiceEnvFilePath: voiceEnvPath,
     voiceEnvFilePresent: existsSync(voiceEnvPath),
     localLiveKitWithoutCloudOrSipReady: localLiveKitReady,
+    cloudLiveKitCredentialsValid: cloudLiveKitReady,
     sarvamCredentialsReady: sarvamCheck.valid,
     sarvamOnlyMicrophoneTestReadyExceptBudget: sarvamOnlyLiveReady,
     missingRequiredForLiveSarvamTest: Object.freeze(

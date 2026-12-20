@@ -575,6 +575,14 @@ public class VoiceLabService {
         return invokeSignedVoiceLabGateway("POST", "/v1/dev/voice-lab/tts-diagnostic", payload);
     }
 
+    public Map<String, Object> runTelephonyPreflight(boolean liveCloud) {
+        assertDevelopmentAllowed();
+        requireMerchantId();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("liveCloud", liveCloud);
+        return invokeSignedVoiceLabGateway("POST", "/v1/dev/voice-lab/telephony-preflight", payload);
+    }
+
     private void deleteGatewayRoomBestEffort(String roomName, UUID callSessionId) {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();

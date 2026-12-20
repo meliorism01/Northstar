@@ -29,6 +29,9 @@ final class SpokenReferenceNormalizer {
     private static final Set<String> SPOKEN_SEPARATORS = Set.of(
             "-", "dash", "hyphen", "minus", "slash", "डैश", "हाइफ़न", "हाइफन");
 
+    private static final Set<String> COMPOUND_PILOT_TOKENS = Set.of("pilot", "पायलट");
+    private static final Set<String> COMPOUND_ORD_SUBTOKENS = Set.of("ord", "order", "ऑर्डर", "आर्डर");
+
     private static final Map<String, Integer> REPEAT_MULTIPLIERS = Map.of(
             "double", 2, "डबल", 2,
             "triple", 3, "ट्रिपल", 3);
@@ -172,7 +175,7 @@ final class SpokenReferenceNormalizer {
         int idx = startIndex;
         boolean seenCompactWithDigits = false;
         while (idx < tokens.size()) {
-            Atom atom = consumeAtom(tokens, idx, framingWords);
+            Atom atom = consumeAtom(tokens, idx, framingWords, acc.toString());
             if (atom == null) break;
             if (acc.isEmpty() && (atom.separator() || atom.ambiguousFraming())) break;
             if (atom.prefixOnly() && !acc.isEmpty()) break;
@@ -190,10 +193,28 @@ final class SpokenReferenceNormalizer {
         return null;
     }
 
-    private static Atom consumeAtom(List<String> tokens, int index, Set<String> framingWords) {
+    private static Atom consumeAtom(List<String> tokens, int index, Set<String> framingWords, String currentAcc) {
         String tok = tokens.get(index);
         if (SPOKEN_SEPARATORS.contains(tok)) {
             return new Atom("", 1, true, false, false, false);
+        }
+        if (currentAcc.isEmpty() && COMPOUND_PILOT_TOKENS.contains(tok) && index + 1 < tokens.size()) {
+            String next = tokens.get(index + 1);
+            if (SPOKEN_SEPARATORS.contains(next) || COMPOUND_ORD_SUBTOKENS.contains(next)
+                    || SINGLE_DIGIT_WORDS.containsKey(next) || TWO_DIGIT_WORDS.containsKey(next)
+                    || REPEAT_MULTIPLIERS.containsKey(next) || "o".equals(SPOKEN_LETTERS.get(next))
+                    || ALL_DIGITS_TOKEN.matcher(next).matches()
+                    || next.startsWith("ord-") || (next.startsWith("ord") && hasDigit(next))) {
+                return new Atom("pilot", 1, false, false, true, false);
+            }
+        }
+        if ("pilot".equals(currentAcc) && COMPOUND_ORD_SUBTOKENS.contains(tok) && index + 1 < tokens.size()) {
+            String next = tokens.get(index + 1);
+            if (SPOKEN_SEPARATORS.contains(next) || SINGLE_DIGIT_WORDS.containsKey(next)
+                    || TWO_DIGIT_WORDS.containsKey(next) || REPEAT_MULTIPLIERS.containsKey(next)
+                    || ALL_DIGITS_TOKEN.matcher(next).matches()) {
+                return new Atom("ord", 1, false, false, false, false);
+            }
         }
         Integer repeat = REPEAT_MULTIPLIERS.get(tok);
         if (repeat != null && index + 1 < tokens.size()) {

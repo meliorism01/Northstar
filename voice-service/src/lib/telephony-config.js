@@ -14,6 +14,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isValidLiveKitCloudUrl } from './env-loader.js';
 import { isIndianMobile, normalizePhone } from './phone.js';
 
 export const TelephonyProviderId = Object.freeze({
@@ -75,7 +76,7 @@ export function isValidTrunkId(rawTrunkId) {
 
 export function detectSipDeploymentTopology(env = process.env) {
   const wsUrl = String(env.LIVEKIT_URL || '').trim();
-  if (/^wss:\/\/[a-z0-9.-]+\.livekit\.cloud\b/i.test(wsUrl)) {
+  if (isValidLiveKitCloudUrl(wsUrl)) {
     return SipDeploymentTopology.LIVEKIT_CLOUD_INDIA_SIP;
   }
   if (env.LIVEKIT_SIP_REDIS_URL || env.LIVEKIT_SIP_SIGNALING_HOST) {
@@ -374,8 +375,19 @@ export function resolveOutboundTelephonyPlan(reqBody, env = process.env) {
 export function createTelephonyConcurrencyTracker({
   maxConcurrentCalls = 5,
   maxConcurrentPerMerchant = 2,
+  leaseTtlMs = 240_000,
+  nowMs = () => Date.now(),
 } = {}) {
   const activeByAttempt = new Map();
+
+  function reapExpired() {
+    const cutoff = nowMs() - Math.max(1_000, leaseTtlMs);
+    for (const [k, entry] of activeByAttempt.entries()) {
+      if (entry.acquiredAtMs <= cutoff) {
+        activeByAttempt.delete(k);
+      }
+    }
+  }
 
   function activeForMerchant(merchantId) {
     let count = 0;
@@ -387,6 +399,7 @@ export function createTelephonyConcurrencyTracker({
 
   return Object.freeze({
     acquire(callAttemptId, merchantId = 'default', limitsOverride = null) {
+      reapExpired();
       const key = String(callAttemptId || '');
       if (!key) {
         throw new TelephonyPolicyError('INVALID_ATTEMPT_ID', 'callAttemptId is required for concurrency lease', 400);
@@ -413,13 +426,20 @@ export function createTelephonyConcurrencyTracker({
           { activeMerchant: mCount, maxConcurrentPerMerchant: merchantCap },
         );
       }
-      activeByAttempt.set(key, { merchantId, acquiredAtMs: Date.now() });
+      activeByAttempt.set(key, { merchantId, acquiredAtMs: nowMs() });
       return { acquired: true, idempotent: false, activeGlobal: activeByAttempt.size };
     },
     release(callAttemptId) {
+      reapExpired();
       return activeByAttempt.delete(String(callAttemptId || ''));
     },
+    releaseAll() {
+      const count = activeByAttempt.size;
+      activeByAttempt.clear();
+      return count;
+    },
     snapshot() {
+      reapExpired();
       return Object.freeze({
         activeGlobal: activeByAttempt.size,
         maxConcurrentCalls,
@@ -498,9 +518,39 @@ export function openPstnPilotGuard(sqlitePath, {
   return Object.freeze({
     close: () => db.close(),
     status: currentStatus,
+    hasActiveReservation(sessionId) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return false;
+      const row = db.prepare(
+        "SELECT 1 AS ok FROM pstn_pilot_attempts WHERE session_id=? AND status IN ('RESERVED', 'DIALING', 'ACTIVE')",
+      ).get(sessionId);
+      return Boolean(row?.ok);
+    },
+    getActiveSessions() {
+      return db.prepare(
+        "SELECT * FROM pstn_pilot_attempts WHERE status IN ('RESERVED', 'DIALING', 'ACTIVE') ORDER BY created_at DESC",
+      ).all();
+    },
     triggerEmergencyShutdown(reason = 'Manual operator emergency stop') {
-      db.prepare('UPDATE pstn_pilot_control SET emergency_shutdown=1, shutdown_reason=?, updated_at=? WHERE id=1')
-        .run(String(reason).slice(0, 240), Math.floor(Date.now() / 1000));
+      const nowSec = Math.floor(Date.now() / 1000);
+      const safeReason = String(reason).slice(0, 240);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('UPDATE pstn_pilot_control SET emergency_shutdown=1, shutdown_reason=?, updated_at=? WHERE id=1')
+          .run(safeReason, nowSec);
+        db.prepare(`
+          UPDATE pstn_pilot_attempts
+             SET status = CASE WHEN provider_dial_initiated = 1 THEN 'ABORTED_EMERGENCY_SHUTDOWN' ELSE 'RELEASED_PRE_DIAL' END,
+                 reserved_inr = CASE WHEN provider_dial_initiated = 1 THEN reserved_inr ELSE 0 END,
+                 actual_inr = CASE WHEN provider_dial_initiated = 1 AND actual_inr <= 0 THEN reserved_inr ELSE actual_inr END,
+                 failure_reason = COALESCE(failure_reason, ?),
+                 updated_at = ?
+           WHERE status IN ('RESERVED', 'DIALING', 'ACTIVE')
+        `).run(safeReason, nowSec);
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      }
       return currentStatus();
     },
     reservePilotCall({ sessionId, destinationE164, syntheticOrderRef, reservationInr = defaultReservationInr }) {
@@ -531,6 +581,18 @@ export function openPstnPilotGuard(sqlitePath, {
     markDialInitiated(sessionId) {
       db.prepare(`UPDATE pstn_pilot_attempts SET status='DIALING', provider_dial_initiated=1, updated_at=? WHERE session_id=?`)
         .run(Math.floor(Date.now() / 1000), sessionId);
+    },
+    markDialAmbiguousOrFailed(sessionId, failureReason = 'AMBIGUOUS_PILOT_ORIGINATION') {
+      const nowSec = Math.floor(Date.now() / 1000);
+      db.prepare(`
+        UPDATE pstn_pilot_attempts
+           SET status='FAILED_NO_REDIAL',
+               failure_reason=?,
+               updated_at=?
+         WHERE session_id=?
+           AND status IN ('RESERVED', 'DIALING', 'ACTIVE')
+      `).run(String(failureReason).slice(0, 200), nowSec, sessionId);
+      return currentStatus();
     },
     releaseIfPreDial(sessionId, failureReason = 'PRE_DIAL_ABORT') {
       const row = db.prepare('SELECT * FROM pstn_pilot_attempts WHERE session_id=?').get(sessionId);

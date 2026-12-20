@@ -64,11 +64,32 @@ function Ensure-VoiceLabSecrets {
             $map[$Matches[1]] = $Matches[2]
         }
     }
-    foreach ($kv in $voiceSecrets.GetEnumerator()) {
-        if ($kv.Value -ne '') {
-            $map[$kv.Key] = $kv.Value
+    $allowedVoiceLabKeys = @(
+        'VOICE_PROVIDER_PROFILE',
+        'SARVAM_API_KEY',
+        'SARVAM_STT_MODEL',
+        'SARVAM_STT_MODE',
+        'SARVAM_TTS_MODEL',
+        'SARVAM_SPEAKER',
+        'OPENAI_API_KEY',
+        'OPENAI_MODEL',
+        'CALLING_LLM_ENABLED',
+        'LIVE_BUDGET_LIMIT_INR',
+        'LIVE_BUDGET_MAX_ATTEMPTS'
+    )
+    foreach ($k in $allowedVoiceLabKeys) {
+        if ($voiceSecrets.ContainsKey($k) -and $voiceSecrets[$k] -ne '') {
+            $map[$k] = $voiceSecrets[$k]
         }
     }
+    # Hard-isolate local browser Voice Lab from any cloud pilot / PSTN telephony overrides
+    $map['LIVEKIT_URL'] = 'ws://127.0.0.1:7880'
+    $map['VOICE_ENV_PROFILE'] = 'LOCAL_VOICE_LAB'
+    $map['CALLING_PROVIDER'] = 'SANDBOX'
+    $map['CALLING_DISPATCH_MODE'] = 'DRY_RUN'
+    $map['CALLING_TELEPHONY_ENABLED'] = 'false'
+    $map['CALLING_PSTN_PILOT_MODE'] = 'false'
+    $map['VOICE_LAB_ENABLED'] = 'true'
     if ($RuntimeMode) {
         $map['VOICE_RUNTIME_MODE'] = $RuntimeMode
     }
@@ -102,7 +123,12 @@ function Stop-ManagedPid([string]$pidFile) {
     if (Test-Path $pidFile) {
         $raw = (Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
         if ($raw -and ($raw -as [int])) {
-            $proc = Get-Process -Id ([int]$raw) -ErrorAction SilentlyContinue
+            $targetPid = [int]$raw
+            $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $targetPid" -ErrorAction SilentlyContinue
+            foreach ($child in $children) {
+                Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+            $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
             if ($proc) {
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             }

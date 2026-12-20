@@ -1,4 +1,10 @@
-import { loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './lib/env-loader.js';
+import {
+  loadVoiceServiceEnvFile,
+  normalizeLiveKitHttpUrl,
+  redactSensitiveText,
+  VOICE_DOTENV_AUTHORITATIVE_KEYS,
+} from './lib/env-loader.js';
+import { isExpectedVobizDomain, parseSipHostAndPort } from './lib/cloud-preflight.js';
 import { dispatchMetadata } from '../profiles/northstar-cod-verify/agent.js';
 import http from 'node:http';
 import { homedir } from 'node:os';
@@ -13,9 +19,11 @@ import { createVoiceLabGatewayHandler } from './lib/voice-lab-gateway.js';
 import {
   createTelephonyConcurrencyTracker,
   inspectTelephonyReadiness,
+  normalizeCallerId,
   openPstnPilotGuard,
   resolveOutboundTelephonyPlan,
   TelephonyPolicyError,
+  TelephonyProviderId,
 } from './lib/telephony-config.js';
 import { computePilotTelephonyCostScenarios } from './lib/usage-cost.js';
 
@@ -65,22 +73,115 @@ export function liveKitProvider(secret, env = process.env, sdk = () => import('l
     env.CALLING_PSTN_PILOT_MODE === 'true' ||
     env.CALLING_EMERGENCY_SHUTDOWN === 'true' ||
     Boolean(env.CALLING_SIP_CALLER_ID);
+  const rpcTimeoutSec = Math.max(2, Math.min(20, Number(options.requestTimeoutSeconds || env.LIVEKIT_RPC_TIMEOUT_SEC || 8)));
 
   async function terminate(roomName) {
+    if (!roomName) return false;
     const { RoomServiceClient } = await sdk();
     if (!RoomServiceClient) return false;
-    const client = new RoomServiceClient(env.LIVEKIT_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
+    const httpUrl = normalizeLiveKitHttpUrl(env.LIVEKIT_URL);
+    if (!httpUrl || !env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) return false;
+    const client = new RoomServiceClient(httpUrl, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+      requestTimeout: rpcTimeoutSec,
+    });
     await client.deleteRoom(roomName);
     return true;
   }
 
-  async function originate(reqBody, roomName, providerCallId, deadline) {
+  /**
+   * Read-only pre-dial verification of the remote LiveKit outbound SIP trunk (when supported by `SipClient`)
+   * BEFORE creating any room, agent dispatch, or SIP participant.
+   */
+  async function verifyRemoteTrunkPreDial(sipClient, plan) {
+    if (!plan || typeof sipClient?.listSipOutboundTrunk !== 'function') return;
+    let trunks;
+    try {
+      trunks = await sipClient.listSipOutboundTrunk();
+    } catch (err) {
+      const code = String(err?.code || '').toLowerCase();
+      const status = Number(err?.status || 0);
+      if (status === 401 || code === 'unauthenticated') {
+        throw new TelephonyPolicyError(
+          'LIVEKIT_AUTH_FAILED',
+          'LiveKit Cloud rejected API credentials before SIP origination.',
+          403,
+          { preDialVerified: true },
+        );
+      }
+      if (status === 403 || code === 'permission_denied') {
+        throw new TelephonyPolicyError(
+          'LIVEKIT_SIP_PERMISSION_DENIED',
+          'LiveKit API key lacks sip.admin permission for trunk verification.',
+          403,
+          { preDialVerified: true },
+        );
+      }
+      throw new TelephonyPolicyError(
+        'LIVEKIT_PRE_DIAL_UNREACHABLE',
+        'Could not reach LiveKit Cloud to verify outbound SIP trunk before dialing.',
+        503,
+        { preDialVerified: true },
+      );
+    }
+    if (!Array.isArray(trunks)) {
+      throw new TelephonyPolicyError(
+        'INVALID_TRUNK_LIST_RESPONSE',
+        'LiveKit Cloud returned an invalid outbound trunk list before dialing.',
+        502,
+        { preDialVerified: true },
+      );
+    }
+    const matched = trunks.find(t => t && String(t.sipTrunkId || '').trim() === plan.sipTrunkId);
+    if (!matched) {
+      throw new TelephonyPolicyError(
+        'STALE_OR_UNKNOWN_SIP_TRUNK',
+        'Configured outbound SIP trunk ID does not exist in the authenticated LiveKit project.',
+        422,
+        { preDialVerified: true },
+      );
+    }
+    if (plan.providerId === TelephonyProviderId.VOBIZ) {
+      const parsedAddr = parseSipHostAndPort(matched.address);
+      if (!parsedAddr.valid || !isExpectedVobizDomain(parsedAddr.host, env.VOBIZ_SIP_DOMAIN)) {
+        throw new TelephonyPolicyError(
+          'SIP_DOMAIN_MISMATCH',
+          'Remote LiveKit trunk SIP domain does not match expected Vobiz SIP domain.',
+          422,
+          { preDialVerified: true },
+        );
+      }
+    }
+    const remoteNumbers = Array.isArray(matched.numbers)
+      ? matched.numbers.map(n => normalizeCallerId(String(n || ''))).filter(Boolean)
+      : [];
+    if (!remoteNumbers.includes(plan.fromNumber)) {
+      throw new TelephonyPolicyError(
+        'CALLER_ID_NOT_ON_TRUNK',
+        'Configured outbound caller ID is not associated with the LiveKit outbound SIP trunk.',
+        422,
+        { preDialVerified: true },
+      );
+    }
+    if (plan.destinationCountry === 'in') {
+      const remoteCountry = String(matched.destinationCountry || '').trim().toLowerCase();
+      if (remoteCountry !== 'in') {
+        throw new TelephonyPolicyError(
+          'INVALID_TRUNK_COUNTRY_ROUTING',
+          'LiveKit outbound SIP trunk destinationCountry must be "in" for Indian destinations.',
+          422,
+          { preDialVerified: true },
+        );
+      }
+    }
+  }
+
+  async function originate(reqBody, roomName, providerCallId, deadline, hooks = {}) {
     if (!reqBody || typeof reqBody !== 'object') {
       throw new Error('Dispatch request body is required');
     }
     const phone = normalizePhone(reqBody.phone);
     const { AgentDispatchClient, SipClient } = await sdk();
-    const lkUrl = env.LIVEKIT_URL;
+    const lkUrl = normalizeLiveKitHttpUrl(env.LIVEKIT_URL);
     const lkKey = env.LIVEKIT_API_KEY;
     const lkSecret = env.LIVEKIT_API_SECRET;
 
@@ -101,8 +202,17 @@ export function liveKitProvider(secret, env = process.env, sdk = () => import('l
     }
 
     if (!(Date.now() < deadline)) throw new Error('Stale dispatch');
+
+    const sipClient = new SipClient(lkUrl, lkKey, lkSecret, { requestTimeout: rpcTimeoutSec });
+    if (plan && options.skipRemoteTrunkVerify !== true && env.CALLING_SKIP_REMOTE_TRUNK_VERIFY !== 'true') {
+      await verifyRemoteTrunkPreDial(sipClient, plan);
+    }
+
+    // Mark dial initiated only AFTER all pre-dial local & remote trunk checks have passed
+    hooks?.onBeforeNetworkDial?.();
+
     const agentName = env.LIVEKIT_AGENT_NAME || 'northstar-cod-agent';
-    const dispatchClient = new AgentDispatchClient(lkUrl, lkKey, lkSecret);
+    const dispatchClient = new AgentDispatchClient(lkUrl, lkKey, lkSecret, { requestTimeout: rpcTimeoutSec });
     const created = await dispatchClient.createDispatch(roomName, agentName, {
       metadata: dispatchMetadata(
         plan ? { ...reqBody, transport: 'SIP_PSTN', sipTrunkId: plan.sipTrunkId } : reqBody,
@@ -126,7 +236,6 @@ export function liveKitProvider(secret, env = process.env, sdk = () => import('l
       throw new Error('Agent setup expired');
     }
 
-    const sipClient = new SipClient(lkUrl, lkKey, lkSecret);
     await sipClient.createSipParticipant(trunkId, plan ? plan.destinationPhone : phone, roomName, {
       ...(plan?.fromNumber ? { fromNumber: plan.fromNumber } : {}),
       participantIdentity: providerCallId,
@@ -136,12 +245,16 @@ export function liveKitProvider(secret, env = process.env, sdk = () => import('l
       maxCallDuration: plan ? plan.maxCallDurationSeconds : 240,
       ...(plan?.krispEnabled ? { krispEnabled: true } : {}),
       waitUntilAnswered: false,
+      timeout: Math.min(10, rpcTimeoutSec),
     });
   }
 
   async function present(room, identity) {
     const { RoomServiceClient } = await sdk();
-    const client = new RoomServiceClient(env.LIVEKIT_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
+    const httpUrl = normalizeLiveKitHttpUrl(env.LIVEKIT_URL);
+    const client = new RoomServiceClient(httpUrl, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+      requestTimeout: rpcTimeoutSec,
+    });
     const participant = await client.getParticipant(room, identity);
     return participant.identity === identity && Boolean(participant.attributes?.['sip.callID']);
   }
@@ -159,6 +272,7 @@ export function createGateway({
   provider,
   env = process.env,
   voiceLabSdk,
+  voiceLabPreflightDeps,
   strictTelephonyPolicy = false,
   pilotLedgerPath = null,
 }) {
@@ -191,6 +305,7 @@ export function createGateway({
     secret,
     env,
     ...(voiceLabSdk ? { sdk: voiceLabSdk } : {}),
+    ...(voiceLabPreflightDeps ? { preflightDeps: voiceLabPreflightDeps } : {}),
   });
   const server = http.createServer(async (req, res) => {
     try {
@@ -241,8 +356,29 @@ export function createGateway({
         }
         if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/emergency-stop') {
           const parsed = raw ? JSON.parse(raw) : {};
+          const activeBeforeStop = typeof pilotGuard.getActiveSessions === 'function'
+            ? pilotGuard.getActiveSessions()
+            : [];
           const st = pilotGuard.triggerEmergencyShutdown(parsed?.reason || 'Operator triggered emergency stop');
-          return sendJson(res, 200, { ok: true, pilotBudgetStatus: st });
+          concurrency.releaseAll();
+          const terminatedRooms = [];
+          const explicitRoom = typeof parsed?.roomName === 'string' && parsed.roomName.startsWith('northstar-pilot-')
+            ? parsed.roomName
+            : null;
+          const roomsToClose = new Set(explicitRoom ? [explicitRoom] : []);
+          for (const row of activeBeforeStop) {
+            if (row?.room_name) roomsToClose.add(row.room_name);
+          }
+          for (const rm of roomsToClose) {
+            try {
+              if (await effectiveProvider.terminate(rm)) {
+                terminatedRooms.push(rm);
+              }
+            } catch {
+              // Best-effort active SIP room termination during emergency shutdown
+            }
+          }
+          return sendJson(res, 200, { ok: true, pilotBudgetStatus: st, terminatedRooms });
         }
         if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/originate') {
           const parsed = raw ? JSON.parse(raw) : {};
@@ -278,14 +414,23 @@ export function createGateway({
           const roomName = `northstar-pilot-${account}-${parsed.callAttemptId}`;
           const providerCallId = `voice-${account}-${parsed.callAttemptId}`;
           const deadline = Date.now() + 10_000;
+          let networkDialStarted = false;
           try {
-            pilotGuard.markDialInitiated(String(parsed.callSessionId));
             await effectiveProvider.originate(
               { ...parsed, pilotSession: true, providerAccount: account },
               roomName,
               providerCallId,
               deadline,
+              {
+                onBeforeNetworkDial: () => {
+                  networkDialStarted = true;
+                  pilotGuard.markDialInitiated(String(parsed.callSessionId));
+                },
+              },
             );
+            if (!networkDialStarted) {
+              pilotGuard.markDialInitiated(String(parsed.callSessionId));
+            }
             return sendJson(res, 202, {
               ok: true,
               accepted: true,
@@ -294,7 +439,17 @@ export function createGateway({
               sipTrunkId: plan.sipTrunkId,
               providerId: plan.providerId,
             });
-          } catch {
+          } catch (err) {
+            if (!networkDialStarted && err instanceof TelephonyPolicyError && err.details?.preDialVerified === true) {
+              pilotGuard.releaseIfPreDial(String(parsed.callSessionId || ''), err.code);
+              return sendJson(res, err.httpStatus, {
+                ok: false,
+                error: err.code,
+                message: redactSensitiveText(err.message, env),
+                preDialReleased: true,
+              });
+            }
+            pilotGuard.markDialAmbiguousOrFailed?.(String(parsed.callSessionId || ''), 'AMBIGUOUS_PILOT_ORIGINATION');
             return sendJson(res, 503, {
               ok: false,
               error: 'AMBIGUOUS_PILOT_ORIGINATION',
@@ -401,7 +556,7 @@ export function createGateway({
 
       return sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
-      console.error('[northstar-voice] Request failed');
+      console.error('[northstar-voice] Request failed: %s', redactSensitiveText(err?.message || 'Internal error', env));
       return sendJson(res, 500, { ok: false, error: 'Request failed' });
     }
   });

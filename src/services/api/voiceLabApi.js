@@ -41,6 +41,13 @@ export async function runVoiceLabTtsDiagnostic(body) {
   return res.data;
 }
 
+export async function fetchVoiceLabTelephonyPreflight({ liveCloud = false } = {}) {
+  const res = await apiRequest(`/dev/voice-lab/telephony-preflight?liveCloud=${liveCloud ? 'true' : 'false'}&_t=${Date.now()}`, {
+    method: 'GET',
+  });
+  return res.data;
+}
+
 export function stopVoiceLabSessionKeepalive(sessionId) {
   if (!sessionId) return;
   const token = getAccessToken();

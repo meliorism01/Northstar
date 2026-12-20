@@ -1,10 +1,21 @@
 package com.ordexa.calling.pilot;
 
+import static com.ordexa.calling.dto.OutcomeDecision.Category.DUPLICATE;
+import static com.ordexa.calling.dto.OutcomeDecision.Category.REJECTED;
+import static com.ordexa.calling.dto.OutcomeDecision.Category.STALE_OR_CONFLICTING;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.ATTEMPT_CLOSED;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.BINDING_MISMATCH;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.EVENT_REPLAY;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.UNTRUSTED_CAPTURE;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ordexa.calling.config.CallingProperties;
 import com.ordexa.calling.dto.OutcomeDecision;
 import com.ordexa.calling.dto.OutcomeProposal;
+import com.ordexa.calling.dto.RecipientContextDtos.AuthorizedOrderContext;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest;
+import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextResponse;
 import com.ordexa.calling.entity.CallingConfiguration;
 import com.ordexa.calling.entity.CustomerCallingPreference;
 import com.ordexa.calling.integration.WebhookSignatureVerifier;
@@ -38,6 +49,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
@@ -105,7 +117,9 @@ public class PstnPilotService {
         final int maxDurationSeconds;
         final BigDecimal reservedInr;
         final OffsetDateTime createdAt;
+        final Map<String, OutcomeDecision> seenEvents = new ConcurrentHashMap<>();
         String status;
+        boolean recipientVerified;
         OutcomeDecision finalDecision;
 
         PilotSessionRecord(
@@ -400,19 +414,144 @@ public class PstnPilotService {
         }
     }
 
+    public boolean isPilotRoom(String roomName) {
+        return roomName != null && roomName.startsWith("northstar-pilot-");
+    }
+
+    private static UUID syntheticOrderUuid() {
+        return UUID.nameUUIDFromBytes(SYNTHETIC_PILOT_ORDER.syntheticOrderRef().getBytes());
+    }
+
+    private static boolean matchesPilotSession(
+            PilotSessionRecord s, UUID merchantId, UUID orderId, UUID callSessionId,
+            UUID callAttemptId, String providerCallId, String roomName) {
+        return s.merchantId.equals(merchantId)
+                && syntheticOrderUuid().equals(orderId)
+                && s.sessionId.equals(callSessionId)
+                && s.callAttemptId.equals(callAttemptId)
+                && s.providerCallId.equals(providerCallId)
+                && s.roomName.equals(roomName);
+    }
+
+    /**
+     * Evaluates `/api/v1/calling/webhooks/context` for an isolated `northstar-pilot-*` room
+     * in-memory without touching PostgreSQL `orders` or `call_sessions`.
+     */
+    public RecipientContextResponse handlePilotRecipientContext(RecipientContextRequest req, boolean attested) {
+        assertNonProductionProfile();
+        synchronized (pilotLock) {
+            if (emergencyShutdown || currentSession == null || !"ADMITTED".equals(currentSession.status)
+                    || !matchesPilotSession(currentSession, req.merchantId(), req.orderId(),
+                            req.callSessionId(), req.callAttemptId(), req.providerCallId(), req.roomName())) {
+                return RecipientContextResponse.denied(req.requestId(), BINDING_MISMATCH);
+            }
+            if (!attested) {
+                return RecipientContextResponse.denied(req.requestId(), UNTRUSTED_CAPTURE);
+            }
+            var rc = intentPolicy.verifyRecipientDialogue(
+                    req.transcriptTurns(),
+                    SYNTHETIC_PILOT_ORDER.customerName(),
+                    SYNTHETIC_PILOT_ORDER.syntheticOrderRef(),
+                    currentSession.language,
+                    currentSession.createdAt,
+                    req.occurredAt());
+            if (!rc.verified()) {
+                return RecipientContextResponse.denied(req.requestId(), rc.failureReason());
+            }
+            currentSession.recipientVerified = true;
+            return RecipientContextResponse.granted(
+                    req.requestId(),
+                    new AuthorizedOrderContext(
+                            SYNTHETIC_PILOT_ORDER.merchantName(),
+                            SYNTHETIC_PILOT_ORDER.itemSummary(),
+                            1,
+                            SYNTHETIC_PILOT_ORDER.totalAmount(),
+                            SYNTHETIC_PILOT_ORDER.currency(),
+                            SYNTHETIC_PILOT_ORDER.paymentMethod()));
+        }
+    }
+
+    /**
+     * Evaluates `/api/v1/calling/webhooks/provider` for an isolated `northstar-pilot-*` room
+     * in-memory without mutating canonical PostgreSQL tables.
+     */
+    public OutcomeDecision handlePilotOutcomeProposal(OutcomeProposal proposal, boolean attested, String fingerprint) {
+        assertNonProductionProfile();
+        synchronized (pilotLock) {
+            if (currentSession == null || !matchesPilotSession(currentSession, proposal.merchantId(), proposal.orderId(),
+                    proposal.callSessionId(), proposal.callAttemptId(), proposal.providerCallId(), proposal.roomName())) {
+                return OutcomeDecision.of(proposal, REJECTED, BINDING_MISMATCH);
+            }
+            OutcomeDecision replay = currentSession.seenEvents.get(proposal.eventId() + ":" + fingerprint);
+            if (replay != null) {
+                return OutcomeDecision.of(proposal, DUPLICATE, EVENT_REPLAY);
+            }
+            if (!attested) {
+                return OutcomeDecision.of(proposal, REJECTED, UNTRUSTED_CAPTURE);
+            }
+            if (emergencyShutdown || !"ADMITTED".equals(currentSession.status)) {
+                return OutcomeDecision.of(proposal, STALE_OR_CONFLICTING, ATTEMPT_CLOSED);
+            }
+            OutcomeDecision decision = intentPolicy.evaluate(
+                    proposal,
+                    SYNTHETIC_PILOT_ORDER.customerName(),
+                    SYNTHETIC_PILOT_ORDER.syntheticOrderRef(),
+                    currentSession.language,
+                    currentSession.createdAt,
+                    true);
+            currentSession.seenEvents.put(proposal.eventId() + ":" + fingerprint, decision);
+            currentSession.finalDecision = decision;
+            currentSession.status = "COMPLETED_NO_REDIAL";
+            committedSpendInr = committedSpendInr.add(new BigDecimal("0.95"));
+            return decision;
+        }
+    }
+
     public PilotReadinessDto triggerEmergencyShutdown(String reason) {
         assertNonProductionProfile();
         TenantContextHolder.requireActiveWorkspace();
+        String effectiveReason;
+        String activeRoomToTerminate = null;
         synchronized (pilotLock) {
             emergencyShutdown = true;
-            emergencyShutdownReason = (reason == null || reason.isBlank())
+            effectiveReason = (reason == null || reason.isBlank())
                     ? "Triggered by workspace administrator"
                     : reason.trim();
+            emergencyShutdownReason = effectiveReason;
             if (currentSession != null && "ADMITTED".equals(currentSession.status)) {
+                activeRoomToTerminate = currentSession.roomName;
                 currentSession.status = "ABORTED_EMERGENCY_SHUTDOWN";
             }
         }
+        if (forwardToGateway) {
+            propagateEmergencyStopToGatewayBestEffort(effectiveReason, activeRoomToTerminate);
+        }
         return getReadiness();
+    }
+
+    private void propagateEmergencyStopToGatewayBestEffort(String reason, String roomName) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("reason", reason);
+            if (roomName != null) {
+                body.put("roomName", roomName);
+            }
+            String raw = objectMapper.writeValueAsString(body);
+            String path = "/v1/dev/pstn-pilot/emergency-stop";
+            long ts = Instant.now(clock).getEpochSecond();
+            String sig = signatureVerifier.computeSignature(ts, "POST:" + path + ":" + raw);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(callingProperties.voiceServiceUrl().replaceAll("/+$", "") + path))
+                    .timeout(Duration.ofSeconds(4))
+                    .header("Content-Type", "application/json")
+                    .header("X-Northstar-Timestamp", Long.toString(ts))
+                    .header("X-Northstar-Signature", sig)
+                    .POST(HttpRequest.BodyPublishers.ofString(raw))
+                    .build();
+            httpClient.send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {
+            // Best-effort gateway emergency stop propagation; local pilot coordinator is already halted
+        }
     }
 
     private PilotSessionDto toDto(PilotSessionRecord r) {

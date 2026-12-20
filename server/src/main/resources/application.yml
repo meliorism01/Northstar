@@ -91,6 +91,13 @@ ordexa:
     voice-lab:
       enabled: ${CALLING_VOICE_LAB_ENABLED:false}
       session-ttl-seconds: ${CALLING_VOICE_LAB_TTL_SECONDS:90}
+    pstn-pilot:
+      enabled: ${ORDEXA_CALLING_PSTN_PILOT_ENABLED:${CALLING_PSTN_PILOT_ENABLED:false}}
+      allowlist-e164: ${ORDEXA_CALLING_PSTN_PILOT_ALLOWLIST_E164:${CALLING_PILOT_ALLOWLIST_E164:}}
+      max-duration-seconds: ${ORDEXA_CALLING_PSTN_PILOT_MAX_DURATION_SECONDS:${CALLING_SIP_MAX_DURATION_SEC:90}}
+      budget-limit-inr: ${ORDEXA_CALLING_PSTN_PILOT_BUDGET_LIMIT_INR:${CALLING_PILOT_BUDGET_LIMIT_INR:0.00}}
+      default-reservation-inr: ${ORDEXA_CALLING_PSTN_PILOT_DEFAULT_RESERVATION_INR:${CALLING_PILOT_RESERVATION_INR:4.00}}
+      forward-to-gateway: ${ORDEXA_CALLING_PSTN_PILOT_FORWARD_TO_GATEWAY:false}
     voice-service-url: ${CALLING_VOICE_SERVICE_URL:http://127.0.0.1:3104}
     webhook-secret: ${CALLING_WEBHOOK_SECRET:northstar-dev-calling-webhook-signing-secret-min-32b}
     scheduler-enabled: ${CALLING_SCHEDULER_ENABLED:true}

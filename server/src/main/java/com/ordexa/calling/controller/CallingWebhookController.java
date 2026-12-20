@@ -13,6 +13,7 @@ import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextRequest;
 import com.ordexa.calling.dto.RecipientContextDtos.RecipientContextResponse;
 import com.ordexa.calling.integration.WebhookSignatureVerifier;
 import com.ordexa.calling.lab.VoiceLabService;
+import com.ordexa.calling.pilot.PstnPilotService;
 import com.ordexa.calling.service.CallingWorkflowService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
@@ -55,6 +56,7 @@ public class CallingWebhookController {
     private final Clock clock;
     private final String evidenceSecret;
     private final VoiceLabService voiceLabService;
+    private final PstnPilotService pstnPilotService;
 
     public CallingWebhookController(
             WebhookSignatureVerifier signatureVerifier,
@@ -64,7 +66,21 @@ public class CallingWebhookController {
             Clock clock,
             CallingProperties settings,
             String evidenceSecret) {
-        this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret, Optional.empty());
+        this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret,
+                Optional.empty(), Optional.empty());
+    }
+
+    public CallingWebhookController(
+            WebhookSignatureVerifier signatureVerifier,
+            CallingWorkflowService callingService,
+            ObjectMapper objectMapper,
+            Validator validator,
+            Clock clock,
+            CallingProperties settings,
+            String evidenceSecret,
+            Optional<VoiceLabService> voiceLabService) {
+        this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret,
+                voiceLabService, Optional.empty());
     }
 
     @Autowired
@@ -76,8 +92,10 @@ public class CallingWebhookController {
             Clock clock,
             CallingProperties settings,
             @Value("${ordexa.calling.evidence-secret:}") String evidenceSecret,
-            Optional<VoiceLabService> voiceLabService) {
+            Optional<VoiceLabService> voiceLabService,
+            Optional<PstnPilotService> pstnPilotService) {
         this.voiceLabService = voiceLabService.orElse(null);
+        this.pstnPilotService = pstnPilotService.orElse(null);
         String webhookSecret = settings.webhookSecret();
         this.evidenceSecret = evidenceSecret != null && !evidenceSecret.isBlank()
                 && evidenceSecret.length() >= 32 && !evidenceSecret.startsWith("northstar-dev-")
@@ -141,9 +159,16 @@ public class CallingWebhookController {
                 WebhookSignatureVerifier.computeSignatureWithSecret(evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody)
                         .getBytes(StandardCharsets.UTF_8), evidenceSignature.getBytes(StandardCharsets.UTF_8));
         String fingerprint = signatureVerifier.computeSignature(0, (attested ? "attested:" : "unattested:") + rawBody);
-        OutcomeDecision result = (voiceLabService != null && voiceLabService.isLabRoom(payload.roomName()))
-                ? voiceLabService.handleLabOutcomeProposal(payload, attested, fingerprint)
-                : callingService.processProviderWebhook(payload, attested, fingerprint);
+        OutcomeDecision result;
+        if (voiceLabService != null && voiceLabService.isLabRoom(payload.roomName())) {
+            result = voiceLabService.handleLabOutcomeProposal(payload, attested, fingerprint);
+        } else if (payload.roomName() != null && payload.roomName().startsWith("northstar-pilot-")) {
+            result = pstnPilotService != null
+                    ? pstnPilotService.handlePilotOutcomeProposal(payload, attested, fingerprint)
+                    : OutcomeDecision.of(payload, OutcomeDecision.Category.REJECTED, OutcomeDecision.Reason.BINDING_MISMATCH);
+        } else {
+            result = callingService.processProviderWebhook(payload, attested, fingerprint);
+        }
         if (result != null && result.decision() == OutcomeDecision.Category.PENDING_DISPATCH) {
             return ResponseEntity.accepted().body(ApiResponse.success("Retry identical event", result, clock));
         }
@@ -188,9 +213,16 @@ public class CallingWebhookController {
                 WebhookSignatureVerifier.computeSignatureWithSecret(
                         evidenceSecret, Long.parseLong(timestampHeader.trim()), rawBody).getBytes(StandardCharsets.UTF_8),
                 evidenceSignature.getBytes(StandardCharsets.UTF_8));
-        RecipientContextResponse response = (voiceLabService != null && voiceLabService.isLabRoom(payload.roomName()))
-                ? voiceLabService.handleLabRecipientContext(payload, attested)
-                : callingService.verifyRecipientAndLoadOrderContext(payload, attested);
+        RecipientContextResponse response;
+        if (voiceLabService != null && voiceLabService.isLabRoom(payload.roomName())) {
+            response = voiceLabService.handleLabRecipientContext(payload, attested);
+        } else if (payload.roomName() != null && payload.roomName().startsWith("northstar-pilot-")) {
+            response = pstnPilotService != null
+                    ? pstnPilotService.handlePilotRecipientContext(payload, attested)
+                    : RecipientContextResponse.denied(payload.requestId(), OutcomeDecision.Reason.BINDING_MISMATCH);
+        } else {
+            response = callingService.verifyRecipientAndLoadOrderContext(payload, attested);
+        }
         return ResponseEntity.ok(ApiResponse.success("Recipient verification evaluated", response, clock));
     }
 }

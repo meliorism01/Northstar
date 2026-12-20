@@ -88,6 +88,9 @@ const SPOKEN_SEPARATORS = new Set([
   '-', 'dash', 'hyphen', 'minus', 'slash', 'डैश', 'हाइफ़न', 'हाइफन',
 ]);
 
+const COMPOUND_PILOT_TOKENS = new Set(['pilot', 'पायलट']);
+const COMPOUND_ORD_SUBTOKENS = new Set(['ord', 'order', 'ऑर्डर', 'आर्डर']);
+
 const REPEAT_MULTIPLIERS = new Map([
   ['double', 2], ['डबल', 2],
   ['triple', 3], ['ट्रिपल', 3],
@@ -131,12 +134,41 @@ export function canonicalReferenceSkeleton(ref) {
  * canonical lowercase alphanumeric characters for an order reference.
  * Returns { chars, consumed } or null if the token cannot belong to a spoken order reference.
  */
-function consumeReferenceAtom(tokens, index) {
+function consumeReferenceAtom(tokens, index, currentAcc = '') {
   const tok = tokens[index];
   if (!tok) return null;
 
   if (SPOKEN_SEPARATORS.has(tok)) {
     return { chars: '', consumed: 1, separator: true };
+  }
+
+  if (currentAcc === '' && COMPOUND_PILOT_TOKENS.has(tok) && index + 1 < tokens.length) {
+    const next = tokens[index + 1];
+    if (
+      SPOKEN_SEPARATORS.has(next) ||
+      COMPOUND_ORD_SUBTOKENS.has(next) ||
+      SINGLE_DIGIT_WORDS.has(next) ||
+      TWO_DIGIT_WORDS.has(next) ||
+      REPEAT_MULTIPLIERS.has(next) ||
+      SPOKEN_LETTERS.get(next) === 'o' ||
+      /^\d+$/.test(next) ||
+      /^ord-?\d+$/i.test(next)
+    ) {
+      return { chars: 'pilot', consumed: 1, separator: false, prefixOnly: true };
+    }
+  }
+
+  if (currentAcc === 'pilot' && COMPOUND_ORD_SUBTOKENS.has(tok) && index + 1 < tokens.length) {
+    const next = tokens[index + 1];
+    if (
+      SPOKEN_SEPARATORS.has(next) ||
+      SINGLE_DIGIT_WORDS.has(next) ||
+      TWO_DIGIT_WORDS.has(next) ||
+      REPEAT_MULTIPLIERS.has(next) ||
+      /^\d+$/.test(next)
+    ) {
+      return { chars: 'ord', consumed: 1, separator: false, prefixOnly: false };
+    }
   }
 
   const repeat = REPEAT_MULTIPLIERS.get(tok);
@@ -198,7 +230,7 @@ export function extractSpokenReferenceAt(tokens, startIndex, targetSkeleton = nu
   let seenCompactWithDigits = false;
 
   while (idx < tokens.length) {
-    const atom = consumeReferenceAtom(tokens, idx);
+    const atom = consumeReferenceAtom(tokens, idx, acc);
     if (!atom) break;
     // Do not start a reference on a separator or a framing word like "ji"
     if (acc.length === 0 && (atom.separator || atom.ambiguousFraming)) break;

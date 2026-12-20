@@ -9,6 +9,8 @@
     "start": "node src/server.js",
     "worker": "node src/livekit-worker.js start",
     "worker:dev": "node src/livekit-worker.js dev",
+    "preflight:config": "node scripts/livekit-vobiz-preflight.mjs --offline",
+    "preflight:cloud": "node scripts/livekit-vobiz-preflight.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {

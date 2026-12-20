@@ -136,7 +136,10 @@ export function hasSubscribedInboundAudio(participant) {
       pub.kind === 'audio' ||
       pub.source === 2 ||
       pub.source === 'MICROPHONE';
-    const subscribed = pub.subscribed !== false && pub.track !== null;
+    const hasTrackField = Object.prototype.hasOwnProperty.call(pub, 'track');
+    const subscribed = hasTrackField
+      ? (pub.subscribed !== false && pub.track !== null && pub.track !== undefined)
+      : (pub.subscribed === true || pub.isSubscribed === true);
     if (isAudio && subscribed && !pub.muted) {
       return true;
     }
@@ -191,8 +194,8 @@ export function classifySipDisconnectOrFailure({
   const code = sipStatusCode ?? parseSipStatusCode(attributes, errorText);
   const lowerErr = String(errorText || attributes?.['sip.error'] || '').toLowerCase();
 
-  // 1. Definitive invalid / unallocated telephone number (404 Not Found, 484 Address Incomplete, 604 Does Not Exist)
-  if (code === 404 || code === 484 || code === 604 || /unallocated|invalid\s+number|address\s+incomplete/.test(lowerErr)) {
+  // 1. Definitive invalid / unallocated telephone number (404 Not Found, 410 Gone, 484 Address Incomplete, 604 Does Not Exist)
+  if (code === 404 || code === 410 || code === 484 || code === 604 || /unallocated|invalid\s+number|address\s+incomplete|number\s+changed/.test(lowerErr)) {
     return Object.freeze({
       outcome: 'INVALID_NUMBER',
       failureCode: 'SIP_INVALID_OR_UNALLOCATED_NUMBER',
@@ -202,8 +205,8 @@ export function classifySipDisconnectOrFailure({
     });
   }
 
-  // 2. Provider authentication or insufficient balance before/during setup
-  if (code === 401 || code === 403 || /unauthorized|forbidden|auth.*fail/.test(lowerErr)) {
+  // 2. Provider authentication (401 Unauthorized, 403 Forbidden, 407 Proxy Auth Required) or insufficient balance
+  if (code === 401 || code === 403 || code === 407 || /unauthorized|forbidden|proxy\s*auth|auth.*fail/.test(lowerErr)) {
     return Object.freeze({
       outcome: 'CALL_FAILED',
       failureCode: 'PROVIDER_AUTH_FAILURE',
@@ -320,6 +323,23 @@ export function classifySipOriginationError(err, { networkAttempted = true } = {
       category: 'DEFINITE_PRE_DIAL_REJECTION',
       code: err.code || 'TELEPHONY_POLICY_REJECTED',
       httpStatus: err.httpStatus || 422,
+      retrySafe: false,
+    });
+  }
+  if (err?.name === 'TelephonyPolicyError' && err.details?.preDialVerified === true) {
+    return Object.freeze({
+      category: 'DEFINITE_PRE_DIAL_REJECTION',
+      code: err.code || 'PRE_DIAL_TRUNK_VERIFICATION_FAILED',
+      httpStatus: err.httpStatus || 422,
+      retrySafe: false,
+    });
+  }
+  const twirpCode = String(err?.code || '').toLowerCase();
+  if (!networkAttempted && (twirpCode === 'unauthenticated' || twirpCode === 'permission_denied')) {
+    return Object.freeze({
+      category: 'DEFINITE_PRE_DIAL_REJECTION',
+      code: 'LIVEKIT_PROVIDER_AUTH_FAILED',
+      httpStatus: 403,
       retrySafe: false,
     });
   }

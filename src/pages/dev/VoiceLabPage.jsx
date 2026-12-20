@@ -23,6 +23,7 @@ import {
 import {
   fetchVoiceLabSession,
   fetchVoiceLabStatus,
+  fetchVoiceLabTelephonyPreflight,
   runVoiceLabTtsDiagnostic,
   startVoiceLabSession,
   stopVoiceLabSession,
@@ -90,13 +91,21 @@ export function sanitizeDiagnosticExport(rawState) {
   const scrubbed = JSON.parse(JSON.stringify(rawState || {}));
   const redactKeys = new Set([
     'participantToken', 'accessToken', 'token', 'authorization', 'apiKey',
-    'apiSecret', 'webhookSecret', 'evidenceSecret', 'cookie',
+    'apiSecret', 'webhookSecret', 'evidenceSecret', 'cookie', 'sipPassword', 'authPassword', 'authUsername',
   ]);
+  function maskPhoneStrings(str) {
+    return str.replace(/\+\d{10,15}\b/g, (m) => {
+      const pfx = m.startsWith('+91') ? '+91' : m.slice(0, 3);
+      return `${pfx}******${m.slice(-4)}`;
+    });
+  }
   function walk(node) {
     if (!node || typeof node !== 'object') return;
     for (const key of Object.keys(node)) {
       if (redactKeys.has(key) || /secret|token|password|authorization/i.test(key)) {
         node[key] = '[REDACTED]';
+      } else if (typeof node[key] === 'string') {
+        node[key] = maskPhoneStrings(node[key]);
       } else {
         walk(node[key]);
       }
@@ -218,6 +227,8 @@ export function VoiceLabPage() {
   const [stageBDiag, setStageBDiag] = useState({ status: 'IDLE', detail: null });
   const [stageCDiag, setStageCDiag] = useState({ status: 'IDLE', detail: null });
   const [authorizePaidStageC, setAuthorizePaidStageC] = useState(false);
+  const [telephonyPreflight, setTelephonyPreflight] = useState(null);
+  const [runningCloudPreflight, setRunningCloudPreflight] = useState(false);
 
   const [connectionState, setConnectionState] = useState('DISCONNECTED');
   const [activeSession, setActiveSession] = useState(null);
@@ -294,10 +305,30 @@ export function VoiceLabPage() {
     try {
       const data = await fetchVoiceLabStatus();
       setEnvStatus(data);
+      if (data?.gatewayReadiness?.telephonyPreflight) {
+        setTelephonyPreflight((prev) => prev || data.gatewayReadiness.telephonyPreflight);
+      }
     } catch (err) {
       setErrorBanner(err.message || 'Voice Lab backend endpoint is disabled or unreachable.');
     } finally {
       setLoadingStatus(false);
+    }
+  }, []);
+
+  const handleRunTelephonyPreflight = useCallback(async (liveCloud = true) => {
+    setRunningCloudPreflight(true);
+    setErrorBanner(null);
+    try {
+      const data = await fetchVoiceLabTelephonyPreflight({ liveCloud });
+      if (data?.preflight) {
+        setTelephonyPreflight(data.preflight);
+      }
+      return data?.preflight || null;
+    } catch (err) {
+      setErrorBanner(err.message || 'Read-only telephony preflight check failed.');
+      return null;
+    } finally {
+      setRunningCloudPreflight(false);
     }
   }, []);
 
@@ -892,8 +923,12 @@ export function VoiceLabPage() {
       if (preOpenedMicTrack) {
         try { preOpenedMicTrack.stop(); } catch { /* ignore */ }
       }
+      const failedSid = activeSessionIdRef.current;
       activeSessionIdRef.current = null;
       await cleanupWebRtcResources();
+      if (failedSid) {
+        try { await stopVoiceLabSession(failedSid); } catch { /* ignore */ }
+      }
       setActiveSession(null);
       setConnectionState('ERROR');
       setErrorBanner(err.message || 'Failed to start Voice Lab conversation.');
@@ -1138,6 +1173,7 @@ export function VoiceLabPage() {
   const sarvamKeyInfo = credentialVars.find((v) => v.name === 'SARVAM_API_KEY') || null;
   const workerHealthy = envStatus?.gatewayReadiness?.workerHealth?.reachable !== false;
   const lkReachable = envStatus?.gatewayReadiness?.liveKit?.reachable === true;
+  const activePreflight = telephonyPreflight || envStatus?.gatewayReadiness?.telephonyPreflight || null;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 p-6">
@@ -1524,6 +1560,158 @@ export function VoiceLabPage() {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* READ-ONLY TELEPHONY & LIVEKIT CLOUD + VOBIZ PREFLIGHT READINESS PANEL (Phase 4B.2) */}
+        <div
+          className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3.5"
+          data-testid="telephony-readiness-panel"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                  Cloud Telephony &amp; Vobiz Preflight Readiness (Read-Only · Zero Calls)
+                </span>
+                <span
+                  data-testid="telephony-preflight-status"
+                  className={`px-2 py-0.5 text-[11px] font-mono font-bold rounded border ${
+                    activePreflight?.overallStatus === 'READY_FOR_AUTHORIZED_PILOT'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : activePreflight?.overallStatus === 'BLOCKED'
+                        ? 'bg-rose-100 text-rose-800 border-rose-300'
+                        : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  {activePreflight?.overallStatus || 'UNCHECKED'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Inspects isolated <code>%LOCALAPPDATA%\Northstar\voice-pilot.env</code> without affecting local Browser Voice Lab (<code>ws://127.0.0.1:7880</code>) or placing PSTN calls.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={runningCloudPreflight}
+                onClick={() => handleRunTelephonyPreflight(false)}
+                data-testid="validate-pilot-config-btn"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Validate Local Config
+              </button>
+              <button
+                type="button"
+                disabled={runningCloudPreflight}
+                onClick={() => handleRunTelephonyPreflight(true)}
+                data-testid="run-cloud-preflight-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${runningCloudPreflight ? 'animate-spin' : ''}`} />
+                Run LiveKit Cloud Preflight
+              </button>
+            </div>
+          </div>
+
+          {activePreflight && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-[11px] font-mono">
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">LiveKit Cloud</span>
+                  <strong data-testid="preflight-cloud-auth">
+                    {activePreflight.liveKitCloud?.authenticated
+                      ? 'AUTHENTICATED'
+                      : activePreflight.liveKitCloud?.urlStructureValid
+                        ? 'URL_VALID_OFFLINE'
+                        : 'NOT_CONFIGURED'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">SIP Trunk</span>
+                  <strong data-testid="preflight-trunk-status">
+                    {activePreflight.sipTrunk?.discovered
+                      ? 'DISCOVERED'
+                      : activePreflight.pilotConfigVariables?.find((v) => v.name === 'LIVEKIT_SIP_TRUNK_ID_VOBIZ')?.valid
+                        ? 'ID_FORMAT_VALID'
+                        : 'MISSING'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Vobiz SIP &amp; Auth</span>
+                  <strong data-testid="preflight-vobiz-domain">
+                    {activePreflight.sipTrunk?.sipDomainMatchesVobiz
+                      ? (activePreflight.sipTrunk?.authUsernamePresent ? 'DOMAIN+USER_OK' : 'DOMAIN_OK_NO_USER')
+                      : 'UNVERIFIED'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Vobiz KYC / Trial</span>
+                  <strong data-testid="preflight-vobiz-eligibility">
+                    {activePreflight.vobizAccountEligibility?.kycStatus || 'UNVERIFIED'} / {activePreflight.vobizAccountEligibility?.trialOutboundEligible || 'UNVERIFIED'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Caller ID (Masked)</span>
+                  <strong data-testid="preflight-caller-id">
+                    {activePreflight.sipTrunk?.maskedConfiguredCallerId || 'MISSING'}
+                    {activePreflight.sipTrunk?.callerIdAssociatedOnTrunk ? ' (ON_TRUNK)' : ''}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">India Routing / Region</span>
+                  <strong data-testid="preflight-india-routing">
+                    dest={activePreflight.indiaRoutingAndRegion?.trunkDestinationCountry || activePreflight.indiaRoutingAndRegion?.configuredDestinationCountry || 'n/a'} · data={activePreflight.indiaRoutingAndRegion?.projectDataRegion || 'us'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Authorization Posture</span>
+                  <strong data-testid="preflight-auth-posture">
+                    {activePreflight.pilotAuthorization?.safeRuntimePosturePreserved ? 'SANDBOX · DRY_RUN' : 'CHECK_POSTURE'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Pilot Budget Cap</span>
+                  <strong data-testid="preflight-pilot-budget">
+                    INR {activePreflight.ledgers?.pilotBudgetLedger?.configuredSpendingLimitInr ?? 0} ({activePreflight.ledgers?.pilotBudgetLedger?.consumedAttempts ?? 0}/1 used)
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Worker (:8081)</span>
+                  <strong data-testid="preflight-worker-status">
+                    {activePreflight.workerReadiness?.status || (workerHealthy ? 'UP' : 'DOWN')}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">PSTN Media State</span>
+                  <strong data-testid="preflight-media-status">
+                    {activePreflight.telephonyMediaStatus || 'TELEPHONY_MEDIA_UNVERIFIED'}
+                  </strong>
+                </div>
+              </div>
+
+              {activePreflight.blockers?.length > 0 && (
+                <div className="bg-rose-50/70 border border-rose-200 rounded-lg px-3 py-2 text-[11px] space-y-0.5" data-testid="preflight-blockers-list">
+                  <div className="font-bold text-rose-900">Remaining Blockers ({activePreflight.blockers.length}):</div>
+                  {activePreflight.blockers.map((b) => (
+                    <div key={b.code} className="text-rose-800 font-mono">
+                      • <strong>{b.code}</strong>: <span className="font-sans">{b.message}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {activePreflight.warnings?.length > 0 && (
+                <div className="bg-amber-50/70 border border-amber-200 rounded-lg px-3 py-2 text-[11px] space-y-0.5" data-testid="preflight-warnings-list">
+                  <div className="font-bold text-amber-900">Routing &amp; Eligibility Advisories:</div>
+                  {activePreflight.warnings.map((w) => (
+                    <div key={w.code} className="text-amber-900 font-mono">
+                      • <strong>{w.code}</strong>: <span className="font-sans">{w.message}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         {/* COLLAPSIBLE ADVANCED DIAGNOSTICS SECTION (Preserves All Detailed Telemetry, Credentials, Matrices & Utterance Injector) */}

@@ -12,7 +12,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { dispatchMetadata } from '../../profiles/northstar-cod-verify/agent.js';
-import { inspectCredentialReadiness, loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './env-loader.js';
+import { inspectCredentialReadiness, loadVoiceServiceEnvFile, redactSensitiveText, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './env-loader.js';
+import { runLiveKitVobizPreflight } from './cloud-preflight.js';
 import {
   PROVIDER_COMPATIBILITY_MATRIX,
   ProviderReadinessError,
@@ -45,6 +46,7 @@ export function createVoiceLabGatewayHandler({
   env = process.env,
   budgetLedgerPath = null,
   sdk = () => import('livekit-server-sdk'),
+  preflightDeps = {},
 } = {}) {
   const isEnabled = env.VOICE_LAB_ENABLED === 'true' && (env.NODE_ENV || 'development') !== 'production';
   if (!isEnabled) {
@@ -155,6 +157,13 @@ export function createVoiceLabGatewayHandler({
           llmModelKey: configuredLiveModels?.llmEnabled ? `openai:${configuredLiveModels.llmModel}` : 'none:disabled',
           ttsModelKey: configuredLiveModels ? `sarvam:${configuredLiveModels.ttsModel}` : 'sarvam:bulbul:v4-flash',
         });
+        const offlineTelephonyPreflight = await runLiveKitVobizPreflight({
+          offlineOnly: true,
+          ...(env.NORTHSTAR_PILOT_ENV_PATH ? { pilotEnvPath: env.NORTHSTAR_PILOT_ENV_PATH } : {}),
+          liveBudgetPath: resolvedBudgetPath,
+          workerHealthFetch: async () => ({ ok: workerHealth.reachable, status: workerHealth.reachable ? 200 : 503 }),
+          ...preflightDeps,
+        });
         return [200, {
           ok: true,
           voiceLabEnabled: true,
@@ -169,6 +178,7 @@ export function createVoiceLabGatewayHandler({
           configuredLiveModels,
           credentialReadiness,
           liveProviderReadiness: liveReadiness,
+          telephonyPreflight: offlineTelephonyPreflight,
           compatibilityMatrix: PROVIDER_COMPATIBILITY_MATRIX,
           pricingSnapshot: {
             snapshotDate: DEFAULT_PRICING_CONFIG.snapshotDate,
@@ -419,7 +429,7 @@ export function createVoiceLabGatewayHandler({
           }
           return [502, {
             error: err?.code || 'SARVAM_TTS_DIAGNOSTIC_FAILED',
-            message: String(err?.message || 'Sarvam TTS diagnostic failed').slice(0, 260),
+            message: redactSensitiveText(String(err?.message || 'Sarvam TTS diagnostic failed'), env).slice(0, 260),
           }];
         }
       }
@@ -452,6 +462,17 @@ export function createVoiceLabGatewayHandler({
           }
         }
         return [200, { ok: true, roomName: targetRoom, cleanedUp: true }];
+      }
+
+      if ((method === 'GET' || method === 'POST') && pathname === '/v1/dev/voice-lab/telephony-preflight') {
+        const checkLiveCloud = bodyObj?.liveCloud === true;
+        const report = await runLiveKitVobizPreflight({
+          offlineOnly: !checkLiveCloud,
+          ...(env.NORTHSTAR_PILOT_ENV_PATH ? { pilotEnvPath: env.NORTHSTAR_PILOT_ENV_PATH } : {}),
+          liveBudgetPath: resolvedBudgetPath,
+          ...preflightDeps,
+        });
+        return [200, { ok: true, preflight: report }];
       }
 
       if (method === 'POST' && pathname === '/v1/dev/voice-lab/emergency-stop') {

@@ -14,7 +14,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_API_CONNECT_OPTIONS } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
-import { loadVoiceServiceEnvFile, VOICE_DOTENV_AUTHORITATIVE_KEYS } from './lib/env-loader.js';
+import {
+  isValidLiveKitCloudUrl,
+  loadVoiceServiceEnvFile,
+  normalizeLiveKitHttpUrl,
+  redactSensitiveText,
+  VOICE_DOTENV_AUTHORITATIVE_KEYS,
+} from './lib/env-loader.js';
+import { openPstnPilotGuard } from './lib/telephony-config.js';
 import {
   closing,
   createDialogue,
@@ -90,15 +97,19 @@ function validSecret(secret) {
   return typeof secret === 'string' && secret.length >= 32 && !secret.startsWith('northstar-dev-');
 }
 
+function openWorkerPilotGuard(env) {
+  const pilotPath = env.CALLING_PILOT_LEDGER_PATH || resolve(WORKER_MODULE_DIR, '../.data/pstn-pilot-guard.sqlite');
+  return openPstnPilotGuard(pilotPath, {
+    maxAuthorizedAttempts: 1,
+    maxConcurrentCalls: 1,
+    maxDurationSeconds: Math.min(90, Number(env.CALLING_SIP_MAX_DURATION_SEC ?? 90)),
+    defaultReservationInr: Number(env.CALLING_PILOT_RESERVATION_INR ?? 4.0),
+    spendingLimitInr: Number(env.CALLING_PILOT_BUDGET_LIMIT_INR ?? 0),
+  });
+}
+
 function sanitizeProviderErrorMessage(rawMessage, env = {}) {
-  let msg = String(rawMessage || 'Unknown provider error').slice(0, 280);
-  for (const keyName of ['SARVAM_API_KEY', 'OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'CALLING_WEBHOOK_SECRET', 'CALLING_EVIDENCE_SECRET']) {
-    const val = env?.[keyName];
-    if (typeof val === 'string' && val.length >= 6 && msg.includes(val)) {
-      msg = msg.split(val).join('[REDACTED]');
-    }
-  }
-  return msg;
+  return redactSensitiveText(String(rawMessage || 'Unknown provider error'), env).slice(0, 280);
 }
 
 function isPidAlive(pid) {
@@ -304,6 +315,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   }
 
   const isLabSession = ctx.labSession === true && roomName.startsWith('voice-lab-');
+  const isPilotSession = !isLabSession && (ctx.pilotSession === true || roomName.startsWith('northstar-pilot-'));
   const effectiveRuntimeMode = (isLabSession && ctx.labRuntimeMode)
     ? ctx.labRuntimeMode
     : (env.VOICE_RUNTIME_MODE || (deps.createSession ? 'OFFLINE_DETERMINISTIC' : 'LOCAL_WEBRTC_FAKE_PROVIDERS'));
@@ -317,12 +329,44 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       let budgetStatus = deps.budgetStatus || null;
       let sessionAlreadyReserved = Boolean(deps.sessionAlreadyReserved);
       if (!budgetStatus && effectiveRuntimeMode.toUpperCase() === VoiceRuntimeMode.LIVE_PROVIDER_WEBRTC) {
-        const guard = openWorkerBudgetGuard(effectiveEnv);
-        try {
-          budgetStatus = guard.status();
-          sessionAlreadyReserved = guard.hasActiveReservation(ctx.callSessionId);
-        } finally {
-          guard.close();
+        if (isPilotSession) {
+          // Use the isolated PSTN pilot ledger so historical Voice Lab `live-budget-guard.sqlite`
+          // (`1/1` Phase 3C.2-R1 attempt) remains 100% untouched!
+          const pGuard = openWorkerPilotGuard(effectiveEnv);
+          try {
+            const pSt = pGuard.status();
+            sessionAlreadyReserved = pGuard.hasActiveReservation(ctx.callSessionId);
+            budgetStatus = {
+              emergencyShutdown: pSt.emergencyShutdown,
+              shutdownReason: pSt.shutdownReason,
+              activeSessions: pSt.activeCalls,
+              totalAttemptsUsed: pSt.consumedAttempts,
+              committedSpendInr: pSt.committedInr,
+              reservedAllowanceInr: pSt.reservedActiveInr,
+              cumulativeExposureInr: Number((pSt.committedInr + pSt.reservedActiveInr).toFixed(6)),
+              limits: {
+                maxConcurrentSessions: pSt.maxConcurrentCalls,
+                maxAuthorizedAttempts: pSt.maxAuthorizedAttempts,
+                maxSessionDurationSeconds: pSt.maxDurationSeconds,
+                maxProviderRetries: 0,
+                maxLlmRequests: 0,
+                maxAudioSeconds: Math.min(75, pSt.maxDurationSeconds),
+                maxTtsCharacters: 1200,
+                cumulativeSpendingLimitInr: pSt.spendingLimitInr,
+                defaultSessionReservationInr: pSt.defaultReservationInr,
+              },
+            };
+          } finally {
+            pGuard.close();
+          }
+        } else {
+          const guard = openWorkerBudgetGuard(effectiveEnv);
+          try {
+            budgetStatus = guard.status();
+            sessionAlreadyReserved = guard.hasActiveReservation(ctx.callSessionId);
+          } finally {
+            guard.close();
+          }
         }
       }
       readiness = resolveVoiceRuntimeReadiness(effectiveEnv, budgetStatus, { sessionAlreadyReserved });
@@ -337,16 +381,18 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     ? 'OFFLINE_DETERMINISTIC_HARNESS'
     : (readiness.simulatedProviders ? 'REAL_WEBRTC_FAKE_PROVIDERS' : 'LIVE_WEBRTC_PROVIDERS');
   const telemetry = deps.telemetry || createSessionTelemetry(ctx, nowMs, { measurementScope });
+  const isCloudLiveKit = isValidLiveKitCloudUrl(effectiveEnv.LIVEKIT_URL);
   const usageTracker = deps.usageTracker || createSessionUsageTracker({
     sttModelKey: readiness.sttModelKey,
     llmModelKey: readiness.llmModelKey,
     ttsModelKey: readiness.ttsModelKey,
-    livekitTransportKey: 'local:livekit-sfu',
-    telephonyTransportKey: null,
+    livekitTransportKey: isCloudLiveKit ? 'cloud:livekit-webrtc' : 'local:livekit-sfu',
+    telephonyTransportKey: ctx.transport === SessionTransportKind.SIP_PSTN ? 'pstn:india-sip' : null,
     nowMs,
   });
 
-  const manageLiveLedger = !deps.readiness && !deps.budgetStatus;
+  const manageLiveLedger = !deps.readiness && !deps.budgetStatus && !isPilotSession;
+  const managePilotLedger = !deps.readiness && !deps.budgetStatus && isPilotSession;
   const updateWorkerLedgerStage = (stage, meta = {}) => {
     if (!readiness?.liveBillable || !manageLiveLedger) return;
     try {
@@ -814,10 +860,10 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     try {
       const deleteRoom = deps.deleteRoom || (async targetRoom => {
         const { RoomServiceClient } = await import('livekit-server-sdk');
-        const httpUrl = String(env.LIVEKIT_URL || 'http://127.0.0.1:7880')
-          .replace(/^wss:/i, 'https:')
-          .replace(/^ws:/i, 'http:');
-        const rooms = new RoomServiceClient(httpUrl, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
+        const httpUrl = normalizeLiveKitHttpUrl(env.LIVEKIT_URL || 'http://127.0.0.1:7880');
+        const rooms = new RoomServiceClient(httpUrl, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+          requestTimeout: 6,
+        });
         await rooms.deleteRoom(targetRoom);
       });
       await deleteRoom(roomName);
@@ -841,6 +887,18 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         }
       } catch {
         // Best-effort ledger settlement
+      }
+    } else if (readiness.liveBillable && managePilotLedger) {
+      try {
+        const pGuard = openWorkerPilotGuard(effectiveEnv);
+        try {
+          const estInr = usageTracker.snapshot()?.cost?.totalEstimatedAttemptInr ?? 0;
+          pGuard.settlePilotCall(ctx.callSessionId, estInr, terminationReason);
+        } finally {
+          pGuard.close();
+        }
+      } catch {
+        // Best-effort isolated pilot ledger settlement
       }
     }
     persistSessionForensics('SESSION_CLEANED_UP');
