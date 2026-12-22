@@ -111,5 +111,5 @@ export async function runPreflightCli(argv = process.argv, deps = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const exitCode = await runPreflightCli(process.argv);
-  process.exit(exitCode);
+  process.exitCode = exitCode;
 }

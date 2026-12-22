@@ -1,6 +1,7 @@
 package com.ordexa.calling;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -21,6 +22,7 @@ import com.ordexa.calling.repository.CallingConfigurationRepository;
 import com.ordexa.calling.repository.CustomerCallingPreferenceRepository;
 import com.ordexa.calling.service.CallingIntentPolicy;
 import com.ordexa.calling.service.CallingWorkflowService;
+import com.ordexa.common.exception.OrdexaException;
 import com.ordexa.customer.repository.CustomerRepository;
 import com.ordexa.membership.entity.MerchantRole;
 import com.ordexa.tenant.context.TenantContext;
@@ -30,6 +32,8 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -400,6 +404,156 @@ class CallingPhase4B2CloudPilotWebhookTest {
 
             // ZERO calls ever touched canonical CallingWorkflowService!
             verifyNoInteractions(canonicalWorkflow);
+        } finally {
+            gw.stop(0);
+        }
+    }
+
+    @Test
+    void ambiguousGateway503LocksOutRedialsAndTracksRoomForEmergencyShutdownWhilePreDial422ReleasesAttempt()
+            throws Exception {
+        CallingConfigurationRepository cfgRepo = mock(CallingConfigurationRepository.class);
+        CustomerRepository custRepo = mock(CustomerRepository.class);
+        CustomerCallingPreferenceRepository prefRepo = mock(CustomerCallingPreferenceRepository.class);
+        CallBusinessActionRepository actRepo = mock(CallBusinessActionRepository.class);
+        when(cfgRepo.findByMerchantId(merchantId)).thenReturn(Optional.empty());
+        when(custRepo.findByMerchantIdOrderByCreatedAtDesc(merchantId)).thenReturn(List.of());
+
+        AtomicReference<String> emergencyStopPayload = new AtomicReference<>();
+        AtomicReference<Integer> originateMode = new AtomicReference<>(422);
+        HttpServer gw = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        gw.createContext("/v1/dev/pstn-pilot/readiness", ex -> {
+            byte[] resp = "{\"gatewayPilotEnabled\":true}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, resp.length);
+            ex.getResponseBody().write(resp);
+            ex.close();
+        });
+        gw.createContext("/v1/dev/pstn-pilot/emergency-stop", ex -> {
+            emergencyStopPayload.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] resp = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, resp.length);
+            ex.getResponseBody().write(resp);
+            ex.close();
+        });
+        gw.createContext("/v1/dev/pstn-pilot/originate", ex -> {
+            String raw = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            var reqNode = objectMapper.readTree(raw);
+            int mode = originateMode.get();
+            byte[] resp;
+            if (mode == 422) {
+                resp = "{\"ok\":false,\"error\":\"TRUNK_NOT_FOUND\",\"preDialReleased\":true}"
+                        .getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(422, resp.length);
+                ex.getResponseBody().write(resp);
+            } else {
+                String rm = "northstar-pilot-default-" + reqNode.get("callAttemptId").asText();
+                resp = ("{\"ok\":false,\"error\":\"AMBIGUOUS_PILOT_ORIGINATION\",\"roomName\":\"" + rm + "\"}")
+                        .getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().add("Content-Type", "application/json");
+                ex.sendResponseHeaders(503, resp.length);
+                ex.getResponseBody().write(resp);
+            }
+            ex.close();
+        });
+        gw.start();
+
+        try {
+            String gwUrl = "http://127.0.0.1:" + gw.getAddress().getPort();
+            CallingProperties props = new CallingProperties(
+                    true, "SANDBOX", "default", gwUrl, WH_SECRET, false, 15000L, 15, 5);
+            WebhookSignatureVerifier verifier = new WebhookSignatureVerifier(props, clock);
+            CallingIntentPolicy intentPolicy = new CallingIntentPolicy();
+            MockEnvironment env = new MockEnvironment().withProperty("spring.profiles.active", "local");
+            env.setActiveProfiles("local");
+
+            PstnPilotService svc = new PstnPilotService(
+                    props, cfgRepo, custRepo, prefRepo, actRepo, intentPolicy,
+                    verifier, objectMapper, env, clock,
+                    "+919876543210", 90, new BigDecimal("6.50"), new BigDecimal("5.27"), true);
+
+            // 1. Clean pre-dial 422 release must NOT consume the attempt or store a session
+            assertThatThrownBy(() -> svc.admitPilotCall(
+                    new StartPilotCallRequest("+919876543210", true, "hi-IN", 60, new BigDecimal("5.27"))))
+                    .isInstanceOf(OrdexaException.class);
+            assertThat(svc.getReadiness().consumedAttempts()).isEqualTo(0);
+            assertThat(svc.getReadiness().activeOrLastSession()).isNull();
+
+            // 2. Ambiguous 503 after network dial start MUST consume 1/1 attempt, track AMBIGUOUS_ORIGINATION room,
+            //    block any redial attempt, and propagate roomName on emergency shutdown
+            originateMode.set(503);
+            assertThatThrownBy(() -> svc.admitPilotCall(
+                    new StartPilotCallRequest("+919876543210", true, "hi-IN", 60, new BigDecimal("5.27"))))
+                    .isInstanceOf(OrdexaException.class);
+            var readinessAfter503 = svc.getReadiness();
+            assertThat(readinessAfter503.consumedAttempts()).isEqualTo(1);
+            assertThat(readinessAfter503.activeOrLastSession()).isNotNull();
+            assertThat(readinessAfter503.activeOrLastSession().status()).isEqualTo("AMBIGUOUS_ORIGINATION");
+            String trackedRoom = readinessAfter503.activeOrLastSession().roomName();
+            assertThat(trackedRoom).startsWith("northstar-pilot-default-");
+
+            // Redial must be blocked
+            assertThatThrownBy(() -> svc.admitPilotCall(
+                    new StartPilotCallRequest("+919876543210", true, "hi-IN", 60, new BigDecimal("5.27"))))
+                    .isInstanceOf(OrdexaException.class);
+
+            // Emergency shutdown terminates the ambiguously originated room
+            var halted = svc.triggerEmergencyShutdown("Operator halt after ambiguous dial");
+            assertThat(halted.activeOrLastSession().status()).isEqualTo("ABORTED_EMERGENCY_SHUTDOWN");
+            assertThat(emergencyStopPayload.get()).contains(trackedRoom);
+
+            // 3. Unparseable HTTP 500 body triggers ambiguous handling safely
+            HttpServer badBodyGw = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            badBodyGw.createContext("/v1/dev/pstn-pilot/originate", ex -> {
+                byte[] resp = "not-json".getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(500, resp.length);
+                ex.getResponseBody().write(resp);
+                ex.close();
+            });
+            badBodyGw.start();
+            try {
+                CallingProperties badBodyProps = new CallingProperties(
+                        true, "SANDBOX", "default", "http://127.0.0.1:" + badBodyGw.getAddress().getPort(),
+                        WH_SECRET, false, 15000L, 15, 5);
+                PstnPilotService badBodySvc = new PstnPilotService(
+                        badBodyProps, cfgRepo, custRepo, prefRepo, actRepo, intentPolicy,
+                        new WebhookSignatureVerifier(badBodyProps, clock), objectMapper, env, clock,
+                        "+919876543210", 90, new BigDecimal("6.50"), new BigDecimal("5.27"), true);
+                assertThatThrownBy(() -> badBodySvc.admitPilotCall(
+                        new StartPilotCallRequest("+919876543210", true, "en-IN", 60, new BigDecimal("5.27"))))
+                        .isInstanceOf(OrdexaException.class);
+                assertThat(badBodySvc.getReadiness().consumedAttempts()).isEqualTo(1);
+                assertThat(badBodySvc.getReadiness().activeOrLastSession().status()).isEqualTo("AMBIGUOUS_ORIGINATION");
+            } finally {
+                badBodyGw.stop(0);
+            }
+
+            // 4. Post-connect IO reset (EOF after request bytes read) locks attempt as AMBIGUOUS_ORIGINATION
+            try (ServerSocket abortingServer = new ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+                Thread acceptThread = new Thread(() -> {
+                    try (Socket s = abortingServer.accept()) {
+                        s.getInputStream().read();
+                        s.setSoLinger(true, 0);
+                    } catch (Exception ignored) {
+                    }
+                });
+                acceptThread.setDaemon(true);
+                acceptThread.start();
+                CallingProperties abortProps = new CallingProperties(
+                        true, "SANDBOX", "default", "http://127.0.0.1:" + abortingServer.getLocalPort(),
+                        WH_SECRET, false, 15000L, 15, 5);
+                PstnPilotService abortSvc = new PstnPilotService(
+                        abortProps, cfgRepo, custRepo, prefRepo, actRepo, intentPolicy,
+                        new WebhookSignatureVerifier(abortProps, clock), objectMapper, env, clock,
+                        "+919876543210", 90, new BigDecimal("6.50"), new BigDecimal("5.27"), true);
+                assertThatThrownBy(() -> abortSvc.admitPilotCall(
+                        new StartPilotCallRequest("+919876543210", true, "en-IN", 60, new BigDecimal("5.27"))))
+                        .isInstanceOf(OrdexaException.class);
+                assertThat(abortSvc.getReadiness().consumedAttempts()).isEqualTo(1);
+                assertThat(abortSvc.getReadiness().activeOrLastSession().status()).isEqualTo("AMBIGUOUS_ORIGINATION");
+            }
         } finally {
             gw.stop(0);
         }

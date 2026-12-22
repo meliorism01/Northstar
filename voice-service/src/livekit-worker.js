@@ -458,6 +458,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   const isSipSession = sessionTransportKind === SessionTransportKind.SIP_PSTN;
   const greetingGate = createSingleGreetingGate();
   let sipCallAnswered = !isSipSession || isSipCallAnswered(lookupCallerParticipant());
+  let sipAnsweredAtMs = isSipSession && sipCallAnswered ? nowMs() : null;
   let hadPostAnswerCustomerSpeech = false;
   let sipReadinessSummary = null;
 
@@ -894,6 +895,10 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     const cleanupStart = nowMs();
     clearTimeout(sessionDeadline);
     clearTimeout(classifyDeadline);
+    if (isSipSession && sipAnsweredAtMs !== null) {
+      usageTracker.addTelephonySeconds(Math.max(0, (nowMs() - sipAnsweredAtMs) / 1000));
+      sipAnsweredAtMs = null;
+    }
     sessionStructuredInterpreter?.cancelActiveRequest?.('SESSION_CLEANUP');
     try {
       if (typeof session.close === 'function') await session.close();
@@ -1026,7 +1031,12 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       jobCtx.room.on('participantAttributesChanged', (_changed, participant) => {
         if (participant && participant.identity !== ctx.providerCallId) return;
         if (isSipCallAnswered(participant || lookupCallerParticipant())) {
-          sipCallAnswered = true;
+          if (!sipCallAnswered) {
+            sipCallAnswered = true;
+            if (sipAnsweredAtMs === null) {
+              sipAnsweredAtMs = nowMs();
+            }
+          }
         }
       });
     }
@@ -1321,6 +1331,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       };
     }
     sipCallAnswered = true;
+    if (sipAnsweredAtMs === null) {
+      sipAnsweredAtMs = nowMs();
+    }
     markConversationEstablished('SIP_CALL_ANSWERED_AND_MEDIA_READY');
   }
 

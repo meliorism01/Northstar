@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -1057,6 +1058,36 @@ test('Gateway pre-dial remote trunk verification, emergency room teardown, SIP 4
     assert.equal(checkPilot.status().consumedAttempts, 1);
     assert.equal(checkPilot.status().activeCalls, 0);
     checkPilot.close();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Phase 4D.1 regression: livekit-vobiz-preflight CLI drains async handles via process.exitCode (no force process.exit)', () => {
+  const cliSource = readFileSync(join(process.cwd(), 'scripts', 'livekit-vobiz-preflight.mjs'), 'utf8');
+  assert.doesNotMatch(cliSource, /\bprocess\.exit\s*\(/, 'Must set process.exitCode instead of calling process.exit() on Windows Node 24');
+
+  const tmp = mkdtempSync(join(tmpdir(), 'ns-preflight-exit-'));
+  try {
+    const pilotEnv = join(tmp, 'voice-pilot.env');
+    writeFileSync(pilotEnv, [
+      'LIVEKIT_URL=wss://example.livekit.cloud',
+      `LIVEKIT_API_KEY=${LK_API_KEY}`,
+      `LIVEKIT_API_SECRET=${LK_API_SECRET}`,
+      'LIVEKIT_SIP_TRUNK_ID_VOBIZ=ST_vobizTrialTrunk01',
+      'CALLING_SIP_CALLER_ID=+918045678900',
+      'CALLING_PROVISIONED_CALLER_IDS=+918045678900',
+      'CALLING_PILOT_ALLOWLIST_E164=+919811990001',
+      'VOBIZ_SIP_DOMAIN=16066629.sip.vobiz.ai',
+    ].join('\n'));
+    const run = spawnSync(
+      process.execPath,
+      ['scripts/livekit-vobiz-preflight.mjs', '--offline', '--json', '--pilot-env', pilotEnv],
+      { cwd: process.cwd(), encoding: 'utf8', env: { ...process.env, SARVAM_API_KEY: SARVAM_KEY } },
+    );
+    assert.equal(run.status, 0, `stderr=${run.stderr}`);
+    const parsed = JSON.parse(run.stdout);
+    assert.equal(parsed.overallStatus, PreflightStatus.CONFIGURATION_VALID);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

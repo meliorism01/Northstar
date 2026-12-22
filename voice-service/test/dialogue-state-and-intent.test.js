@@ -312,3 +312,50 @@ test('dialogue engine retains customer language switch, handles negated cancel +
   assert.equal(d3.receive('Confirm my order. Actually no.'), 'CLASSIFY');
   assert.equal(d3.consumeFastPathDecision().outcome, 'UNCERTAIN');
 });
+
+test('Phase 4D.1 regression: Hindi/Hinglish delivery question "Kal tak aa jayega kya?" answers delivery policy while preserving conditional & hold guards', async () => {
+  const spoken = [];
+  const outcomes = [];
+  const dlg = createDialogue(
+    makeBinding('hi-IN'),
+    async p => { outcomes.push(p.outcome); return 'APPLIED'; },
+    () => {},
+    { llmEnabled: false, retainCustomerLanguage: true },
+  );
+  await dlg.ask(t => spoken.push(t));
+  assert.equal(dlg.receive('Rohan Verma PILOT-ORD-472951'), 'ASK_INTENT');
+  await dlg.ask(t => spoken.push(t));
+
+  for (const deliveryQuestion of [
+    'Kal tak aa jayega kya?',
+    'Parso tak pahunch jayega kya?',
+    'क्या कल तक आ जाएगा?',
+  ]) {
+    const fp = recognizeFastPathIntent(deliveryQuestion, dlg.snapshot());
+    assert.equal(fp.label, IntentLabel.DELIVERY_QUESTION);
+  }
+
+  assert.equal(dlg.receive('Kal tak aa jayega kya?'), 'ANSWER_QUESTION');
+  await dlg.ask(t => spoken.push(t));
+  assert.match(spoken[spoken.length - 1], /निश्चित तारीख़ का वादा नहीं कर सकती/);
+
+  // Conditional statement must STILL trigger safe conditional clarification (never confirm)
+  assert.equal(dlg.receive('Kal tak aa jaye toh bhej dena.'), 'CLARIFY_INTENT');
+  await dlg.ask(t => spoken.push(t));
+  assert.match(spoken[spoken.length - 1], /विशेष डिलीवरी समय या शर्त/);
+
+  // After answering question and clarifying, explicit confirmation still succeeds
+  assert.equal(dlg.receive('Haan, order confirm hai.'), 'CLASSIFY');
+  const decision = dlg.consumeFastPathDecision();
+  assert.equal(decision.outcome, 'CONFIRMED');
+  assert.equal(await dlg.propose(decision.outcome, decision.args, { recognitionSource: decision.recognitionSource }), 'APPLIED');
+  assert.deepEqual(outcomes, ['CONFIRMED']);
+
+  // Negated delay phrase must remain NEGATED_CONFIRMATION, never DELIVERY_QUESTION
+  const postVerifyCtx = {
+    state: ConversationState.AWAITING_DECISION,
+    recipientVerification: { status: 'BACKEND_VERIFIED' },
+  };
+  assert.equal(recognizeFastPathIntent('Kal tak ruk jao', postVerifyCtx).label, IntentLabel.NEGATED_CONFIRMATION);
+  assert.equal(recognizeFastPathIntent('Kal tak aa jaye toh bhej dena', postVerifyCtx).label, IntentLabel.CONDITIONAL_CONFIRMATION);
+});

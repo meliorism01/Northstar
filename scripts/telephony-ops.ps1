@@ -95,6 +95,12 @@ function Get-StackHealth {
         if ($pPid) { $pilotWorkerAlive = [bool](Get-Process -Id $pPid -ErrorAction SilentlyContinue) }
     }
 
+    $pilotGatewayAlive = $false
+    if (Test-Path -LiteralPath $pilotGatewayPidFile) {
+        $gPid = (Get-Content -LiteralPath $pilotGatewayPidFile -ErrorAction SilentlyContinue | Select-Object -First 1) -as [int]
+        if ($gPid) { $pilotGatewayAlive = [bool](Get-Process -Id $gPid -ErrorAction SilentlyContinue) }
+    }
+
     return [PSCustomObject]@{
         Postgres5433         = (Test-PortListening 5433)
         SpringBoot8080       = $backendStatus
@@ -106,6 +112,7 @@ function Get-StackHealth {
         PstnPilotModeActive  = if ($voiceHealth) { [bool]$voiceHealth.pstnPilotMode } else { $false }
         LocalLiveKit7880     = (Test-PortListening 7880)
         LiveKitWorker8081    = $workerStatus
+        PilotGatewayRunning  = $pilotGatewayAlive
         PilotWorkerRunning   = $pilotWorkerAlive
         PilotEnvFileExists   = (Test-Path -LiteralPath $pilotEnvFile)
     }
@@ -269,6 +276,22 @@ try {
         [void](Stop-ProcessTreeFromPidFile $pilotWorkerPidFile)
         [void](Stop-ProcessTreeFromPidFile $pilotGatewayPidFile)
 
+        # Stop any local DRY_RUN voice gateway on :3104 before starting isolated AUTHORIZED_PSTN_PILOT gateway
+        $phase0VoicePidFile = Join-Path $phase0Dir 'voice.pid'
+        [void](Stop-ProcessTreeFromPidFile $phase0VoicePidFile)
+        $existing3104 = @(Get-NetTCPConnection -LocalPort 3104 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+        foreach ($gwPid in $existing3104) {
+            Stop-Process -Id $gwPid -Force -ErrorAction SilentlyContinue
+        }
+        for ($i = 0; $i -lt 20; $i++) {
+            if (-not (Test-PortListening 3104)) { break }
+            Start-Sleep -Milliseconds 150
+        }
+        if (Test-PortListening 3104) {
+            Write-Error 'PILOT_START_BLOCKED: Port 3104 is still occupied after stopping local voice gateway.'
+            exit 1
+        }
+
         $serverMap = Read-SafeEnvMap (Join-Path $root 'server/.env')
         $labMap = Read-SafeEnvMap (Join-Path $phase0Dir 'voice-lab.env')
         $voiceMap = Read-SafeEnvMap (Join-Path $voiceDir '.env')
@@ -286,18 +309,61 @@ try {
         $env:VOICE_ENV_PROFILE = 'AUTHORIZED_PSTN_PILOT'
         $env:VOICE_RUNTIME_MODE = 'LIVE_PROVIDER_WEBRTC'
         $env:VOICE_LAB_ENABLED = 'false'
+        $env:VOICE_SERVICE_HOST = '127.0.0.1'
+        $env:VOICE_SERVICE_PORT = '3104'
         $env:VOICE_WORKER_PID_LOCK = $pilotWorkerLockFile
         $env:LIVEKIT_AGENT_NAME = 'northstar-cod-agent'
         $env:LIVEKIT_AGENT_HTTP_HOST = '127.0.0.1'
 
         $nodeExe = (Get-Command node.exe).Source
+        $gwProc = Start-Process -WindowStyle Hidden -FilePath $nodeExe -ArgumentList 'src/server.js' -WorkingDirectory $voiceDir -RedirectStandardOutput (Join-Path $pilotRuntimeDir 'pilot-gateway.log') -RedirectStandardError (Join-Path $pilotRuntimeDir 'pilot-gateway-error.log') -PassThru
+        $gwProc.Id | Set-Content -LiteralPath $pilotGatewayPidFile
+
+        $gwReady = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            try {
+                $gwHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:3104/health' -TimeoutSec 2 -ErrorAction Stop
+                if ($gwHealth.status -eq 'UP' -and [bool]$gwHealth.pstnPilotMode) {
+                    $gwReady = $true
+                    break
+                }
+            } catch {}
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not $gwReady) {
+            [void](Stop-ProcessTreeFromPidFile $pilotGatewayPidFile)
+            Write-Error 'PILOT_START_FAILED: Pilot voice gateway (:3104) did not become healthy with pstnPilotMode=true.'
+            exit 1
+        }
+
         $workerProc = Start-Process -WindowStyle Hidden -FilePath $nodeExe -ArgumentList 'src/livekit-worker.js start' -WorkingDirectory $voiceDir -RedirectStandardOutput (Join-Path $pilotRuntimeDir 'pilot-worker.log') -RedirectStandardError (Join-Path $pilotRuntimeDir 'pilot-worker-error.log') -PassThru
         $workerProc.Id | Set-Content -LiteralPath $pilotWorkerPidFile
 
+        $workerReady = $false
+        for ($i = 0; $i -lt 40; $i++) {
+            try {
+                $wResp = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/' -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+                if ($wResp.StatusCode -eq 200) {
+                    $workerReady = $true
+                    break
+                }
+            } catch {}
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not $workerReady) {
+            [void](Stop-ProcessTreeFromPidFile $pilotWorkerPidFile)
+            [void](Stop-ProcessTreeFromPidFile $pilotGatewayPidFile)
+            Write-Error 'PILOT_START_FAILED: Pilot LiveKit worker (:8081) did not become healthy.'
+            exit 1
+        }
+
         [PSCustomObject]@{
-            Action         = 'start-pilot'
-            PilotWorkerPid = $workerProc.Id
-            Profile        = 'AUTHORIZED_PSTN_PILOT'
+            Action           = 'start-pilot'
+            PilotGatewayPid  = $gwProc.Id
+            PilotWorkerPid   = $workerProc.Id
+            GatewayPort      = 3104
+            WorkerHealthPort = 8081
+            Profile          = 'AUTHORIZED_PSTN_PILOT'
         }
         exit 0
     }

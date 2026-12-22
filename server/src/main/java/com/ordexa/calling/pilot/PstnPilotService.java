@@ -35,6 +35,7 @@ import com.ordexa.customer.entity.Customer;
 import com.ordexa.customer.repository.CustomerRepository;
 import com.ordexa.tenant.context.TenantContextHolder;
 import java.math.BigDecimal;
+import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -346,7 +347,17 @@ public class PstnPilotService {
             String providerCallId = "voice-" + account + "-" + attemptId;
 
             if (forwardToGateway) {
-                forwardPilotOriginateToGateway(merchantId, sessionId, attemptId, normalizedDest, lang);
+                try {
+                    forwardPilotOriginateToGateway(merchantId, sessionId, attemptId, normalizedDest, lang);
+                } catch (AmbiguousOriginationException ex) {
+                    consumedAttempts++;
+                    PilotSessionRecord ambiguousRecord = new PilotSessionRecord(
+                            merchantId, sessionId, attemptId, roomName, providerCallId,
+                            normalizedDest, lang, boundedDuration, reservation, now);
+                    ambiguousRecord.status = "AMBIGUOUS_ORIGINATION";
+                    currentSession = ambiguousRecord;
+                    throw ex.cause;
+                }
             }
 
             consumedAttempts++;
@@ -518,7 +529,9 @@ public class PstnPilotService {
                     ? "Triggered by workspace administrator"
                     : reason.trim();
             emergencyShutdownReason = effectiveReason;
-            if (currentSession != null && "ADMITTED".equals(currentSession.status)) {
+            if (currentSession != null
+                    && ("ADMITTED".equals(currentSession.status)
+                            || "AMBIGUOUS_ORIGINATION".equals(currentSession.status))) {
                 activeRoomToTerminate = currentSession.roomName;
                 currentSession.status = "ABORTED_EMERGENCY_SHUTDOWN";
             }
@@ -596,18 +609,59 @@ public class PstnPilotService {
                     .build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() >= 400) {
-                throw new OrdexaException(
+                boolean preDialReleased = false;
+                try {
+                    if (resp.body() != null && !resp.body().isBlank()) {
+                        Map<String, Object> parsedErr = objectMapper.readValue(resp.body(), new TypeReference<>() {});
+                        preDialReleased = Boolean.TRUE.equals(parsedErr.get("preDialReleased"));
+                    }
+                } catch (Exception ignored) {
+                    // Unparseable error body treated carefully by HTTP status code below
+                }
+                boolean cleanPreDialReject = preDialReleased
+                        || (resp.statusCode() < 500 && resp.statusCode() != 408);
+                OrdexaException rejection = new OrdexaException(
                         "Voice gateway rejected pilot origination (HTTP " + resp.statusCode() + ")",
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        cleanPreDialReject ? HttpStatus.BAD_GATEWAY : HttpStatus.SERVICE_UNAVAILABLE);
+                if (cleanPreDialReject) {
+                    throw rejection;
+                }
+                throw new AmbiguousOriginationException(rejection);
+            }
+        } catch (AmbiguousOriginationException | OrdexaException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            if (hasRootCause(ex, ConnectException.class)) {
+                throw new OrdexaException(
+                        "Voice gateway unreachable during pilot origination",
                         ErrorCode.CALL_ACTION_NOT_ALLOWED,
                         HttpStatus.BAD_GATEWAY);
             }
-        } catch (OrdexaException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new OrdexaException(
-                    "Voice gateway unreachable during pilot origination",
+            throw new AmbiguousOriginationException(new OrdexaException(
+                    "Voice gateway pilot origination outcome uncertain after request dispatch; redials locked",
                     ErrorCode.CALL_ACTION_NOT_ALLOWED,
-                    HttpStatus.BAD_GATEWAY);
+                    HttpStatus.SERVICE_UNAVAILABLE));
+        }
+    }
+
+    private static boolean hasRootCause(Throwable ex, Class<? extends Throwable> targetType) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (targetType.isInstance(cur)) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    private static final class AmbiguousOriginationException extends RuntimeException {
+        final OrdexaException cause;
+
+        AmbiguousOriginationException(OrdexaException cause) {
+            super(cause.getMessage(), cause);
+            this.cause = cause;
         }
     }
 

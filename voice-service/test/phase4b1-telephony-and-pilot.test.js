@@ -368,6 +368,8 @@ test('transport-aware session readiness separates Browser CLIENT_AUDIO_READY fro
   assert.equal(done.outcome, 'CONFIRMED');
   assert.equal(deliveredProposals.length, 1);
   assert.equal(roomDeleted, true);
+  assert.ok(done.usage.telephonySeconds > 0, `expected telephonySeconds > 0, got ${done.usage.telephonySeconds}`);
+  assert.ok(done.usage.cost.breakdownInr.telephonyInr > 0, `expected telephonyInr > 0, got ${done.usage.cost.breakdownInr.telephonyInr}`);
 });
 
 test('all 16 SIP failure & disconnect scenarios classify safely without ever cancelling canonical orders', async () => {
