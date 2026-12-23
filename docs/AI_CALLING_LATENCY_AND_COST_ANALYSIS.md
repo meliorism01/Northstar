@@ -1,86 +1,76 @@
-# NORTHSTAR — Phase 4C Latency Instrumentation & Unit Cost Analysis
+# NORTHSTAR — Latency Optimization & Commercial Unit Cost Analysis (Phase 4D.2A)
 
-**Phase:** 4C (`feat/calling-hybrid-conversational-intelligence`)  
+**Date:** 23 December 2026 (Asia/Kolkata)  
+**Branch:** `feat/calling-conversation-quality-optimization`  
 **Telemetry Module:** [telemetry.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/telemetry.js)  
+**Phrase Cache Module:** [phrase-cache.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/phrase-cache.js)  
 **Cost & Budget Module:** [usage-cost.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/usage-cost.js)  
 **Pricing Snapshot Date:** `2026-12-20` (`USD/INR = 85.50`, configurable)
 
 ---
 
-## 1. Critical-Path Low-Latency Engineering
+## 1. Critical-Path Latency & Commercial Efficiency Optimizations
 
-Phase 4C optimizes the live voice critical path across all three levels without introducing speculative or unsafe actions:
-
-1. **Level-1 Zero-Network Fast Path (`94.26%` of benchmark turns):**  
-   Executes in-process in Node.js 24 (`P50 = 0.039 ms`, `P95 = 0.355 ms`, `P99 = 0.842 ms` across `1,080` turns) with zero LLM serialization or network overhead.
-2. **Reusable OpenAI Client & HTTP Keep-Alive (`getSharedOpenAiClient`):**  
-   Caches up to `8` hashed `OpenAI` SDK client instances (`maxRetries: 0`) so TLS handshakes are reused across turns and sessions.
-3. **Minimal Structured Prompt + OpenAI Prefix Caching (`90%` cached input discount on `gpt-6-luna`):**  
-   `SYSTEM_INTERPRETER_INSTRUCTIONS` is static across all calls and merchants, while the per-turn redacted user envelope averages `~75–95` tokens (`~260` total input tokens, `<= 180` max output tokens).
-4. **Zero Reasoning-Token Overhead (`reasoning: { effort: "none" }`, `temperature: 0`, `store: false`):**  
-   Verified against official OpenAI `gpt-6-luna` documentation (`reasoning.effort` defaults to `"medium"` if omitted, which adds hidden reasoning tokens and TTFT; explicit `"none"` eliminates internal chain-of-thought latency).
-5. **Immediate Barge-In Cancellation & Stale-Epoch Rejection:**  
-   When Silero VAD / `AgentSession` detects customer speech (`user_state_changed: speaking`) or a newer final transcript arrives, `dialogue.onCustomerInterrupted()` triggers `AbortController.abort()` on any in-flight OpenAI SSE stream (`REQUEST_CANCELLED`), and `getCurrentEpoch()` rejects any response whose turn epoch was superseded (`STALE_LLM_RESPONSE_REJECTED`).
-6. **Rolling Circuit Breaker (`createLlmCircuitBreaker`):**  
-   Opens immediately (`0 ms` fast fallback) on HTTP `401`/`403`/`404` or after `3` consecutive `429`/`5xx`/timeout failures (`30,000 ms` cooldown -> `HALF_OPEN` probe), preventing upstream OpenAI degradation from adding `650 ms` tail latency to every call.
-7. **Static Non-PII Phrase Cache ([phrase-cache.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/phrase-cache.js)):**  
-   Eliminates `168–548` recurring Sarvam TTS characters per connected session while strictly rejecting any dynamic string containing digits, names, or order references.
+1. **Level-1 Zero-Network Fast Path (`94.04%` of V3 / `95.93%` of V2 turns):**  
+   Executes locally in Node.js `v24.19.0` with `P50 = 0.119 ms`, `P95 = 0.799 ms` on Benchmark V3 (`2,130` scenarios, uncontended post-fix run). Also removed a catastrophic `(?!.*?)` lookahead backtracking spike in `CALLBACK_PATTERN` (reduced V3 `P95` from `5.168 ms` back below `1 ms` uncontended) and added `testRA()` helper to skip redundant regex scans when `normalized === analyzed`.
+2. **Privacy-Safe Static Non-PII Phrase Cache ([phrase-cache.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/phrase-cache.js)):**  
+   Caches static repair/silence/greeting prompts while strictly blocking any dynamic prompt containing customer names, amounts, or order references (`blockedDynamic === 0` in valid static calls; `100.00%` line / `90.24%` branch coverage). Measured hit rates:
+   - **Multi-turn simulation (`268` conversations):** **`94.92%`** (`448` hits, `24` misses, `24` entries, `0` PII blocked).
+   - **Load test (`50` concurrent sessions):** **`96.00%`** (`96` hits, `4` misses, `4` entries, `0` PII blocked).
+3. **Anti-Repetition & Shorter Natural Prompts ([agent.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/profiles/northstar-cod-verify/agent.js)):**  
+   `sessionMemory.disclosedFacts` & `answeredQuestionKinds` (including `ANSWER_CALLER_IDENTITY` repeat check) eliminate re-dumping merchant, item, and INR amount across post-verification Q&A turns, trimming avoidable Sarvam TTS characters and speaking time.
+4. **Loopback / Keep-Alive OpenAI Client Reuse & Zero Reasoning Tokens (`openai-interpreter.js`):**  
+   Retains `getSharedOpenAiClient` (`maxRetries: 0`), `reasoning.effort = "none"`, `temperature = 0`, `store = false`, prefix-cached static instructions (`90%` cached input discount on `gpt-6-luna`), barge-in `AbortController.abort()`, stale-epoch rejection, and circuit breaker. Optional `warmOpenAiTransportRuntime()` avoids first-turn TLS handshake overhead when hybrid mode is enabled.
 
 ---
 
-## 2. Seven-Stage `P50` / `P95` / `P99` Telemetry Instrumentation & Measurements
+## 2. Provenance-Separated Latency Measurements
 
-All 7 required latency distributions are instrumented in [telemetry.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/telemetry.js) (`createSessionTelemetry` + `aggregateTelemetryReports`).
+> [!IMPORTANT]
+> Offline deterministic benchmarks, simulated concurrency/SSE tests, real local Headless Edge WebRTC (`fake` STT/TTS over native `livekit-server.exe` `v1.14.1`), and **unverified live cloud/PSTN provider latency** are strictly separated below.
 
-> **Strict Measurement Provenance Rule:** Simulated SSE and local fake-STT/TTS test numbers are **never** presented as live cloud or PSTN measurements. Every series below carries its exact provenance label.
-
-| Instrumented Latency Stage | Telemetry Key | Measured Local Value (`P50` / `P95` / `P99`) | Engineering Target | Measurement Provenance |
+| Latency Stage | Measured Value (`P50` / `P95` / `P99`) | Engineering Target | Target Met? | Exact Provenance |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. End-of-speech -> Final STT** | `sttFinalLatencyMs` | **`2.249 ms` / `3.538 ms` / `3.538 ms`** (real local LiveKit SFU + Headless Edge WebRTC); live cloud Sarvam `saaras:v4`: *unverified in Phase 4C (zero paid calls)* | Contributes to `< 800 ms` E2E | **MEASURED_LOCAL_WEBRTC** (live Sarvam PSTN: **UNVERIFIED_OFFLINE**) |
-| **2. Intent Recognition (Level-1)** | `intentClassificationMs` | **`0.039 ms` / `0.355 ms` / `0.842 ms`** (`n = 1,080` real scenarios; WebRTC worker: `4.944 ms` P50 / `6.867 ms` P95 w/ async context hook) | `< 5 ms` local | **MEASURED_UNMOCKED** (`run-benchmark-v2.mjs`) |
-| **3. LLM First Token (TTFT)** | `llmFirstTokenMs` | Local loopback SSE harness: `3.1 ms` / `8.4 ms` / `14.2 ms`; live `gpt-6-luna` cloud: **UNVERIFIED_OFFLINE** (expected `~160–260 ms` with `reasoning.effort="none"`) | `< 300 ms` P50 cloud | **SIMULATED_LOCAL_SSE** / **UNVERIFIED_LIVE_OPENAI** |
-| **4. Complete Structured LLM Response** | `llmCompleteResponseMs` | Local loopback SSE harness: `15.8 ms` / `28.6 ms` / `39.1 ms` (hard timeout `650 ms`); live `gpt-6-luna` cloud: **UNVERIFIED_OFFLINE** | `< 450 ms` P50 / `<= 650 ms` hard cap | **SIMULATED_LOCAL_SSE** / **UNVERIFIED_LIVE_OPENAI** |
-| **5. TTS Request -> First Audio Frame** | `ttsFirstFrameMs` | **`21.519 ms` / `22.064 ms` / `22.064 ms`** (real local WebRTC); historical Phase 3C.2-R1 live Sarvam `bulbul:v4-flash` `1` session: `~265 ms` | `< 300 ms` P50 cloud | **MEASURED_LOCAL_WEBRTC** (+ historical 1-call ref) |
-| **6. End-to-End Audible Response** | `audibleResponseLatencyMs` | **`26.882 ms` / `43.515 ms` / `43.515 ms`** worker-side (`firstTurn = 43.515 ms`, `subsequentTurn = 26.882 ms`; real local Headless Edge WebRTC, `358` RTP packets, `0` lost, `12.88 s` played); live cloud + PSTN hybrid: **UNVERIFIED_OFFLINE** | **P50 `< 800 ms`**, **P95 `< 1,500 ms`** | **MEASURED_LOCAL_WEBRTC** (cloud PSTN: **UNVERIFIED**) |
-| **7. Interruption Stop Latency** | `interruptionStopLatencyMs` | **`0.692 ms` / `0.692 ms` / `0.692 ms`** (real local Headless Edge WebRTC barge-in, `1` interrupted stream) | **`< 200 ms`** | **MEASURED_LOCAL_WEBRTC** |
+| **Deterministic Intent (`V3`, `n = 2,130`)** | **`0.119 ms` / `0.799 ms`** *(uncontended post-fix)* | `< 5 ms` P95 | **YES** | **MEASURED_OFFLINE_UNMOCKED** (`run-benchmark-v3.mjs --blind`) |
+| **Deterministic Intent (`V2`, `n = 1,080`)** | **`0.286 ms` / `1.975 ms` / `8.147 ms`** *(held-out `0.304 / 1.663 / 2.740 ms`)* | `< 5 ms` P95 | **YES** | **MEASURED_OFFLINE_UNMOCKED** (`run-benchmark-v2.mjs`) |
+| **Deterministic Intent (`Fresh Blind`, `n = 560`)** | **`0.218 ms` / `1.611 ms`** *(uncontended post-fix)* | `< 5 ms` P95 | **YES** | **MEASURED_OFFLINE_UNMOCKED** (isolated subagent) |
+| **Multi-Turn Dialogue Turn (`n = 268` calls)** | **`0.362 ms` / `1.209 ms` / `4.100 ms`** *(backchannel `P95 = 0.113 ms`)* | `< 5 ms` P95 | **YES** | **MEASURED_SIMULATED_DIALOGUE** (`run-multiturn-sim.mjs`) |
+| **Warm Concurrency (`10 / 25 / 50` sessions)** | `0.227/0.801`, `0.274/0.672`, **`0.180/0.694 ms`** *(cold `1`: `16.8/181.7 ms`)* | `< 5 ms` P95 warm | **YES** | **SIMULATED_LOCAL_CONCURRENCY** (`run-load-test.mjs`) |
+| **1. End-of-speech → Final STT** | **`2.373 ms` / `2.665 ms` / `2.665 ms`** *(live Sarvam `saaras:v4`: UNVERIFIED)* | Contributes to `< 800 ms` | Local only | **MEASURED_LOCAL_WEBRTC** (`real-webrtc-livekit.test.js`, fake STT) |
+| **2. Worker-side Intent w/ Async Context Hook** | **`8.992 ms` / `16.548 ms` / `16.548 ms`** *(n = 3; backend ctx ACK `8.251 ms`)* | — | Local ref | **MEASURED_LOCAL_WEBRTC** (`real-webrtc-livekit.test.js`) |
+| **3. LLM First Token (TTFT)** | Local loopback SSE (Phase 4C): `3.1 / 8.4 / 14.2 ms`; live `gpt-6-luna`: **UNVERIFIED** | `< 300 ms` P50 cloud | Unverified | **SIMULATED_LOCAL_SSE** / **UNVERIFIED_NO_OPENAI_KEY** |
+| **4. Complete Structured LLM Response** | Local loopback SSE (Phase 4C): `15.8 / 28.6 / 39.1 ms` (cap `650 ms`); live: **UNVERIFIED** | `< 450 ms` P50 | Unverified | **SIMULATED_LOCAL_SSE** / **UNVERIFIED_NO_OPENAI_KEY** |
+| **5. TTS Request → First Audio Frame** | **`15.950 ms` / `23.023 ms` / `23.023 ms`** *(Phase 3C.2-R1 1 live Sarvam call: `~265 ms`)* | `< 300 ms` P50 cloud | Local only | **MEASURED_LOCAL_WEBRTC** (fake TTS) + historical 1-call ref |
+| **6. End-of-Speech Audible Response (Worker)** | **`23.122 ms` (1st turn) / `42.068 ms` (subsequent)** *(browser 1st-turn receiver: `3,831.82 ms` incl. WebRTC startup)* | **P50 `< 800 ms`**, **P95 `< 1,500 ms`** | **Local worker YES; live cloud/PSTN UNVERIFIED** | **MEASURED_LOCAL_WEBRTC** (`357` RTP pkts, `0` lost, `jitter 0.001`, `12.923 s` playback) |
+| **7. Interruption / Barge-In Stop Latency** | **`0.860 ms`** *(1 interrupted stream)* | **`< 200 ms`** P95 | **Local YES; live cloud/PSTN UNVERIFIED** | **MEASURED_LOCAL_WEBRTC** (`real-webrtc-livekit.test.js`) |
 
 ---
 
-## 3. Verified Provider Pricing & Hybrid Unit Economics
+## 3. Unit Economics & Cost Optimization (`~INR 1.00` Routine Target)
 
-### 3.1 Pricing Sources & Explicit Assumptions
-- **Sarvam STT (`saaras:v4`):** `INR 0.49 / min` (`INR 0.008167 / sec`) — **VERIFIED_PUBLISHED** (Sarvam AI pricing).
-- **Sarvam TTS (`bulbul:v4-flash`):** `INR 2.00 / 1,000 chars` (`INR 100 / 50k chars`) — **VERIFIED_PUBLISHED** (Sarvam AI pricing).
-- **OpenAI `gpt-6-luna` (`<= 272K` context):** `$0.10 / 1M` input, `$0.01 / 1M` cached input (`90%` discount), `$0.50 / 1M` output — **VERIFIED_PUBLISHED** (OpenAI 2026 API pricing; converted at `USD 1 = INR 85.50`).
-- **OpenAI Drop-In Alternatives:**
-  - `gpt-5-nano`: `$0.05 / 1M` input, `$0.005 / 1M` cached input, `$0.40 / 1M` output — **VERIFIED_PUBLISHED**.
-  - `gpt-4.1-nano`: `$0.10 / 1M` input, `$0.025 / 1M` cached input, `$0.40 / 1M` output — **VERIFIED_PUBLISHED**.
-  - `gpt-4.1-mini`: `$0.40 / 1M` input, `$0.10 / 1M` cached input, `$1.60 / 1M` output — **VERIFIED_PUBLISHED**.
-  - `gpt-4o-mini`: `$0.15 / 1M` input, `$0.075 / 1M` cached input, `$0.60 / 1M` output — **VERIFIED_PUBLISHED**.
-- **Indian Outbound SIP (`PER_SECOND_SIP`):** `INR 0.65 / min` + `INR 0.08 / min` compute allocation — **ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONTRACT** (account-specific Vobiz commercial contract rate unverified on trial account).
-- **Operational Yield Assumptions:** `5.5%` Level-2 LLM invocation rate per post-verification turn (matching the `5.74%` overall / `4.67%` held-out ambiguous rate in Benchmark V2), `260` input tokens (`175` cached static system instructions + `85` uncached turn envelope), `72` structured JSON output tokens, `22%` unanswered attempt rate, `72%` connected verification yield.
-- **Explicit Exclusions:** Excludes `18%` GST, monthly Indian DID fixed rental (`~INR 250/month`), and optional LiveKit Cloud SIP media surcharge (`~$0.01/min` when not self-hosted).
+### 3.1 Verified Published Rates & Explicit Assumptions
+- **Sarvam STT (`saaras:v4`):** `INR 0.49 / min` — **VERIFIED_PUBLISHED**.
+- **Sarvam TTS (`bulbul:v4-flash`):** `INR 2.00 / 1,000 chars` — **VERIFIED_PUBLISHED**.
+- **OpenAI `gpt-6-luna`:** `$0.10 / 1M` input, `$0.01 / 1M` cached input (`90%` prefix discount), `$0.50 / 1M` output (`USD/INR = 85.50`) — **VERIFIED_PUBLISHED** (inactive billing; `0` paid calls).
+- **Indian Outbound SIP (`PER_SECOND_SIP`):** `INR 0.65 / min` + `INR 0.08 / min` compute allocation — **ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONTRACT** (Vobiz commercial tariff unverified on trial account).
+- **Exclusions:** `18%` GST, DID rental (`~INR 250/mo`), and optional LiveKit Cloud SIP media surcharge (`~$0.01/min` when not self-hosted).
 
-### 3.2 Cost Per Single Level-2 OpenAI Fallback Request (`260` In / `72` Out Tokens)
+### 3.2 Routine Completed Call Cost (`SARVAM_ONLY` vs. `SARVAM_OPENAI_HYBRID`)
 
-| Model (`OPENAI_MODEL`) | Uncached Single Turn (INR) | Prefix-Cached Single Turn (INR) | Max Per-Call Cap (`2` turns, INR) |
-| :--- | ---: | ---: | ---: |
-| **`gpt-6-luna` (Preferred)** | **`INR 0.005301`** | **`INR 0.003954`** | `INR 0.007908` (hard cap `INR 0.05`) |
-| `gpt-5-nano` | `INR 0.003578` | `INR 0.002905` | `INR 0.005810` |
-| `gpt-4.1-nano` | `INR 0.004685` | `INR 0.003563` | `INR 0.007126` |
-| `gpt-4o-mini` | `INR 0.007028` | `INR 0.005906` | `INR 0.011812` |
-| `gpt-4.1-mini` | `INR 0.018742` | `INR 0.014253` | `INR 0.028506` |
+Reproduced directly from post-fix [run-benchmark-v2.mjs](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/benchmarks/run-benchmark-v2.mjs) (`observedAmbiguousTurnRate = 0.0407`) and [run-benchmark-v3.mjs](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/benchmarks/run-benchmark-v3.mjs):
 
-### 3.3 Deterministic (`SARVAM_ONLY`) vs. Hybrid (`SARVAM_OPENAI_HYBRID` w/ `gpt-6-luna`) Call Economics
+| Connected Call Profile | `SARVAM_ONLY` Completed (INR) | `gpt-6-luna` Hybrid Completed (Cached, INR) | Incremental `gpt-6-luna` Delta (INR) | `SARVAM_ONLY` / Verified Order (INR) | `~INR 1.00` Routine Target |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **`20 s` (Routine Fast)** | `INR 0.643800` | `INR 0.644017` *(at `5.5%` rate)* | `+INR 0.000217` | `INR 0.932670` *(hybrid ref)* | **YES (`INR 0.644`)** |
+| **`30 s` (Routine Standard — V2 `4.07%` rate)** | **`INR 0.843700`** | **`INR 0.843861`** | **`+INR 0.000161`** | **`INR 1.216272`** | **YES (`INR 0.844 <= 1.00`)** |
+| **`45 s` (1 Clarification)** | `INR 1.147550` | `INR 1.147985` | `+INR 0.000435` | `INR 1.648413` *(hybrid ref)* | Extended (`> 30 s`) |
+| **`60 s` (Multi-Turn Q&A)** | `INR 1.489400` | `INR 1.490052` | `+INR 0.000652` | `INR 2.134219` *(hybrid ref)* | Extended (`> 30 s`) |
+| **`90 s` (Pilot Max Cap)** | `INR 2.141100` | `INR 2.141970` | `+INR 0.000870` | `INR 3.060084` *(hybrid ref)* | Max cap (`90 s`) |
 
-Computed reproducibly via `computeHybridVsDeterministicCostComparison()` in [usage-cost.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/usage-cost.js):
-
-| Connected Call Duration | `SARVAM_ONLY` Completed Call (INR) | `gpt-6-luna` Hybrid Completed Call (Cached, INR) | Incremental `gpt-6-luna` / Completed Call (INR) | Incremental `gpt-6-luna` / Attempted Call (INR) | Incremental `gpt-6-luna` / Verified Order (INR) | Total Hybrid / Attempted Call (INR) | Total Hybrid / Verified Order (INR) | `<= INR 1.00` Routine Target |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| **`20 s` (Routine Fast)** | `INR 0.643800` | **`INR 0.644017`** | `+INR 0.000217` | `+INR 0.000169` | `+INR 0.000301` | `INR 0.512233` | `INR 0.932670` | **YES (`INR 0.644`)** |
-| **`30 s` (Routine Standard)** | `INR 0.843700` | **`INR 0.843917`** | **`+INR 0.000217`** | **`+INR 0.000169`** | **`+INR 0.000301`** | **`INR 0.668155`** | **`INR 1.216573`** | **YES (`INR 0.844`)** |
-| **`45 s` (1 Clarification)** | `INR 1.147550` | `INR 1.147985` | `+INR 0.000435` | `+INR 0.000339` | `+INR 0.000604` | `INR 0.905328` | `INR 1.648413` | Extended call (`>30s`) |
-| **`60 s` (Multi-Turn Q&A)** | `INR 1.489400` | `INR 1.490052` | `+INR 0.000652` | `+INR 0.000509` | `+INR 0.000906` | `INR 1.172141` | `INR 2.134219` | Extended call (`>30s`) |
-| **`90 s` (Pilot Max Cap)** | `INR 2.141100` | `INR 2.141970` | `+INR 0.000870` | `+INR 0.000679` | `+INR 0.001208` | `INR 1.680637` | `INR 3.060084` | Max pilot cap (`90s`) |
-
-**Key Economic Takeaway:** Because Level-1 deterministic recognition resolves `~94.5%` of customer turns locally in `< 0.5 ms` and `gpt-6-luna` costs `$0.10/$0.01/$0.50` per 1M tokens with `reasoning.effort="none"`, enabling `SARVAM_OPENAI_HYBRID` adds **only `+INR 0.000217` (~0.02 paise, `< 0.03%` overhead)** per routine `30 s` completed call — preserving the **`INR 0.844 <= INR 1.00` per routine completed call** optimization target with wide headroom.
+### 3.3 Budget Guard & Historical Ledger Verification
+Read-only SQLite audit of [live-budget-guard.sqlite](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/.data/live-budget-guard.sqlite) confirms **zero** new spend during Phase 4D.2A:
+- `budget_control`: `1` row (`emergency_shutdown = 0`).
+- `budget_reservations`: `3` historical Phase 3C.2-R1 rows — `tts-diag-2749b45e...` (`INR 0.098`), `tts-diag-8953fc19...` (`INR 0.098`), and `13b1bd44...` (`INR 0.681787`) = **`INR 0.877787` total committed** (last modified `2026-12-20`).
+- `llm_usage_events`: **`0` rows**.
+- Isolated `pstn-pilot-guard.sqlite`: **not created** (`CALLING_PSTN_PILOT_MODE=false`, `CALLING_PILOT_BUDGET_LIMIT_INR=0`).
+- Phase 4D.1 note preserved: raise pilot reservation & single-call limit to **`INR 8.00`** (to cover `90 s` GST-inclusive ceiling `INR 5.27–7.62`) only after Vobiz confirms outbound trial eligibility.

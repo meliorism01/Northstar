@@ -35,6 +35,7 @@ import {
 import { createStaticPhraseAudioCache } from './lib/phrase-cache.js';
 import {
   hasNegatedCancellation,
+  isBackchannelAcknowledgement,
   isExplicitUnconditionalConfirmation,
   isLikelyAgentEcho,
 } from './lib/intent-recognizer.js';
@@ -660,6 +661,26 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let cleanedUp = false;
   let sessionDeadline = null;
   let classifyDeadline = null;
+  let silenceTimer = null;
+  const silenceCheckMs = Number(deps.silenceCheckMs ?? env.CALLING_SILENCE_CHECK_MS ?? 0);
+  function disarmSilenceTimer() {
+    if (silenceTimer) {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+    }
+  }
+  function armSilenceTimer() {
+    disarmSilenceTimer();
+    if (!(silenceCheckMs > 0) || cleanedUp || !participantConnected) return;
+    silenceTimer = setTimeout(async () => {
+      silenceTimer = null;
+      if (cleanedUp || !participantConnected) return;
+      const outcome = await dialogue.handleSilenceTimeout?.(speak);
+      if (outcome?.action === 'SILENCE_CHECK_1' || outcome?.action === 'SILENCE_CHECK_2') {
+        armSilenceTimer();
+      }
+    }, silenceCheckMs);
+  }
   let resolveCompletion;
   const completionPromise = new Promise(resolve => { resolveCompletion = resolve; });
 
@@ -713,6 +734,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         },
         recipientVerificationStatus: snap.recipientVerification?.status || 'UNVERIFIED',
         recipientVerified: snap.recipientVerification?.status === 'BACKEND_VERIFIED',
+        sessionMemory: snap.sessionMemory || null,
         terminationReason,
         finalOutcome: snap.finalAuthorizedOutcome || null,
         transcriptTurns: labTurns,
@@ -886,6 +908,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         lastTtsEndedAtMs = nowMs();
       }
       if (activeSpeech === tracker) activeSpeech = null;
+      if (!tracker.interrupted && !cleanedUp && participantConnected && meta.kind !== 'CLOSING') {
+        armSilenceTimer();
+      }
     }
   }
 
@@ -895,6 +920,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     const cleanupStart = nowMs();
     clearTimeout(sessionDeadline);
     clearTimeout(classifyDeadline);
+    disarmSilenceTimer();
     if (isSipSession && sipAnsweredAtMs !== null) {
       usageTracker.addTelephonySeconds(Math.max(0, (nowMs() - sipAnsweredAtMs) / 1000));
       sipAnsweredAtMs = null;
@@ -1146,6 +1172,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     // Real `@livekit/agents` 1.2.6 event names:
     session.on('user_state_changed', evt => {
       if (evt?.newState === 'speaking') {
+        disarmSilenceTimer();
         void interruptActiveSpeech(nowMs());
       } else if (evt?.oldState === 'speaking' && evt?.newState !== 'speaking') {
         lastSpeechEndedAtMs = nowMs();
@@ -1153,8 +1180,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     });
     session.on('user_input_transcribed', evt => {
       const tr = evt?.transcript ? String(evt.transcript).trim() : '';
+      if (tr.length >= 1) disarmSilenceTimer();
       const activePromptText = activeSpeech?.text || dialogue.snapshot().previousAgentQuestion?.text || '';
-      if (tr.length >= 2 && !isLikelyAgentEcho(tr, activePromptText)) {
+      if (tr.length >= 2 && !isLikelyAgentEcho(tr, activePromptText) && !isBackchannelAcknowledgement(tr)) {
         void interruptActiveSpeech(nowMs());
       }
       if (evt?.isFinal) {
@@ -1216,6 +1244,7 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
 
   const origOnUserTurn = baseAgent.onUserTurnCompleted.bind(baseAgent);
   baseAgent.onUserTurnCompleted = async (chatCtx, message) => {
+    disarmSilenceTimer();
     if (isSipSession && !sipCallAnswered) {
       // Ignore carrier early-media / caller-tune transcripts prior to PSTN answer
       return undefined;

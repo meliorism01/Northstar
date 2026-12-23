@@ -22,6 +22,7 @@
  *    caps, and an instant emergency disable switch (`CALLING_LLM_EMERGENCY_DISABLED`).
  */
 import { createHash } from 'node:crypto';
+import http from 'node:http';
 import OpenAI from 'openai';
 import { classifySecretValue, redactSensitiveText } from './env-loader.js';
 import {
@@ -177,6 +178,58 @@ const PROMPT_INJECTION_DETECT_RE = /\b(ignore\s+(?:all\s+)?(?:previous\s+|prior\
 
 const SHARED_CLIENTS = new Map();
 
+let fetchRuntimeWarmed = false;
+let fetchWarmupPromise = null;
+
+export function warmOpenAiTransportRuntime() {
+  if (fetchRuntimeWarmed) return Promise.resolve();
+  if (fetchWarmupPromise) return fetchWarmupPromise;
+  fetchWarmupPromise = (async () => {
+    try {
+      if (typeof globalThis.fetch === 'function') {
+        await Promise.resolve(globalThis.fetch('data:text/plain,ok')).catch(() => {});
+        const srv = http.createServer((_req, res) => {
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end('event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n');
+        });
+        srv.unref();
+        await new Promise(resolveListen => {
+          srv.once('error', resolveListen);
+          srv.listen(0, '127.0.0.1', resolveListen);
+        });
+        const addr = srv.address();
+        if (addr && typeof addr === 'object' && addr.port) {
+          try {
+            const warmClient = new OpenAI({
+              apiKey: 'sk-northstar-warmup',
+              baseURL: `http://127.0.0.1:${addr.port}/v1`,
+              maxRetries: 0,
+            });
+            const stream = await warmClient.responses.create({
+              model: 'gpt-6-luna',
+              input: 'ok',
+              stream: true,
+            });
+            for await (const _evt of stream) {
+              // Drain single synthetic warmup chunk to initialize undici llhttp + OpenAI SSE decoder.
+            }
+          } catch {
+            // Non-fatal fallback if loopback connections are restricted.
+          } finally {
+            await new Promise(resolveClose => srv.close(resolveClose)).catch(() => {});
+          }
+        }
+      }
+    } finally {
+      fetchRuntimeWarmed = true;
+    }
+  })();
+  return fetchWarmupPromise;
+}
+
+// Kick off transport warmup eagerly when enabled interpreter module is loaded.
+void warmOpenAiTransportRuntime();
+
 export function clearSharedOpenAiClients() {
   SHARED_CLIENTS.clear();
 }
@@ -192,6 +245,9 @@ export function getSharedOpenAiClient({ apiKey, baseURL = undefined, fetchImpl =
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
     maxRetries: 0, // Zero automatic paid retries by default
   });
+  // Pre-touch lazy SDK resource getters outside the per-turn timeout budget.
+  void instance.responses;
+  void instance.chat?.completions;
   if (!fetchImpl) {
     if (SHARED_CLIENTS.size >= 8) {
       const oldest = SHARED_CLIENTS.keys().next().value;
@@ -788,6 +844,9 @@ export function createOpenAiContextualInterpreter({
     },
 
     async interpret(utterance, contextSnapshot = {}, options = {}) {
+      if (enabled && !emergencyDisabled && !client && !fetchRuntimeWarmed) {
+        await warmOpenAiTransportRuntime();
+      }
       const startedAt = nowMs();
       const expectedEpoch = options.expectedEpoch;
 

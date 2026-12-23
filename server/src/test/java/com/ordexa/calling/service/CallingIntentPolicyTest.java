@@ -313,4 +313,59 @@ class CallingIntentPolicyTest {
         assertThat(policy.evaluate(proposal(Intent.CONFIRMED, noCodAfterVerify), "Test Buyer", "REF-1001", "en-IN", NOW, true)
                 .reason().name()).isEqualTo("INVALID_CONTEXT");
     }
+
+    @Test
+    void phase4d2aNormalizationRepairsPromptsAndParityInvariants() {
+        // Nukta-stripped, phonetic Devanagari, possessive, hyphen-split, and thousand-prefix spoken references
+        for (String ok : List.of(
+                "My full name is Test Buyer and order ref is REF thousand one.",
+                "Test Buyer's registered ref is REF-1001.",
+                "मेरा पूरा नाम Test Buyer और दर्ज रेफरेंस आरईएफ़ वन ज़ीरो ओह वन है।",
+                "Test Buyer आरईएफ एक हजार एक",
+                "Test Buyer आर ई एफ — १ ० ० १",
+                "Test Buyer, REF-1002 sorry REF-1001")) {
+            var turns = List.of(
+                    new Turn(0, "AGENT", CallingIntentPolicy.CONCISE_GREETING.get("hi-IN"), "hi-IN", null, NOW),
+                    new Turn(1, "CUSTOMER", ok, "hi-IN", BigDecimal.ONE, NOW));
+            assertThat(policy.verifyRecipientDialogue(turns, "Test Buyer", "REF-1001", "hi-IN", NOW, NOW).verified())
+                    .as(ok).isTrue();
+        }
+        // Wrong digits, bare suffix, and thousand-zero-one edge mismatch must strictly fail
+        for (String bad : List.of(
+                "Test Buyer REF-1002",
+                "Test Buyer one thousand zero one",
+                "Test Buyer 1001",
+                "REF-1001")) {
+            var turns = List.of(
+                    new Turn(0, "AGENT", CallingIntentPolicy.CONCISE_GREETING.get("en-IN"), "en-IN", null, NOW),
+                    new Turn(1, "CUSTOMER", bad, "en-IN", BigDecimal.ONE, NOW));
+            assertThat(policy.verifyRecipientDialogue(turns, "Test Buyer", "REF-1001", "en-IN", NOW, NOW).verified())
+                    .as(bad).isFalse();
+        }
+
+        // Approved Phase 4D.2A pre-verify and post-verify repair prompts allow valid confirmation flow
+        assertThat(CallingIntentPolicy.isApprovedPreVerifyPrompt(
+                "Sure, take your time. I will hold briefly—let me know once you are ready.", "en-IN")).isTrue();
+        assertThat(CallingIntentPolicy.isApprovedFollowupPrompt(
+                "Would you like to confirm this order now?", "en-IN")).isTrue();
+        assertThat(CallingIntentPolicy.isApprovedFollowupPrompt(
+                "हैलो, क्या आपको मेरी आवाज़ आ रही है? तैयार हों तो कृपया बताइए।", "hi-IN")).isTrue();
+
+        // JS/Java safety parity on Phase 4D.2A self-correction, cash-on-delivery, cancel, and past claim cases
+        var dispatchRecover = dialogue("en-IN", "Test Buyer REF-1001",
+                "My mistake, don't put it on hold, please dispatch my order.");
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, dispatchRecover), "Test Buyer", "REF-1001", "en-IN", NOW, true)
+                .applied()).isTrue();
+
+        var hiCancel = dialogue("hi-IN", "Test Buyer REF-1001",
+                "फिलहाल पैसे नहीं हैं, कृपया मेरा पार्सल रद्द कर दें।");
+        var hiCancelDec = policy.evaluate(proposal(Intent.CANCELLATION_REQUESTED, hiCancel), "Test Buyer", "REF-1001", "hi-IN", NOW, true);
+        assertThat(hiCancelDec.decision().name()).isEqualTo("REQUIRES_HUMAN_REVIEW");
+        assertThat(hiCancelDec.applied()).isFalse();
+
+        var hiPastConfirm = dialogue("hi-IN", "Test Buyer REF-1001",
+                "कल ही तो कन्फर्म हो चुका था यह ऑर्डर।");
+        assertThat(policy.evaluate(proposal(Intent.CONFIRMED, hiPastConfirm), "Test Buyer", "REF-1001", "hi-IN", NOW, true)
+                .applied()).isFalse();
+    }
 }

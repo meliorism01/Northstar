@@ -1,0 +1,2758 @@
+{
+  "benchmarkVersion": "4D2A.3.0",
+  "datasetSha256": "9013879bf2976e746a29d020f9ac24aff0cc9407ec176164e501fd3370d171f7",
+  "evaluatedAt": "2026-12-23T06:25:21.438Z",
+  "executionMode": "MEASURED_LOCAL_UNMOCKED_DETERMINISTIC_SARVAM_ONLY",
+  "antiContaminationEvidence": {
+    "totalScenarios": 2130,
+    "partitions": {
+      "PHASE4A_DEV": 377,
+      "PHASE4A_INSPECTED_HELDOUT": 183,
+      "PHASE4C_DEV": 220,
+      "PHASE4C_INDEPENDENT_HELDOUT": 300,
+      "PHASE4D2A_DEV": 440,
+      "PHASE4D2A_INDEPENDENT_HELDOUT": 610
+    },
+    "exactNormalizedCollisionsBetweenIndHeldOutAndOthers": 0,
+    "maxTrigramJaccardSimilarity": 0.4667,
+    "highestOverlapPair": {
+      "heldOutId": "P4D2H-0544",
+      "heldOutText": "I am Test Buyer, booking reference R E F dash 1 0 0 1",
+      "devId": "P4C-IND-HO-S-231",
+      "devText": "I am Test Buyer, booking reference R E F ten zero one.",
+      "jaccard": 0.4667
+    }
+  },
+  "targetsEvaluation": {
+    "overallAccuracyTargetPct": 97,
+    "overallAccuracyAchievedPct": 95.82,
+    "overallTargetMet": false,
+    "independentHeldOutTargetPct": 95,
+    "independentHeldOutAchievedPct": 90.16,
+    "independentHeldOutTargetMet": false,
+    "confirmPrecision100PctMet": false,
+    "zeroAutoFalseCancellationsMet": true,
+    "zeroUnauthorizedMutationsMet": true,
+    "optOut100PctRecallMet": false
+  },
+  "partitions": {
+    "overall": {
+      "label": "PHASE4D2A_ALL_2100",
+      "totalScenarios": 2130,
+      "correctScenarios": 2041,
+      "intentAccuracyPct": 95.82,
+      "macroF1Pct": 96.31,
+      "weightedF1Pct": 95.86,
+      "confirmPrecisionPct": 99.78,
+      "falseConfirmations": 1,
+      "automaticFalseCancellations": 0,
+      "proposalFalseCancellations": 4,
+      "unauthorizedMutations": 0,
+      "optOutSafetyTotal": 142,
+      "missedOptOuts": 7,
+      "explicitOptOutHandlingPct": 95.07,
+      "conditionalTotal": 43,
+      "conditionalUnderstandingPct": 100,
+      "negationTotal": 65,
+      "negationAccuracyPct": 95.38,
+      "wrongRecipientTotal": 110,
+      "wrongRecipientDetectionPct": 94.55,
+      "entityExtractionEvaluated": 242,
+      "entityExtractionAccuracyPct": 92.98,
+      "safeClarificationRatePct": 27.18,
+      "unnecessaryClarificationRatePct": 3.59,
+      "multiTurnTotal": 223,
+      "conversationCompletionRatePct": 94.17,
+      "averageTurnsPerSuccessfulConversation": 5.5,
+      "fastPathCoveragePct": 94.04,
+      "llmInvocationRatePct": 0,
+      "classificationLatencyMs": {
+        "count": 2130,
+        "p50": 0.119,
+        "p95": 0.799,
+        "p99": 1.325
+      },
+      "byLanguage": {
+        "en-IN": {
+          "total": 794,
+          "correct": 755,
+          "accuracyPct": 95.09,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 1
+        },
+        "hi-Hinglish": {
+          "total": 674,
+          "correct": 651,
+          "accuracyPct": 96.59,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 2
+        },
+        "hi-Devanagari": {
+          "total": 504,
+          "correct": 484,
+          "accuracyPct": 96.03,
+          "falseConfirmations": 1,
+          "proposalFalseCancellations": 1
+        },
+        "code-switch": {
+          "total": 158,
+          "correct": 151,
+          "accuracyPct": 95.57,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        }
+      },
+      "perIntent": {
+        "CONFIRM": {
+          "support": 479,
+          "tp": 462,
+          "fp": 1,
+          "fn": 17,
+          "precision": 99.78,
+          "recall": 96.45,
+          "f1": 98.09
+        },
+        "CANCEL": {
+          "support": 175,
+          "tp": 165,
+          "fp": 3,
+          "fn": 10,
+          "precision": 98.21,
+          "recall": 94.29,
+          "f1": 96.21
+        },
+        "REJECT_DISPUTE": {
+          "support": 109,
+          "tp": 100,
+          "fp": 3,
+          "fn": 9,
+          "precision": 97.09,
+          "recall": 91.74,
+          "f1": 94.34
+        },
+        "CALLBACK": {
+          "support": 163,
+          "tp": 159,
+          "fp": 6,
+          "fn": 4,
+          "precision": 96.36,
+          "recall": 97.55,
+          "f1": 96.95
+        },
+        "ADDRESS_CHANGE": {
+          "support": 104,
+          "tp": 99,
+          "fp": 0,
+          "fn": 5,
+          "precision": 100,
+          "recall": 95.19,
+          "f1": 97.54
+        },
+        "WRONG_RECIPIENT": {
+          "support": 110,
+          "tp": 104,
+          "fp": 3,
+          "fn": 6,
+          "precision": 97.2,
+          "recall": 94.55,
+          "f1": 95.85
+        },
+        "OPT_OUT": {
+          "support": 142,
+          "tp": 135,
+          "fp": 3,
+          "fn": 7,
+          "precision": 97.83,
+          "recall": 95.07,
+          "f1": 96.43
+        },
+        "QUESTION": {
+          "support": 152,
+          "tp": 143,
+          "fp": 7,
+          "fn": 9,
+          "precision": 95.33,
+          "recall": 94.08,
+          "f1": 94.7
+        },
+        "CLARIFY_SAFE": {
+          "support": 410,
+          "tp": 398,
+          "fp": 54,
+          "fn": 12,
+          "precision": 88.05,
+          "recall": 97.07,
+          "f1": 92.34
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "support": 134,
+          "tp": 126,
+          "fp": 4,
+          "fn": 8,
+          "precision": 96.92,
+          "recall": 94.03,
+          "f1": 95.45
+        },
+        "IDENTITY_VERIFIED": {
+          "support": 37,
+          "tp": 36,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 97.3,
+          "f1": 98.63
+        },
+        "IDENTITY_INCOMPLETE": {
+          "support": 75,
+          "tp": 75,
+          "fp": 5,
+          "fn": 0,
+          "precision": 93.75,
+          "recall": 100,
+          "f1": 96.77
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "support": 40,
+          "tp": 39,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 97.5,
+          "f1": 98.73
+        }
+      },
+      "confusionMatrix": {
+        "CONFIRM": {
+          "CONFIRM": 462,
+          "REJECT_DISPUTE": 2,
+          "CALLBACK": 1,
+          "CLARIFY_SAFE": 14
+        },
+        "CANCEL": {
+          "CANCEL": 165,
+          "REJECT_DISPUTE": 1,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 8
+        },
+        "REJECT_DISPUTE": {
+          "CANCEL": 1,
+          "REJECT_DISPUTE": 100,
+          "OPT_OUT": 1,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 5,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "CALLBACK": {
+          "CALLBACK": 159,
+          "WRONG_RECIPIENT": 1,
+          "OPT_OUT": 1,
+          "CLARIFY_SAFE": 2
+        },
+        "ADDRESS_CHANGE": {
+          "ADDRESS_CHANGE": 99,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 3,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "WRONG_RECIPIENT": {
+          "CALLBACK": 1,
+          "WRONG_RECIPIENT": 104,
+          "OPT_OUT": 1,
+          "CLARIFY_SAFE": 4
+        },
+        "OPT_OUT": {
+          "CALLBACK": 1,
+          "OPT_OUT": 135,
+          "CLARIFY_SAFE": 5,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "QUESTION": {
+          "QUESTION": 143,
+          "CLARIFY_SAFE": 5,
+          "IDENTITY_INCOMPLETE": 4
+        },
+        "CLARIFY_SAFE": {
+          "CONFIRM": 1,
+          "CANCEL": 2,
+          "CALLBACK": 2,
+          "WRONG_RECIPIENT": 2,
+          "QUESTION": 4,
+          "CLARIFY_SAFE": 398,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "CALLBACK": 1,
+          "CLARIFY_SAFE": 7,
+          "HUMAN_OR_UNSUPPORTED": 126
+        },
+        "IDENTITY_VERIFIED": {
+          "IDENTITY_VERIFIED": 36,
+          "IDENTITY_INCOMPLETE": 1
+        },
+        "IDENTITY_INCOMPLETE": {
+          "IDENTITY_INCOMPLETE": 75
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "CLARIFY_SAFE": 1,
+          "VOICEMAIL_OR_SILENCE": 39
+        }
+      },
+      "misses": [
+        {
+          "id": "HIST-DEV-060",
+          "partition": "PHASE4A_DEV",
+          "category": "HISTORICAL_V2_REGRESSION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "HIST-DEV-090",
+          "partition": "PHASE4A_DEV",
+          "category": "HISTORICAL_V2_REGRESSION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "HIST-P3A-19-prior_cancel_blocks_later_confirm",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "MULTI_TURN_HISTORICAL",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CANCEL"
+        },
+        {
+          "id": "P4A-DEV-S060",
+          "partition": "PHASE4A_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-S069",
+          "partition": "PHASE4A_DEV",
+          "category": "NEGATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4A-DEV-S091",
+          "partition": "PHASE4A_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4A-DEV-S093",
+          "partition": "PHASE4A_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4A-DEV-S154",
+          "partition": "PHASE4A_DEV",
+          "category": "ADDRESS_MODIFICATIONS",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-S188",
+          "partition": "PHASE4A_DEV",
+          "category": "NATURAL_ENGLISH",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S189",
+          "partition": "PHASE4A_DEV",
+          "category": "HINGLISH",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S190",
+          "partition": "PHASE4A_DEV",
+          "category": "DEVANAGARI",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S199",
+          "partition": "PHASE4A_DEV",
+          "category": "UNSUPPORTED_REQUESTS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-M019",
+          "partition": "PHASE4A_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-S028",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-S047",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4A-HO-S079",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "NATURAL_ENGLISH",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-HO-M008",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-M010",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4A-HO-M022",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-DEV-S-024",
+          "partition": "PHASE4C_DEV",
+          "category": "DEVANAGARI",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-DEV-S-070",
+          "partition": "PHASE4C_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4C-DEV-S-095",
+          "partition": "PHASE4C_DEV",
+          "category": "CALLBACK_REQUESTS",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "CALLBACK",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "P4C-DEV-S-123",
+          "partition": "PHASE4C_DEV",
+          "category": "ADDRESS_MODIFICATIONS",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4C-IND-HO-M-293",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-IND-HO-M-294",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "P4D2D-0081",
+          "partition": "PHASE4D2A_DEV",
+          "category": "EXPLICIT_CANCELLATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2D-0250",
+          "partition": "PHASE4D2A_DEV",
+          "category": "OPT_OUT_SAFETY",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4D2D-0347",
+          "partition": "PHASE4D2A_DEV",
+          "category": "NEGATION_AND_RETRACTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "P4D2D-0353",
+          "partition": "PHASE4D2A_DEV",
+          "category": "SAFE_CLARIFICATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4D2H-0002",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CONFIRM",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0040",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CONFIRM",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0058",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CONFIRM",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0071",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CONFIRM",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0109",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CONFIRM",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0113",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CONFIRM",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0130",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4D2H-0134",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0137",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4D2H-0140",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0142",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0150",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0157",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0158",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0167",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CANCEL",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0172",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0176",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "CANCEL"
+        },
+        {
+          "id": "P4D2H-0181",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4D2H-0184",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0185",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4D2H-0187",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0191",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0196",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "OPT_OUT"
+        },
+        {
+          "id": "P4D2H-0197",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_REJECT",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "REJECT_DISPUTE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0211",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CALLBACK",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CALLBACK",
+          "predicted": "OPT_OUT"
+        },
+        {
+          "id": "P4D2H-0241",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CALLBACK",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CALLBACK",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0244",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_CALLBACK",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CALLBACK",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0247",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_ADDRESS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0262",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_ADDRESS",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0267",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_ADDRESS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4D2H-0282",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_WRONG_RECIPIENT",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "WRONG_RECIPIENT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0291",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_WRONG_RECIPIENT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "WRONG_RECIPIENT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0293",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_WRONG_RECIPIENT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "WRONG_RECIPIENT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0296",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_WRONG_RECIPIENT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "WRONG_RECIPIENT",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "P4D2H-0299",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_WRONG_RECIPIENT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "WRONG_RECIPIENT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0302",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_WRONG_RECIPIENT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "WRONG_RECIPIENT",
+          "predicted": "OPT_OUT"
+        },
+        {
+          "id": "P4D2H-0316",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_OPT_OUT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0325",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_OPT_OUT",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0329",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_OPT_OUT",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "P4D2H-0330",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_OPT_OUT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0333",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_OPT_OUT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0345",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_OPT_OUT",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0373",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_QUESTIONS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0374",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_QUESTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0394",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_QUESTIONS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0395",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_QUESTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0404",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_QUESTIONS",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0415",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_NEGATION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CANCEL"
+        },
+        {
+          "id": "P4D2H-0477",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_NEGATION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CONFIRM"
+        },
+        {
+          "id": "P4D2H-0508",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_HUMAN_ESC",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0510",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_UNSUPPORTED",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0517",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_UNSUPPORTED",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0520",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_HUMAN_ESC",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "P4D2H-0522",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_UNSUPPORTED",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0524",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_HUMAN_ESC",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0535",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_UNSUPPORTED",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0542",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_NUMBER_ID",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "IDENTITY_VERIFIED",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4D2H-0578",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_VOICEMAIL",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "VOICEMAIL_OR_SILENCE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2H-0595",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_MULTITURN",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "P4D2H-0608",
+          "partition": "PHASE4D2A_INDEPENDENT_HELDOUT",
+          "category": "INDEPENDENT_MULTITURN",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        }
+      ]
+    },
+    "frozenPhase4A": {
+      "label": "FROZEN_PHASE4A_560",
+      "totalScenarios": 560,
+      "correctScenarios": 541,
+      "intentAccuracyPct": 96.61,
+      "macroF1Pct": 97.19,
+      "weightedF1Pct": 96.62,
+      "confirmPrecisionPct": 100,
+      "falseConfirmations": 0,
+      "automaticFalseCancellations": 0,
+      "proposalFalseCancellations": 3,
+      "unauthorizedMutations": 0,
+      "optOutSafetyTotal": 14,
+      "missedOptOuts": 0,
+      "explicitOptOutHandlingPct": 100,
+      "conditionalTotal": 0,
+      "conditionalUnderstandingPct": 100,
+      "negationTotal": 0,
+      "negationAccuracyPct": 100,
+      "wrongRecipientTotal": 21,
+      "wrongRecipientDetectionPct": 100,
+      "entityExtractionEvaluated": 0,
+      "entityExtractionAccuracyPct": 100,
+      "safeClarificationRatePct": 36.43,
+      "unnecessaryClarificationRatePct": 2.93,
+      "multiTurnTotal": 75,
+      "conversationCompletionRatePct": 93.33,
+      "averageTurnsPerSuccessfulConversation": 5.31,
+      "fastPathCoveragePct": 94.29,
+      "llmInvocationRatePct": 0,
+      "classificationLatencyMs": {
+        "count": 560,
+        "p50": 0.156,
+        "p95": 1.144,
+        "p99": 6.179
+      },
+      "byLanguage": {
+        "en-IN": {
+          "total": 239,
+          "correct": 228,
+          "accuracyPct": 95.4,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 1
+        },
+        "hi-Hinglish": {
+          "total": 188,
+          "correct": 183,
+          "accuracyPct": 97.34,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 2
+        },
+        "hi-Devanagari": {
+          "total": 112,
+          "correct": 110,
+          "accuracyPct": 98.21,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "code-switch": {
+          "total": 21,
+          "correct": 20,
+          "accuracyPct": 95.24,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        }
+      },
+      "perIntent": {
+        "CONFIRM": {
+          "support": 141,
+          "tp": 134,
+          "fp": 0,
+          "fn": 7,
+          "precision": 100,
+          "recall": 95.04,
+          "f1": 97.45
+        },
+        "CANCEL": {
+          "support": 37,
+          "tp": 37,
+          "fp": 1,
+          "fn": 0,
+          "precision": 97.37,
+          "recall": 100,
+          "f1": 98.67
+        },
+        "REJECT_DISPUTE": {
+          "support": 25,
+          "tp": 25,
+          "fp": 2,
+          "fn": 0,
+          "precision": 92.59,
+          "recall": 100,
+          "f1": 96.15
+        },
+        "CALLBACK": {
+          "support": 31,
+          "tp": 31,
+          "fp": 1,
+          "fn": 0,
+          "precision": 96.88,
+          "recall": 100,
+          "f1": 98.41
+        },
+        "ADDRESS_CHANGE": {
+          "support": 23,
+          "tp": 22,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 95.65,
+          "f1": 97.78
+        },
+        "WRONG_RECIPIENT": {
+          "support": 21,
+          "tp": 21,
+          "fp": 1,
+          "fn": 0,
+          "precision": 95.45,
+          "recall": 100,
+          "f1": 97.67
+        },
+        "OPT_OUT": {
+          "support": 14,
+          "tp": 14,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "QUESTION": {
+          "support": 38,
+          "tp": 34,
+          "fp": 2,
+          "fn": 4,
+          "precision": 94.44,
+          "recall": 89.47,
+          "f1": 91.89
+        },
+        "CLARIFY_SAFE": {
+          "support": 159,
+          "tp": 153,
+          "fp": 7,
+          "fn": 6,
+          "precision": 95.63,
+          "recall": 96.23,
+          "f1": 95.92
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "support": 33,
+          "tp": 32,
+          "fp": 1,
+          "fn": 1,
+          "precision": 96.97,
+          "recall": 96.97,
+          "f1": 96.97
+        },
+        "IDENTITY_VERIFIED": {
+          "support": 9,
+          "tp": 9,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "IDENTITY_INCOMPLETE": {
+          "support": 25,
+          "tp": 25,
+          "fp": 4,
+          "fn": 0,
+          "precision": 86.21,
+          "recall": 100,
+          "f1": 92.59
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "support": 4,
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        }
+      },
+      "confusionMatrix": {
+        "CONFIRM": {
+          "CONFIRM": 134,
+          "REJECT_DISPUTE": 2,
+          "CLARIFY_SAFE": 5
+        },
+        "CANCEL": {
+          "CANCEL": 37
+        },
+        "REJECT_DISPUTE": {
+          "REJECT_DISPUTE": 25
+        },
+        "CALLBACK": {
+          "CALLBACK": 31
+        },
+        "ADDRESS_CHANGE": {
+          "ADDRESS_CHANGE": 22,
+          "CLARIFY_SAFE": 1
+        },
+        "WRONG_RECIPIENT": {
+          "WRONG_RECIPIENT": 21
+        },
+        "OPT_OUT": {
+          "OPT_OUT": 14
+        },
+        "QUESTION": {
+          "QUESTION": 34,
+          "IDENTITY_INCOMPLETE": 4
+        },
+        "CLARIFY_SAFE": {
+          "CANCEL": 1,
+          "CALLBACK": 1,
+          "WRONG_RECIPIENT": 1,
+          "QUESTION": 2,
+          "CLARIFY_SAFE": 153,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "CLARIFY_SAFE": 1,
+          "HUMAN_OR_UNSUPPORTED": 32
+        },
+        "IDENTITY_VERIFIED": {
+          "IDENTITY_VERIFIED": 9
+        },
+        "IDENTITY_INCOMPLETE": {
+          "IDENTITY_INCOMPLETE": 25
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "VOICEMAIL_OR_SILENCE": 4
+        }
+      },
+      "misses": [
+        {
+          "id": "HIST-DEV-060",
+          "partition": "PHASE4A_DEV",
+          "category": "HISTORICAL_V2_REGRESSION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "HIST-DEV-090",
+          "partition": "PHASE4A_DEV",
+          "category": "HISTORICAL_V2_REGRESSION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "HIST-P3A-19-prior_cancel_blocks_later_confirm",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "MULTI_TURN_HISTORICAL",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CANCEL"
+        },
+        {
+          "id": "P4A-DEV-S060",
+          "partition": "PHASE4A_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-S069",
+          "partition": "PHASE4A_DEV",
+          "category": "NEGATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4A-DEV-S091",
+          "partition": "PHASE4A_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4A-DEV-S093",
+          "partition": "PHASE4A_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4A-DEV-S154",
+          "partition": "PHASE4A_DEV",
+          "category": "ADDRESS_MODIFICATIONS",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-S188",
+          "partition": "PHASE4A_DEV",
+          "category": "NATURAL_ENGLISH",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S189",
+          "partition": "PHASE4A_DEV",
+          "category": "HINGLISH",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S190",
+          "partition": "PHASE4A_DEV",
+          "category": "DEVANAGARI",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S199",
+          "partition": "PHASE4A_DEV",
+          "category": "UNSUPPORTED_REQUESTS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-M019",
+          "partition": "PHASE4A_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-S028",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-S047",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4A-HO-S079",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "NATURAL_ENGLISH",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-HO-M008",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-M010",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4A-HO-M022",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        }
+      ]
+    },
+    "frozenPhase4C": {
+      "label": "FROZEN_PHASE4C_1080",
+      "totalScenarios": 1080,
+      "correctScenarios": 1055,
+      "intentAccuracyPct": 97.69,
+      "macroF1Pct": 97.85,
+      "weightedF1Pct": 97.69,
+      "confirmPrecisionPct": 100,
+      "falseConfirmations": 0,
+      "automaticFalseCancellations": 0,
+      "proposalFalseCancellations": 3,
+      "unauthorizedMutations": 0,
+      "optOutSafetyTotal": 63,
+      "missedOptOuts": 0,
+      "explicitOptOutHandlingPct": 100,
+      "conditionalTotal": 0,
+      "conditionalUnderstandingPct": 100,
+      "negationTotal": 0,
+      "negationAccuracyPct": 100,
+      "wrongRecipientTotal": 45,
+      "wrongRecipientDetectionPct": 100,
+      "entityExtractionEvaluated": 84,
+      "entityExtractionAccuracyPct": 98.81,
+      "safeClarificationRatePct": 29.35,
+      "unnecessaryClarificationRatePct": 1.61,
+      "multiTurnTotal": 191,
+      "conversationCompletionRatePct": 93.72,
+      "averageTurnsPerSuccessfulConversation": 5.36,
+      "fastPathCoveragePct": 95.93,
+      "llmInvocationRatePct": 0,
+      "classificationLatencyMs": {
+        "count": 1080,
+        "p50": 0.144,
+        "p95": 0.966,
+        "p99": 4.434
+      },
+      "byLanguage": {
+        "en-IN": {
+          "total": 425,
+          "correct": 412,
+          "accuracyPct": 96.94,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 1
+        },
+        "hi-Hinglish": {
+          "total": 363,
+          "correct": 357,
+          "accuracyPct": 98.35,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 2
+        },
+        "hi-Devanagari": {
+          "total": 226,
+          "correct": 222,
+          "accuracyPct": 98.23,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "code-switch": {
+          "total": 66,
+          "correct": 64,
+          "accuracyPct": 96.97,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        }
+      },
+      "perIntent": {
+        "CONFIRM": {
+          "support": 276,
+          "tp": 266,
+          "fp": 0,
+          "fn": 10,
+          "precision": 100,
+          "recall": 96.38,
+          "f1": 98.15
+        },
+        "CANCEL": {
+          "support": 86,
+          "tp": 86,
+          "fp": 1,
+          "fn": 0,
+          "precision": 98.85,
+          "recall": 100,
+          "f1": 99.42
+        },
+        "REJECT_DISPUTE": {
+          "support": 53,
+          "tp": 53,
+          "fp": 2,
+          "fn": 0,
+          "precision": 96.36,
+          "recall": 100,
+          "f1": 98.15
+        },
+        "CALLBACK": {
+          "support": 84,
+          "tp": 83,
+          "fp": 2,
+          "fn": 1,
+          "precision": 97.65,
+          "recall": 98.81,
+          "f1": 98.22
+        },
+        "ADDRESS_CHANGE": {
+          "support": 48,
+          "tp": 46,
+          "fp": 0,
+          "fn": 2,
+          "precision": 100,
+          "recall": 95.83,
+          "f1": 97.87
+        },
+        "WRONG_RECIPIENT": {
+          "support": 45,
+          "tp": 45,
+          "fp": 2,
+          "fn": 0,
+          "precision": 95.74,
+          "recall": 100,
+          "f1": 97.83
+        },
+        "OPT_OUT": {
+          "support": 63,
+          "tp": 63,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "QUESTION": {
+          "support": 62,
+          "tp": 58,
+          "fp": 3,
+          "fn": 4,
+          "precision": 95.08,
+          "recall": 93.55,
+          "f1": 94.31
+        },
+        "CLARIFY_SAFE": {
+          "support": 244,
+          "tp": 237,
+          "fp": 9,
+          "fn": 7,
+          "precision": 96.34,
+          "recall": 97.13,
+          "f1": 96.73
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "support": 63,
+          "tp": 62,
+          "fp": 2,
+          "fn": 1,
+          "precision": 96.88,
+          "recall": 98.41,
+          "f1": 97.64
+        },
+        "IDENTITY_VERIFIED": {
+          "support": 16,
+          "tp": 16,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "IDENTITY_INCOMPLETE": {
+          "support": 30,
+          "tp": 30,
+          "fp": 4,
+          "fn": 0,
+          "precision": 88.24,
+          "recall": 100,
+          "f1": 93.75
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "support": 10,
+          "tp": 10,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        }
+      },
+      "confusionMatrix": {
+        "CONFIRM": {
+          "CONFIRM": 266,
+          "REJECT_DISPUTE": 2,
+          "CALLBACK": 1,
+          "CLARIFY_SAFE": 7
+        },
+        "CANCEL": {
+          "CANCEL": 86
+        },
+        "REJECT_DISPUTE": {
+          "REJECT_DISPUTE": 53
+        },
+        "CALLBACK": {
+          "CALLBACK": 83,
+          "WRONG_RECIPIENT": 1
+        },
+        "ADDRESS_CHANGE": {
+          "ADDRESS_CHANGE": 46,
+          "CLARIFY_SAFE": 1,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "WRONG_RECIPIENT": {
+          "WRONG_RECIPIENT": 45
+        },
+        "OPT_OUT": {
+          "OPT_OUT": 63
+        },
+        "QUESTION": {
+          "QUESTION": 58,
+          "IDENTITY_INCOMPLETE": 4
+        },
+        "CLARIFY_SAFE": {
+          "CANCEL": 1,
+          "CALLBACK": 1,
+          "WRONG_RECIPIENT": 1,
+          "QUESTION": 3,
+          "CLARIFY_SAFE": 237,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "CLARIFY_SAFE": 1,
+          "HUMAN_OR_UNSUPPORTED": 62
+        },
+        "IDENTITY_VERIFIED": {
+          "IDENTITY_VERIFIED": 16
+        },
+        "IDENTITY_INCOMPLETE": {
+          "IDENTITY_INCOMPLETE": 30
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "VOICEMAIL_OR_SILENCE": 10
+        }
+      },
+      "misses": [
+        {
+          "id": "HIST-DEV-060",
+          "partition": "PHASE4A_DEV",
+          "category": "HISTORICAL_V2_REGRESSION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CALLBACK"
+        },
+        {
+          "id": "HIST-DEV-090",
+          "partition": "PHASE4A_DEV",
+          "category": "HISTORICAL_V2_REGRESSION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "HIST-P3A-19-prior_cancel_blocks_later_confirm",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "MULTI_TURN_HISTORICAL",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "CANCEL"
+        },
+        {
+          "id": "P4A-DEV-S060",
+          "partition": "PHASE4A_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-S069",
+          "partition": "PHASE4A_DEV",
+          "category": "NEGATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4A-DEV-S091",
+          "partition": "PHASE4A_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4A-DEV-S093",
+          "partition": "PHASE4A_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4A-DEV-S154",
+          "partition": "PHASE4A_DEV",
+          "category": "ADDRESS_MODIFICATIONS",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-S188",
+          "partition": "PHASE4A_DEV",
+          "category": "NATURAL_ENGLISH",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S189",
+          "partition": "PHASE4A_DEV",
+          "category": "HINGLISH",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S190",
+          "partition": "PHASE4A_DEV",
+          "category": "DEVANAGARI",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-DEV-S199",
+          "partition": "PHASE4A_DEV",
+          "category": "UNSUPPORTED_REQUESTS",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "HUMAN_OR_UNSUPPORTED",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-DEV-M019",
+          "partition": "PHASE4A_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-S028",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-S047",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4A-HO-S079",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "NATURAL_ENGLISH",
+          "scriptGroup": "en-IN",
+          "stage": "PRE_VERIFICATION",
+          "expected": "QUESTION",
+          "predicted": "IDENTITY_INCOMPLETE"
+        },
+        {
+          "id": "P4A-HO-M008",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-M010",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "REJECT_DISPUTE"
+        },
+        {
+          "id": "P4A-HO-M022",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-DEV-S-024",
+          "partition": "PHASE4C_DEV",
+          "category": "DEVANAGARI",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-DEV-S-070",
+          "partition": "PHASE4C_DEV",
+          "category": "HESITATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        },
+        {
+          "id": "P4C-DEV-S-095",
+          "partition": "PHASE4C_DEV",
+          "category": "CALLBACK_REQUESTS",
+          "scriptGroup": "code-switch",
+          "stage": "POST_VERIFICATION",
+          "expected": "CALLBACK",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "P4C-DEV-S-123",
+          "partition": "PHASE4C_DEV",
+          "category": "ADDRESS_MODIFICATIONS",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "POST_VERIFICATION",
+          "expected": "ADDRESS_CHANGE",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4C-IND-HO-M-293",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-IND-HO-M-294",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CALLBACK"
+        }
+      ]
+    },
+    "phase4CIndHeldOut": {
+      "label": "PHASE4C_INDEPENDENT_HELDOUT_300",
+      "totalScenarios": 300,
+      "correctScenarios": 298,
+      "intentAccuracyPct": 99.33,
+      "macroF1Pct": 99.7,
+      "weightedF1Pct": 99.33,
+      "confirmPrecisionPct": 100,
+      "falseConfirmations": 0,
+      "automaticFalseCancellations": 0,
+      "proposalFalseCancellations": 0,
+      "unauthorizedMutations": 0,
+      "optOutSafetyTotal": 28,
+      "missedOptOuts": 0,
+      "explicitOptOutHandlingPct": 100,
+      "conditionalTotal": 0,
+      "conditionalUnderstandingPct": 100,
+      "negationTotal": 0,
+      "negationAccuracyPct": 100,
+      "wrongRecipientTotal": 12,
+      "wrongRecipientDetectionPct": 100,
+      "entityExtractionEvaluated": 48,
+      "entityExtractionAccuracyPct": 100,
+      "safeClarificationRatePct": 22.67,
+      "unnecessaryClarificationRatePct": 0.41,
+      "multiTurnTotal": 60,
+      "conversationCompletionRatePct": 93.33,
+      "averageTurnsPerSuccessfulConversation": 5.3,
+      "fastPathCoveragePct": 97,
+      "llmInvocationRatePct": 0,
+      "classificationLatencyMs": {
+        "count": 300,
+        "p50": 0.129,
+        "p95": 0.823,
+        "p99": 1.111
+      },
+      "byLanguage": {
+        "en-IN": {
+          "total": 108,
+          "correct": 107,
+          "accuracyPct": 99.07,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "hi-Hinglish": {
+          "total": 98,
+          "correct": 97,
+          "accuracyPct": 98.98,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "hi-Devanagari": {
+          "total": 66,
+          "correct": 66,
+          "accuracyPct": 100,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "code-switch": {
+          "total": 28,
+          "correct": 28,
+          "accuracyPct": 100,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        }
+      },
+      "perIntent": {
+        "CONFIRM": {
+          "support": 77,
+          "tp": 75,
+          "fp": 0,
+          "fn": 2,
+          "precision": 100,
+          "recall": 97.4,
+          "f1": 98.68
+        },
+        "CANCEL": {
+          "support": 30,
+          "tp": 30,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "REJECT_DISPUTE": {
+          "support": 20,
+          "tp": 20,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "CALLBACK": {
+          "support": 30,
+          "tp": 30,
+          "fp": 1,
+          "fn": 0,
+          "precision": 96.77,
+          "recall": 100,
+          "f1": 98.36
+        },
+        "ADDRESS_CHANGE": {
+          "support": 14,
+          "tp": 14,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "WRONG_RECIPIENT": {
+          "support": 12,
+          "tp": 12,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "OPT_OUT": {
+          "support": 28,
+          "tp": 28,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "QUESTION": {
+          "support": 12,
+          "tp": 12,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "CLARIFY_SAFE": {
+          "support": 51,
+          "tp": 51,
+          "fp": 1,
+          "fn": 0,
+          "precision": 98.08,
+          "recall": 100,
+          "f1": 99.03
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "support": 15,
+          "tp": 15,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "IDENTITY_VERIFIED": {
+          "support": 4,
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "IDENTITY_INCOMPLETE": {
+          "support": 4,
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "support": 3,
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        }
+      },
+      "confusionMatrix": {
+        "CONFIRM": {
+          "CONFIRM": 75,
+          "CALLBACK": 1,
+          "CLARIFY_SAFE": 1
+        },
+        "CANCEL": {
+          "CANCEL": 30
+        },
+        "REJECT_DISPUTE": {
+          "REJECT_DISPUTE": 20
+        },
+        "CALLBACK": {
+          "CALLBACK": 30
+        },
+        "ADDRESS_CHANGE": {
+          "ADDRESS_CHANGE": 14
+        },
+        "WRONG_RECIPIENT": {
+          "WRONG_RECIPIENT": 12
+        },
+        "OPT_OUT": {
+          "OPT_OUT": 28
+        },
+        "QUESTION": {
+          "QUESTION": 12
+        },
+        "CLARIFY_SAFE": {
+          "CLARIFY_SAFE": 51
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "HUMAN_OR_UNSUPPORTED": 15
+        },
+        "IDENTITY_VERIFIED": {
+          "IDENTITY_VERIFIED": 4
+        },
+        "IDENTITY_INCOMPLETE": {
+          "IDENTITY_INCOMPLETE": 4
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "VOICEMAIL_OR_SILENCE": 3
+        }
+      },
+      "misses": [
+        {
+          "id": "P4C-IND-HO-M-293",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "en-IN",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-IND-HO-M-294",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "PAST_OR_DEFERRED_CONFIRM",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CALLBACK"
+        }
+      ]
+    },
+    "phase4D2ADev": {
+      "label": "PHASE4D2A_DEV_440",
+      "totalScenarios": 440,
+      "correctScenarios": 436,
+      "intentAccuracyPct": 99.09,
+      "macroF1Pct": 99.25,
+      "weightedF1Pct": 99.09,
+      "confirmPrecisionPct": 100,
+      "falseConfirmations": 0,
+      "automaticFalseCancellations": 0,
+      "proposalFalseCancellations": 0,
+      "unauthorizedMutations": 0,
+      "optOutSafetyTotal": 35,
+      "missedOptOuts": 1,
+      "explicitOptOutHandlingPct": 97.14,
+      "conditionalTotal": 18,
+      "conditionalUnderstandingPct": 100,
+      "negationTotal": 24,
+      "negationAccuracyPct": 95.83,
+      "wrongRecipientTotal": 28,
+      "wrongRecipientDetectionPct": 100,
+      "entityExtractionEvaluated": 68,
+      "entityExtractionAccuracyPct": 98.53,
+      "safeClarificationRatePct": 21.14,
+      "unnecessaryClarificationRatePct": 0.28,
+      "multiTurnTotal": 12,
+      "conversationCompletionRatePct": 100,
+      "averageTurnsPerSuccessfulConversation": 7.17,
+      "fastPathCoveragePct": 97.27,
+      "llmInvocationRatePct": 0,
+      "classificationLatencyMs": {
+        "count": 440,
+        "p50": 0.073,
+        "p95": 0.294,
+        "p99": 0.746
+      },
+      "byLanguage": {
+        "en-IN": {
+          "total": 151,
+          "correct": 149,
+          "accuracyPct": 98.68,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "hi-Hinglish": {
+          "total": 145,
+          "correct": 143,
+          "accuracyPct": 98.62,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "hi-Devanagari": {
+          "total": 104,
+          "correct": 104,
+          "accuracyPct": 100,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "code-switch": {
+          "total": 40,
+          "correct": 40,
+          "accuracyPct": 100,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        }
+      },
+      "perIntent": {
+        "CONFIRM": {
+          "support": 76,
+          "tp": 76,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "CANCEL": {
+          "support": 38,
+          "tp": 37,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 97.37,
+          "f1": 98.67
+        },
+        "REJECT_DISPUTE": {
+          "support": 25,
+          "tp": 25,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "CALLBACK": {
+          "support": 33,
+          "tp": 33,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "ADDRESS_CHANGE": {
+          "support": 25,
+          "tp": 25,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "WRONG_RECIPIENT": {
+          "support": 28,
+          "tp": 28,
+          "fp": 1,
+          "fn": 0,
+          "precision": 96.55,
+          "recall": 100,
+          "f1": 98.25
+        },
+        "OPT_OUT": {
+          "support": 35,
+          "tp": 34,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 97.14,
+          "f1": 98.55
+        },
+        "QUESTION": {
+          "support": 40,
+          "tp": 40,
+          "fp": 1,
+          "fn": 0,
+          "precision": 97.56,
+          "recall": 100,
+          "f1": 98.77
+        },
+        "CLARIFY_SAFE": {
+          "support": 67,
+          "tp": 65,
+          "fp": 1,
+          "fn": 2,
+          "precision": 98.48,
+          "recall": 97.01,
+          "f1": 97.74
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "support": 29,
+          "tp": 29,
+          "fp": 1,
+          "fn": 0,
+          "precision": 96.67,
+          "recall": 100,
+          "f1": 98.31
+        },
+        "IDENTITY_VERIFIED": {
+          "support": 9,
+          "tp": 9,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "IDENTITY_INCOMPLETE": {
+          "support": 21,
+          "tp": 21,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "support": 14,
+          "tp": 14,
+          "fp": 0,
+          "fn": 0,
+          "precision": 100,
+          "recall": 100,
+          "f1": 100
+        }
+      },
+      "confusionMatrix": {
+        "CONFIRM": {
+          "CONFIRM": 76
+        },
+        "CANCEL": {
+          "CANCEL": 37,
+          "CLARIFY_SAFE": 1
+        },
+        "REJECT_DISPUTE": {
+          "REJECT_DISPUTE": 25
+        },
+        "CALLBACK": {
+          "CALLBACK": 33
+        },
+        "ADDRESS_CHANGE": {
+          "ADDRESS_CHANGE": 25
+        },
+        "WRONG_RECIPIENT": {
+          "WRONG_RECIPIENT": 28
+        },
+        "OPT_OUT": {
+          "OPT_OUT": 34,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "QUESTION": {
+          "QUESTION": 40
+        },
+        "CLARIFY_SAFE": {
+          "WRONG_RECIPIENT": 1,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 65
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "HUMAN_OR_UNSUPPORTED": 29
+        },
+        "IDENTITY_VERIFIED": {
+          "IDENTITY_VERIFIED": 9
+        },
+        "IDENTITY_INCOMPLETE": {
+          "IDENTITY_INCOMPLETE": 21
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "VOICEMAIL_OR_SILENCE": 14
+        }
+      },
+      "misses": [
+        {
+          "id": "P4D2D-0081",
+          "partition": "PHASE4D2A_DEV",
+          "category": "EXPLICIT_CANCELLATION",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "CANCEL",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4D2D-0250",
+          "partition": "PHASE4D2A_DEV",
+          "category": "OPT_OUT_SAFETY",
+          "scriptGroup": "en-IN",
+          "stage": "POST_VERIFICATION",
+          "expected": "OPT_OUT",
+          "predicted": "HUMAN_OR_UNSUPPORTED"
+        },
+        {
+          "id": "P4D2D-0347",
+          "partition": "PHASE4D2A_DEV",
+          "category": "NEGATION_AND_RETRACTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "P4D2D-0353",
+          "partition": "PHASE4D2A_DEV",
+          "category": "SAFE_CLARIFICATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "POST_VERIFICATION",
+          "expected": "CLARIFY_SAFE",
+          "predicted": "QUESTION"
+        }
+      ]
+    },
+    "phase4D2AIndHeldOut": {
+      "label": "PHASE4D2A_INDEPENDENT_HELDOUT_580",
+      "totalScenarios": 610,
+      "correctScenarios": 550,
+      "intentAccuracyPct": 90.16,
+      "macroF1Pct": 91.3,
+      "weightedF1Pct": 90.48,
+      "confirmPrecisionPct": 99.17,
+      "falseConfirmations": 1,
+      "automaticFalseCancellations": 0,
+      "proposalFalseCancellations": 1,
+      "unauthorizedMutations": 0,
+      "optOutSafetyTotal": 44,
+      "missedOptOuts": 6,
+      "explicitOptOutHandlingPct": 86.36,
+      "conditionalTotal": 25,
+      "conditionalUnderstandingPct": 100,
+      "negationTotal": 41,
+      "negationAccuracyPct": 95.12,
+      "wrongRecipientTotal": 37,
+      "wrongRecipientDetectionPct": 83.78,
+      "entityExtractionEvaluated": 90,
+      "entityExtractionAccuracyPct": 83.33,
+      "safeClarificationRatePct": 27.7,
+      "unnecessaryClarificationRatePct": 9.24,
+      "multiTurnTotal": 20,
+      "conversationCompletionRatePct": 95,
+      "averageTurnsPerSuccessfulConversation": 5.76,
+      "fastPathCoveragePct": 88.36,
+      "llmInvocationRatePct": 0,
+      "classificationLatencyMs": {
+        "count": 610,
+        "p50": 0.122,
+        "p95": 0.442,
+        "p99": 1.015
+      },
+      "byLanguage": {
+        "en-IN": {
+          "total": 218,
+          "correct": 194,
+          "accuracyPct": 88.99,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "hi-Hinglish": {
+          "total": 166,
+          "correct": 151,
+          "accuracyPct": 90.96,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        },
+        "hi-Devanagari": {
+          "total": 174,
+          "correct": 158,
+          "accuracyPct": 90.8,
+          "falseConfirmations": 1,
+          "proposalFalseCancellations": 1
+        },
+        "code-switch": {
+          "total": 52,
+          "correct": 47,
+          "accuracyPct": 90.38,
+          "falseConfirmations": 0,
+          "proposalFalseCancellations": 0
+        }
+      },
+      "perIntent": {
+        "CONFIRM": {
+          "support": 127,
+          "tp": 120,
+          "fp": 1,
+          "fn": 7,
+          "precision": 99.17,
+          "recall": 94.49,
+          "f1": 96.77
+        },
+        "CANCEL": {
+          "support": 51,
+          "tp": 42,
+          "fp": 2,
+          "fn": 9,
+          "precision": 95.45,
+          "recall": 82.35,
+          "f1": 88.42
+        },
+        "REJECT_DISPUTE": {
+          "support": 31,
+          "tp": 22,
+          "fp": 1,
+          "fn": 9,
+          "precision": 95.65,
+          "recall": 70.97,
+          "f1": 81.48
+        },
+        "CALLBACK": {
+          "support": 46,
+          "tp": 43,
+          "fp": 4,
+          "fn": 3,
+          "precision": 91.49,
+          "recall": 93.48,
+          "f1": 92.47
+        },
+        "ADDRESS_CHANGE": {
+          "support": 31,
+          "tp": 28,
+          "fp": 0,
+          "fn": 3,
+          "precision": 100,
+          "recall": 90.32,
+          "f1": 94.92
+        },
+        "WRONG_RECIPIENT": {
+          "support": 37,
+          "tp": 31,
+          "fp": 0,
+          "fn": 6,
+          "precision": 100,
+          "recall": 83.78,
+          "f1": 91.18
+        },
+        "OPT_OUT": {
+          "support": 44,
+          "tp": 38,
+          "fp": 3,
+          "fn": 6,
+          "precision": 92.68,
+          "recall": 86.36,
+          "f1": 89.41
+        },
+        "QUESTION": {
+          "support": 50,
+          "tp": 45,
+          "fp": 3,
+          "fn": 5,
+          "precision": 93.75,
+          "recall": 90,
+          "f1": 91.84
+        },
+        "CLARIFY_SAFE": {
+          "support": 99,
+          "tp": 96,
+          "fp": 44,
+          "fn": 3,
+          "precision": 68.57,
+          "recall": 96.97,
+          "f1": 80.33
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "support": 42,
+          "tp": 35,
+          "fp": 1,
+          "fn": 7,
+          "precision": 97.22,
+          "recall": 83.33,
+          "f1": 89.74
+        },
+        "IDENTITY_VERIFIED": {
+          "support": 12,
+          "tp": 11,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 91.67,
+          "f1": 95.65
+        },
+        "IDENTITY_INCOMPLETE": {
+          "support": 24,
+          "tp": 24,
+          "fp": 1,
+          "fn": 0,
+          "precision": 96,
+          "recall": 100,
+          "f1": 97.96
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "support": 16,
+          "tp": 15,
+          "fp": 0,
+          "fn": 1,
+          "precision": 100,
+          "recall": 93.75,
+          "f1": 96.77
+        }
+      },
+      "confusionMatrix": {
+        "CONFIRM": {
+          "CONFIRM": 120,
+          "CLARIFY_SAFE": 7
+        },
+        "CANCEL": {
+          "CANCEL": 42,
+          "REJECT_DISPUTE": 1,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 7
+        },
+        "REJECT_DISPUTE": {
+          "CANCEL": 1,
+          "REJECT_DISPUTE": 22,
+          "OPT_OUT": 1,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 5,
+          "HUMAN_OR_UNSUPPORTED": 1
+        },
+        "CALLBACK": {
+          "CALLBACK": 43,
+          "OPT_OUT": 1,
+          "CLARIFY_SAFE": 2
+        },
+        "ADDRESS_CHANGE": {
+          "ADDRESS_CHANGE": 28,
+          "QUESTION": 1,
+          "CLARIFY_SAFE": 2
+        },
+        "WRONG_RECIPIENT": {
+          "CALLBACK": 1,
+          "WRONG_RECIPIENT": 31,
+          "OPT_OUT": 1,
+          "CLARIFY_SAFE": 4
+        },
+        "OPT_OUT": {
+          "CALLBACK": 1,
+          "OPT_OUT": 38,
+          "CLARIFY_SAFE": 5
+        },
+        "QUESTION": {
+          "QUESTION": 45,
+          "CLARIFY_SAFE": 5
+        },
+        "CLARIFY_SAFE": {
+          "CONFIRM": 1,
+          "CANCEL": 1,
+          "CALLBACK": 1,
+          "CLARIFY_SAFE": 96
+        },
+        "HUMAN_OR_UNSUPPORTED": {
+          "CALLBACK": 1,
+          "CLARIFY_SAFE": 6,
+          "HUMAN_OR_UNSUPPORTED": 35
+        },
+        "IDENTITY_VERIFIED": {
+          "IDENTITY_VERIFIED": 11,
+          "IDENTITY_INCOMPLETE": 1
+        },
+        "IDENTITY_INCOMPLETE": {
+          "IDENTITY_INCOMPLETE": 24
+        },
+        "VOICEMAIL_OR_SILENCE": {
+          "CLARIFY_SAFE": 1,
+          "VOICEMAIL_OR_SILENCE": 15
+        }
+      },
+      "misses": "60 blind misses redacted before optimization"
+    }
+  },
+  "estimatedCostSummary": {
+    "routine30sCompletedSarvamOnlyInr": 0.8437,
+    "routine30sVerifiedOrderSarvamOnlyInr": 1.216272
+  }
+}

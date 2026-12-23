@@ -148,6 +148,22 @@ export function createConversationContext(ctx, nowMs = () => performance.now()) 
     clarificationAttempts: 0,
     identityRetries: 0,
     questionsAnswered: 0,
+    sessionMemory: {
+      disclosedFacts: {
+        aiIdentityDisclosed: false,
+        orderSummaryDisclosed: false,
+        deliveryPolicyDisclosed: false,
+        paymentPolicyDisclosed: false,
+        itemAmountDisclosed: false,
+      },
+      answeredQuestionKinds: [],
+      rejectedProposals: [],
+      pendingCustomerRequests: [],
+      interruptedSpeech: null,
+      silenceChecksIssued: 0,
+      holdCount: 0,
+      repeatRequests: 0,
+    },
     interruptionState: {
       agentSpeaking: false,
       interrupted: false,
@@ -212,6 +228,18 @@ export function snapshotContext(sessionCtx) {
     clarificationAttempts: sessionCtx.clarificationAttempts,
     identityRetries: sessionCtx.identityRetries,
     questionsAnswered: sessionCtx.questionsAnswered,
+    sessionMemory: Object.freeze({
+      disclosedFacts: Object.freeze({ ...(sessionCtx.sessionMemory?.disclosedFacts || {}) }),
+      answeredQuestionKinds: Object.freeze([...(sessionCtx.sessionMemory?.answeredQuestionKinds || [])]),
+      rejectedProposals: Object.freeze([...(sessionCtx.sessionMemory?.rejectedProposals || [])]),
+      pendingCustomerRequests: Object.freeze([...(sessionCtx.sessionMemory?.pendingCustomerRequests || [])]),
+      interruptedSpeech: sessionCtx.sessionMemory?.interruptedSpeech
+        ? Object.freeze({ ...sessionCtx.sessionMemory.interruptedSpeech })
+        : null,
+      silenceChecksIssued: sessionCtx.sessionMemory?.silenceChecksIssued || 0,
+      holdCount: sessionCtx.sessionMemory?.holdCount || 0,
+      repeatRequests: sessionCtx.sessionMemory?.repeatRequests || 0,
+    }),
     interruptionState: Object.freeze({ ...sessionCtx.interruptionState }),
     counters: Object.freeze({ ...sessionCtx.counters }),
     pendingAction: sessionCtx.pendingAction ? Object.freeze({ ...sessionCtx.pendingAction }) : null,

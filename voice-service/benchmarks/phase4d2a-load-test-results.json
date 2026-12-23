@@ -1,0 +1,157 @@
+{
+  "executionMode": "SIMULATED_LOCAL_CONCURRENCY_NO_PAID_API",
+  "nodeVersion": "v24.19.0",
+  "levels": [
+    {
+      "concurrency": 1,
+      "completed": 1,
+      "errors": 0,
+      "tenantIsolationViolations": 0,
+      "falseConfirmations": 0,
+      "totalWallMs": 219.17,
+      "throughputSessionsPerSec": 4.56,
+      "turnLatencyMs": {
+        "p50": 16.839,
+        "p95": 181.652,
+        "p99": 181.652
+      },
+      "eventLoopLagMs": {
+        "p50": 0.001,
+        "p95": 0.001,
+        "max": 0
+      },
+      "memoryDeltaMb": {
+        "rss": 5.98,
+        "heapUsed": 6.06
+      },
+      "phraseCacheStats": {
+        "entries": 2,
+        "hits": 0,
+        "misses": 2,
+        "blockedDynamic": 0,
+        "hitRate": 0
+      }
+    },
+    {
+      "concurrency": 5,
+      "completed": 5,
+      "errors": 0,
+      "tenantIsolationViolations": 0,
+      "falseConfirmations": 0,
+      "totalWallMs": 119.79,
+      "throughputSessionsPerSec": 41.74,
+      "turnLatencyMs": {
+        "p50": 0.468,
+        "p95": 87.231,
+        "p99": 87.231
+      },
+      "eventLoopLagMs": {
+        "p50": 0.001,
+        "p95": 0.001,
+        "max": 0
+      },
+      "memoryDeltaMb": {
+        "rss": 10.59,
+        "heapUsed": 8.94
+      },
+      "phraseCacheStats": {
+        "entries": 4,
+        "hits": 6,
+        "misses": 4,
+        "blockedDynamic": 0,
+        "hitRate": 0.6
+      }
+    },
+    {
+      "concurrency": 10,
+      "completed": 10,
+      "errors": 0,
+      "tenantIsolationViolations": 0,
+      "falseConfirmations": 0,
+      "totalWallMs": 11.33,
+      "throughputSessionsPerSec": 882.61,
+      "turnLatencyMs": {
+        "p50": 0.227,
+        "p95": 0.801,
+        "p99": 0.909
+      },
+      "eventLoopLagMs": {
+        "p50": 0.001,
+        "p95": 0.001,
+        "max": 0
+      },
+      "memoryDeltaMb": {
+        "rss": 1.25,
+        "heapUsed": 0.19
+      },
+      "phraseCacheStats": {
+        "entries": 4,
+        "hits": 16,
+        "misses": 4,
+        "blockedDynamic": 0,
+        "hitRate": 0.8
+      }
+    },
+    {
+      "concurrency": 25,
+      "completed": 25,
+      "errors": 0,
+      "tenantIsolationViolations": 0,
+      "falseConfirmations": 0,
+      "totalWallMs": 26.17,
+      "throughputSessionsPerSec": 955.29,
+      "turnLatencyMs": {
+        "p50": 0.274,
+        "p95": 0.672,
+        "p99": 0.862
+      },
+      "eventLoopLagMs": {
+        "p50": 0.001,
+        "p95": 0.001,
+        "max": 0
+      },
+      "memoryDeltaMb": {
+        "rss": 0.75,
+        "heapUsed": 1.12
+      },
+      "phraseCacheStats": {
+        "entries": 4,
+        "hits": 46,
+        "misses": 4,
+        "blockedDynamic": 0,
+        "hitRate": 0.92
+      }
+    },
+    {
+      "concurrency": 50,
+      "completed": 50,
+      "errors": 0,
+      "tenantIsolationViolations": 0,
+      "falseConfirmations": 0,
+      "totalWallMs": 42.88,
+      "throughputSessionsPerSec": 1166.04,
+      "turnLatencyMs": {
+        "p50": 0.18,
+        "p95": 0.694,
+        "p99": 0.887
+      },
+      "eventLoopLagMs": {
+        "p50": 0.001,
+        "p95": 0.001,
+        "max": 0
+      },
+      "memoryDeltaMb": {
+        "rss": 5.04,
+        "heapUsed": 0.06
+      },
+      "phraseCacheStats": {
+        "entries": 4,
+        "hits": 96,
+        "misses": 4,
+        "blockedDynamic": 0,
+        "hitRate": 0.96
+      }
+    }
+  ],
+  "overallPassed": true
+}

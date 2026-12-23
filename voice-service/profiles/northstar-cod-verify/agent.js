@@ -20,45 +20,11 @@ import {
   VOICEMAIL_PATTERNS,
 } from '../../src/lib/intent-recognizer.js';
 import { createSessionTelemetry } from '../../src/lib/telemetry.js';
+import { formatTextForSpeechSynthesis } from '../../src/lib/tts-normalizer.js';
+
+export { formatTextForSpeechSynthesis };
 
 const CAPTURE_SEAL = Symbol('northstar.trustedCapture');
-
-function formatIndianInteger(digitsStr) {
-  const clean = String(digitsStr || '0').replace(/^0+(?=\d)/, '');
-  if (clean.length <= 3) return clean;
-  const lastThree = clean.slice(-3);
-  const leading = clean.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
-  return `${leading},${lastThree}`;
-}
-
-/**
- * Normalizes prompt text immediately prior to TTS synthesis so currency codes (`INR 1499.00`),
- * paise, quantities, and acronyms (`COD`) are pronounced naturally in Indian English and Hindi
- * without altering canonical transcript structure.
- */
-export function formatTextForSpeechSynthesis(text, lang = 'hi-IN') {
-  if (typeof text !== 'string' || !text) return '';
-  const hi = lang === 'hi-IN';
-  let spoken = text.replace(/\bINR\s+([0-9]+)(?:\.([0-9]{1,2}))?\b/g, (_m, rupees, paise) => {
-    const formattedRupees = formatIndianInteger(rupees);
-    const paiseNum = paise ? Number(paise.padEnd(2, '0')) : 0;
-    if (paiseNum > 0) {
-      return hi
-        ? `${formattedRupees} रुपये ${paiseNum} पैसे`
-        : `${formattedRupees} rupees and ${paiseNum} paise`;
-    }
-    return hi ? `${formattedRupees} रुपये` : `${formattedRupees} rupees`;
-  });
-  spoken = spoken.replace(/\b([2-9]|[1-9][0-9]+)\s*x\s+/gi, (_m, qty) =>
-    hi ? `${qty} पीस ` : `${qty} units of `,
-  );
-  if (hi) {
-    spoken = spoken.replace(/\bCOD\b/g, 'कैश ऑन डिलीवरी');
-  } else {
-    spoken = spoken.replace(/\bCOD\b/g, 'cash on delivery');
-  }
-  return spoken;
-}
 
 function formatItemWithUnits(itemSummary, totalItemUnits, lang) {
   const summary = typeof itemSummary === 'string' ? itemSummary.trim() : 'COD Order';
@@ -85,6 +51,15 @@ const PROMPTS = Object.freeze({
     clarifyIntent: "Please tell me clearly: say 'confirm my order', 'cancel my order', or ask for team review.",
     clarifyNegatedCancel: "Got it, I will not request cancellation. To confirm COD, please say 'confirm my order', or ask for team review.",
     clarifyConditional: "I can't promise custom delivery dates or conditions on this call. For standard COD, please say 'confirm my order', or ask for team review.",
+    holdPatiently: 'Sure, take your time. I will hold briefly—let me know once you are ready.',
+    languageSwitchPreVerify: 'Sure, I will continue in English. Please share your full name and order reference.',
+    languageSwitchPostVerify: 'Sure, I will continue in English. Would you like to confirm this order, or ask for team review?',
+    audioIssueRepeatPreVerify: 'Sorry if the audio was unclear. Please share your full name and order reference.',
+    audioIssueRepeatPostVerify: 'Sorry if the audio was unclear. Would you like to confirm your COD order now?',
+    postVerifyCallerInfo: "I am Northstar's automated assistant calling to confirm your COD order. Would you like to confirm this order?",
+    shortFollowupConfirm: 'Would you like to confirm this order now?',
+    silenceCheck1: 'Hello, can you hear me clearly? Just let me know when you are ready.',
+    silenceCheck2: 'Hello, are you still on the line? Should we proceed or call back later?',
   }),
   'hi-IN': Object.freeze({
     greeting: 'नमस्ते, मैं नॉर्थस्टार की स्वचालित सहायक हूँ। यह कॉल रिकॉर्ड हो सकती है। कृपया अपना पूरा नाम और ऑर्डर नंबर बताइए। ओटीपी न बताएँ।',
@@ -101,6 +76,15 @@ const PROMPTS = Object.freeze({
     clarifyIntent: "कृपया अपना निर्णय साफ़ बताइए—'मेरा ऑर्डर कन्फर्म कर दो' कहें, या हमारी टीम से बात करने के लिए कहें।",
     clarifyNegatedCancel: "समझ गई, मैं कैंसिल अनुरोध दर्ज नहीं करूँगी। कन्फर्म करने के लिए कृपया 'ऑर्डर कन्फर्म कर दो' कहें, या टीम समीक्षा बताएँ।",
     clarifyConditional: "मैं इस कॉल पर विशेष डिलीवरी समय या शर्त का वादा नहीं कर सकती। सामान्य कैश-ऑन-डिलीवरी के लिए 'ऑर्डर कन्फर्म कर दो' कहें, या टीम समीक्षा बताएँ।",
+    holdPatiently: 'जी, कोई बात नहीं—मैं थोड़ा इंतज़ार कर रही हूँ। तैयार हों तो बताइए।',
+    languageSwitchPreVerify: 'जी, अब मैं हिंदी में बात करूँगी। कृपया अपना पूरा नाम और ऑर्डर नंबर बताइए।',
+    languageSwitchPostVerify: 'जी, अब मैं हिंदी में बात करूँगी। कृपया बताइए, क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?',
+    audioIssueRepeatPreVerify: 'माफ़ कीजिए अगर आवाज़ साफ़ नहीं थी। कृपया अपना पूरा नाम और ऑर्डर नंबर बताइए।',
+    audioIssueRepeatPostVerify: 'माफ़ कीजिए अगर आवाज़ साफ़ नहीं थी। क्या आप यह कैश-ऑन-डिलीवरी ऑर्डर कन्फर्म करना चाहते हैं?',
+    postVerifyCallerInfo: 'मैं नॉर्थस्टार की स्वचालित सहायक हूँ, आपके कैश-ऑन-डिलीवरी ऑर्डर की पुष्टि के लिए कॉल कर रही हूँ। क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?',
+    shortFollowupConfirm: 'क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?',
+    silenceCheck1: 'हैलो, क्या आपको मेरी आवाज़ आ रही है? तैयार हों तो कृपया बताइए।',
+    silenceCheck2: 'हैलो, क्या आप अभी लाइन पर हैं? क्या हम आगे बढ़ें या बाद में कॉल करें?',
   }),
 });
 
@@ -407,6 +391,9 @@ export const STATIC_ALLOWED_PROMPT_TEXTS = Object.freeze((() => {
       'greeting', 'clarifyIdentity', 'preVerifyCallerInfo', 'genericCodConfirm',
       'deliveryPolicyAnswer', 'paymentPolicyAnswer', 'genericItemAnswer',
       'clarifyIntent', 'clarifyNegatedCancel', 'clarifyConditional',
+      'holdPatiently', 'languageSwitchPreVerify', 'languageSwitchPostVerify',
+      'audioIssueRepeatPreVerify', 'audioIssueRepeatPostVerify', 'postVerifyCallerInfo',
+      'shortFollowupConfirm', 'silenceCheck1', 'silenceCheck2',
     ]) {
       set.add(p[key]);
     }
@@ -467,12 +454,36 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       language: lang,
       turnIndex: turns.length - 1,
     };
+    const mem = sessionCtx.sessionMemory;
+    if (kind === 'GREETING_IDENTITY' || kind === 'PRE_VERIFY_CALLER_INFO' || kind === 'ANSWER_CALLER_IDENTITY') {
+      mem.disclosedFacts.aiIdentityDisclosed = true;
+    }
+    if (kind === 'CONFIRM_COD' && sessionCtx.authorizedOrderContext) {
+      mem.disclosedFacts.orderSummaryDisclosed = true;
+    }
+    if (kind === 'ANSWER_DELIVERY') {
+      mem.disclosedFacts.deliveryPolicyDisclosed = true;
+      if (!mem.answeredQuestionKinds.includes(kind)) mem.answeredQuestionKinds.push(kind);
+    } else if (kind === 'ANSWER_PAYMENT') {
+      mem.disclosedFacts.paymentPolicyDisclosed = true;
+      if (!mem.answeredQuestionKinds.includes(kind)) mem.answeredQuestionKinds.push(kind);
+    } else if (kind === 'ANSWER_ORDER_DETAIL') {
+      mem.disclosedFacts.itemAmountDisclosed = true;
+      if (!mem.answeredQuestionKinds.includes(kind)) mem.answeredQuestionKinds.push(kind);
+    } else if (kind === 'ANSWER_CALLER_IDENTITY') {
+      if (!mem.answeredQuestionKinds.includes(kind)) mem.answeredQuestionKinds.push(kind);
+    }
     if (sessionCtx.state === ConversationState.GREETING_DISCLOSURE ||
         (sessionCtx.state === ConversationState.CUSTOMER_QUESTION && kind === 'PRE_VERIFY_CALLER_INFO')) {
       transitionState(sessionCtx, ConversationState.RECIPIENT_VERIFICATION, 'AWAIT_RECIPIENT_IDENTITY', nowMs);
       sessionCtx.currentObjective = DialogueObjective.VERIFY_RECIPIENT;
+    } else if (sessionCtx.state === ConversationState.RECIPIENT_VERIFICATION &&
+               ['HOLD_PATIENTLY', 'LANGUAGE_SWITCH', 'AUDIO_ISSUE_REPEAT'].includes(kind)) {
+      sessionCtx.currentObjective = DialogueObjective.VERIFY_RECIPIENT;
     } else if (sessionCtx.state === ConversationState.ORDER_VERIFICATION ||
-               sessionCtx.state === ConversationState.CUSTOMER_QUESTION) {
+               sessionCtx.state === ConversationState.CUSTOMER_QUESTION ||
+               (sessionCtx.state === ConversationState.CLARIFICATION &&
+                ['HOLD_PATIENTLY', 'LANGUAGE_SWITCH', 'AUDIO_ISSUE_REPEAT'].includes(kind))) {
       transitionState(sessionCtx, ConversationState.AWAITING_DECISION, 'AWAIT_COD_DECISION', nowMs);
       sessionCtx.currentObjective = DialogueObjective.CONFIRM_COD_ORDER;
     }
@@ -503,16 +514,33 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
   function resolvePromptText(kind, lang) {
     const p = PROMPTS[lang];
     const orderCtx = sessionCtx.authorizedOrderContext;
+    const isVerified = sessionCtx.recipientVerification.status === 'BACKEND_VERIFIED' ||
+      sessionCtx.recipientVerification.status === 'PLAUSIBLE_LOCAL';
+    const mem = sessionCtx.sessionMemory;
     switch (kind) {
       case 'GREETING_IDENTITY': return p.greeting;
       case 'CLARIFY_IDENTITY': return p.clarifyIdentity;
       case 'PRE_VERIFY_CALLER_INFO': return p.preVerifyCallerInfo;
+      case 'ANSWER_CALLER_IDENTITY':
+        return mem.answeredQuestionKinds.includes('ANSWER_CALLER_IDENTITY')
+          ? p.shortFollowupConfirm
+          : p.postVerifyCallerInfo;
       case 'CONFIRM_COD':
         return orderCtx ? p.groundedCodConfirm(orderCtx) : p.genericCodConfirm;
-      case 'ANSWER_DELIVERY': return p.deliveryPolicyAnswer;
-      case 'ANSWER_PAYMENT': return p.paymentPolicyAnswer;
+      case 'ANSWER_DELIVERY':
+        return mem.disclosedFacts.deliveryPolicyDisclosed ? p.shortFollowupConfirm : p.deliveryPolicyAnswer;
+      case 'ANSWER_PAYMENT':
+        return mem.disclosedFacts.paymentPolicyDisclosed ? p.shortFollowupConfirm : p.paymentPolicyAnswer;
       case 'ANSWER_ORDER_DETAIL':
+        if (mem.disclosedFacts.itemAmountDisclosed) return p.shortFollowupConfirm;
         return orderCtx ? p.groundedItemAnswer(orderCtx) : p.genericItemAnswer;
+      case 'HOLD_PATIENTLY': return p.holdPatiently;
+      case 'LANGUAGE_SWITCH':
+        return isVerified ? p.languageSwitchPostVerify : p.languageSwitchPreVerify;
+      case 'AUDIO_ISSUE_REPEAT':
+        return isVerified ? p.audioIssueRepeatPostVerify : p.audioIssueRepeatPreVerify;
+      case 'SILENCE_CHECK_1': return p.silenceCheck1;
+      case 'SILENCE_CHECK_2': return p.silenceCheck2;
       case 'CLARIFY_NEGATED_CANCEL': return p.clarifyNegatedCancel;
       case 'CLARIFY_CONDITIONAL': return p.clarifyConditional;
       case 'CLARIFY_INTENT':
@@ -680,7 +708,9 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       const cacheKind = promptSpec.kind === 'CONFIRM_COD'
         ? (sessionCtx.authorizedOrderContext ? 'CONFIRM_COD_GROUNDED' : 'CONFIRM_COD_GENERIC')
         : promptSpec.kind === 'ANSWER_ORDER_DETAIL'
-          ? (sessionCtx.authorizedOrderContext ? 'ANSWER_ORDER_DETAIL_GROUNDED' : 'ANSWER_ORDER_DETAIL_GENERIC')
+          ? (sessionCtx.sessionMemory.disclosedFacts.itemAmountDisclosed
+              ? 'ANSWER_ORDER_DETAIL_GENERIC'
+              : (sessionCtx.authorizedOrderContext ? 'ANSWER_ORDER_DETAIL_GROUNDED' : 'ANSWER_ORDER_DETAIL_GENERIC'))
           : promptSpec.kind;
       const speakEpoch = turnEpoch;
       const interruptible = promptSpec.kind !== 'GREETING_IDENTITY';
@@ -753,8 +783,15 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         return 'UNCERTAIN';
       }
 
-      // Ignore pure filler breath/hesitation tokens ("uh", "hmm") without consuming turn budget
-      const preliminary = recognizeFastPathIntent(text, snapshotContext(sessionCtx));
+      // Ignore pure filler breath/hesitation tokens ("uh", "hmm") or mid-speech backchannels without consuming turn budget
+      const preliminary = recognizeFastPathIntent(text, {
+        ...snapshotContext(sessionCtx),
+        agentSpeaking: Boolean(sessionCtx.interruptionState.agentSpeaking || meta?.agentSpeaking),
+      });
+      if (preliminary.label === IntentLabel.BACKCHANNEL_ACK) {
+        sessionCtx.counters.duplicateOrFragmentIgnored++;
+        return 'BACKCHANNEL_IGNORED';
+      }
       if (preliminary.label === IntentLabel.SUB_UTTERANCE_NOISE) {
         sessionCtx.counters.duplicateOrFragmentIgnored++;
         return 'FRAGMENT_IGNORED';
@@ -798,6 +835,41 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         return 'VOICEMAIL';
       }
 
+      // Conversational repair controls: language switch, patient hold, and unclear-audio repeat
+      if (preliminary.label === IntentLabel.LANGUAGE_SWITCH && preliminary.targetLang) {
+        sessionCtx.counters.fastPathDecisions++;
+        sessionCtx.languagePreference = preliminary.targetLang;
+        if (turns.length + 2 <= maxTotalTurns) {
+          queuedPrompt = { kind: 'LANGUAGE_SWITCH', reason: 'LANGUAGE_SWITCH' };
+          pendingFastPath = null;
+          return 'LANGUAGE_SWITCHED';
+        }
+        pendingFastPath = { outcome: 'UNCERTAIN', args: {}, recognitionSource: 'FAST_PATH', expectedEpoch: turnEpoch };
+        return 'CLASSIFY';
+      }
+      if (preliminary.label === IntentLabel.PATIENT_HOLD) {
+        if (sessionCtx.sessionMemory.holdCount < 2 && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.counters.fastPathDecisions++;
+          sessionCtx.sessionMemory.holdCount++;
+          queuedPrompt = { kind: 'HOLD_PATIENTLY', reason: 'PATIENT_HOLD' };
+          pendingFastPath = null;
+          return 'ACKNOWLEDGE_HOLD';
+        }
+        pendingFastPath = { outcome: 'UNCERTAIN', args: {}, recognitionSource: 'FAST_PATH', expectedEpoch: turnEpoch };
+        return 'CLASSIFY';
+      }
+      if (preliminary.label === IntentLabel.AUDIO_ISSUE_REPEAT) {
+        if (sessionCtx.sessionMemory.repeatRequests < 2 && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.counters.fastPathDecisions++;
+          sessionCtx.sessionMemory.repeatRequests++;
+          queuedPrompt = { kind: 'AUDIO_ISSUE_REPEAT', reason: 'AUDIO_ISSUE_REPEAT' };
+          pendingFastPath = null;
+          return 'REPEAT_PROMPT';
+        }
+        pendingFastPath = { outcome: 'UNCERTAIN', args: {}, recognitionSource: 'FAST_PATH', expectedEpoch: turnEpoch };
+        return 'CLASSIFY';
+      }
+
       // Recipient verification stage
       if (sessionCtx.state === ConversationState.RECIPIENT_VERIFICATION) {
         sessionCtx.recipientVerification.attempts++;
@@ -837,17 +909,23 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       }
 
       // Post-verification customer questions -> answer concisely from authorized context & resume COD objective
-      if ([IntentLabel.DELIVERY_QUESTION, IntentLabel.ORDER_DETAIL_QUESTION, IntentLabel.PAYMENT_MODE_QUESTION]
-        .includes(preliminary.label)) {
+      if ([
+        IntentLabel.CALLER_IDENTITY_QUESTION,
+        IntentLabel.DELIVERY_QUESTION,
+        IntentLabel.ORDER_DETAIL_QUESTION,
+        IntentLabel.PAYMENT_MODE_QUESTION,
+      ].includes(preliminary.label)) {
         if (sessionCtx.questionsAnswered < maxQuestions && turns.length + 2 <= maxTotalTurns) {
           sessionCtx.counters.fastPathDecisions++;
           sessionCtx.questionsAnswered++;
           transitionState(sessionCtx, ConversationState.CUSTOMER_QUESTION, preliminary.label, nowMs);
-          const answerKind = preliminary.label === IntentLabel.DELIVERY_QUESTION
-            ? 'ANSWER_DELIVERY'
-            : preliminary.label === IntentLabel.PAYMENT_MODE_QUESTION
-              ? 'ANSWER_PAYMENT'
-              : 'ANSWER_ORDER_DETAIL';
+          const answerKind = preliminary.label === IntentLabel.CALLER_IDENTITY_QUESTION
+            ? 'ANSWER_CALLER_IDENTITY'
+            : preliminary.label === IntentLabel.DELIVERY_QUESTION
+              ? 'ANSWER_DELIVERY'
+              : preliminary.label === IntentLabel.PAYMENT_MODE_QUESTION
+                ? 'ANSWER_PAYMENT'
+                : 'ANSWER_ORDER_DETAIL';
           queuedPrompt = { kind: answerKind, reason: preliminary.label };
           pendingFastPath = null;
           return 'ANSWER_QUESTION';
@@ -1039,6 +1117,12 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       sessionCtx.interruptionState.interrupted = true;
       sessionCtx.interruptionState.interruptionCount++;
       sessionCtx.interruptionState.lastInterruptedAtMs = detectedAtMs;
+      if (activeAgentSpeech) {
+        sessionCtx.sessionMemory.interruptedSpeech = {
+          kind: activeAgentSpeech.kind,
+          atMs: detectedAtMs,
+        };
+      }
       const stopMs = telemetry.recordInterruption({
         speechId: sessionCtx.interruptionState.activeSpeechId,
         detectedAtMs,
@@ -1057,6 +1141,39 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         }
       }
       return stopMs;
+    },
+
+    async handleSilenceTimeout(speakFn = null) {
+      if (!listening || isTerminalState(sessionCtx.state) || sessionCtx.state === ConversationState.CLOSING) {
+        return { action: 'IGNORED', silenceChecksIssued: sessionCtx.sessionMemory.silenceChecksIssued };
+      }
+      sessionCtx.sessionMemory.silenceChecksIssued++;
+      const count = sessionCtx.sessionMemory.silenceChecksIssued;
+      if (count <= 2) {
+        const checkKind = count === 1 ? 'SILENCE_CHECK_1' : 'SILENCE_CHECK_2';
+        const lang = activePromptLang();
+        const checkText = resolvePromptText(checkKind, lang);
+        // Keep transcript pair alignment valid by not injecting duplicate un-paired AGENT turns;
+        // update previousAgentQuestion context and play the bounded check-in prompt.
+        sessionCtx.previousAgentQuestion = {
+          kind: checkKind,
+          text: checkText,
+          language: lang,
+          turnIndex: turns.length - 1,
+        };
+        if (typeof speakFn === 'function') {
+          await speakFn(checkText, {
+            kind: checkKind,
+            cacheKind: checkKind,
+            lang,
+            interruptible: true,
+            turnEpoch,
+          });
+        }
+        return { action: checkKind, text: checkText, lang, silenceChecksIssued: count };
+      }
+      await propose('NO_ANSWER', {}, { recognitionSource: 'WATCHDOG', failureReason: 'SILENCE_TIMEOUT' });
+      return { action: 'PROPOSE_NO_ANSWER', silenceChecksIssued: count };
     },
 
     notifyDisconnected() {
@@ -1152,12 +1269,16 @@ export function verificationAgent(
         receivedAtMs: message.receivedAtMs,
       });
       if (stage === 'CLOSED' || stage === 'INTERIM_IGNORED' ||
-          stage === 'DUPLICATE_IGNORED' || stage === 'FRAGMENT_IGNORED' || stage === 'ECHO_IGNORED') {
+          stage === 'DUPLICATE_IGNORED' || stage === 'FRAGMENT_IGNORED' ||
+          stage === 'ECHO_IGNORED' || stage === 'BACKCHANNEL_IGNORED') {
         throw new voice.StopResponse();
       }
       if (stage === 'VOICEMAIL' || VOICEMAIL_PATTERNS.some(pattern => pattern.test(text))) {
         await dialogue.propose('NO_ANSWER', {}, { recognitionSource: 'FAST_PATH' });
-      } else if (['ASK_INTENT', 'CLARIFY_IDENTITY', 'ANSWER_QUESTION', 'CLARIFY_INTENT'].includes(stage)) {
+      } else if ([
+        'ASK_INTENT', 'CLARIFY_IDENTITY', 'ANSWER_QUESTION', 'CLARIFY_INTENT',
+        'ACKNOWLEDGE_HOLD', 'LANGUAGE_SWITCHED', 'REPEAT_PROMPT',
+      ].includes(stage)) {
         await dialogue.ask(speak);
       } else if (stage === 'UNCERTAIN') {
         await dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM' });

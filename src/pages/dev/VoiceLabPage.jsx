@@ -229,6 +229,7 @@ export function VoiceLabPage() {
   const [authorizePaidStageC, setAuthorizePaidStageC] = useState(false);
   const [telephonyPreflight, setTelephonyPreflight] = useState(null);
   const [runningCloudPreflight, setRunningCloudPreflight] = useState(false);
+  const [showTelephonyPreflight, setShowTelephonyPreflight] = useState(false);
 
   const [connectionState, setConnectionState] = useState('DISCONNECTED');
   const [activeSession, setActiveSession] = useState(null);
@@ -1558,38 +1559,56 @@ export function VoiceLabPage() {
                   ))
                 )}
               </div>
+
+              {/* Compact Phase 4D.2A Conversation Memory & Cache Telemetry */}
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-600"
+                data-testid="session-memory-telemetry"
+              >
+                <span>
+                  Memory: <strong>{workerState?.sessionMemory?.answeredQuestionKinds?.length ?? 0}</strong> Q&amp;A · Holds: <strong>{workerState?.sessionMemory?.holdCount ?? 0}</strong> · Silence: <strong>{workerState?.sessionMemory?.silenceChecksIssued ?? 0}</strong>
+                </span>
+                <span data-testid="phrase-cache-telemetry">
+                  Cache Hits/Miss: <strong>{telemetry?.phraseCache?.hits ?? 0}/{telemetry?.phraseCache?.misses ?? 0}</strong> · PII Blocked: <strong>{telemetry?.phraseCache?.blockedDynamic ?? 0}</strong>
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* READ-ONLY TELEPHONY & LIVEKIT CLOUD + VOBIZ PREFLIGHT READINESS PANEL (Phase 4B.2) */}
+        {/* COLLAPSIBLE READ-ONLY TELEPHONY & LIVEKIT CLOUD + VOBIZ PREFLIGHT READINESS PANEL */}
         <div
-          className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-3.5"
+          className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden"
           data-testid="telephony-readiness-panel"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  Cloud Telephony &amp; Vobiz Preflight Readiness (Read-Only · Zero Calls)
-                </span>
-                <span
-                  data-testid="telephony-preflight-status"
-                  className={`px-2 py-0.5 text-[11px] font-mono font-bold rounded border ${
-                    activePreflight?.overallStatus === 'READY_FOR_AUTHORIZED_PILOT'
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : activePreflight?.overallStatus === 'BLOCKED'
-                        ? 'bg-rose-100 text-rose-800 border-rose-300'
-                        : 'bg-amber-100 text-amber-800 border-amber-300'
-                  }`}
-                >
-                  {activePreflight?.overallStatus || 'UNCHECKED'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Inspects isolated <code>%LOCALAPPDATA%\Northstar\voice-pilot.env</code> without affecting local Browser Voice Lab (<code>ws://127.0.0.1:7880</code>) or placing PSTN calls.
-              </p>
-            </div>
+          <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowTelephonyPreflight((v) => !v)}
+              data-testid="telephony-preflight-toggle"
+              className="flex items-center gap-2 text-left hover:opacity-80 transition"
+            >
+              {showTelephonyPreflight ? (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-500" />
+              )}
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                Cloud Telephony &amp; Vobiz Preflight (Read-Only · Zero Calls)
+              </span>
+              <span
+                data-testid="telephony-preflight-status"
+                className={`px-2 py-0.5 text-[11px] font-mono font-bold rounded border ${
+                  activePreflight?.overallStatus === 'READY_FOR_AUTHORIZED_PILOT'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : activePreflight?.overallStatus === 'BLOCKED'
+                      ? 'bg-rose-100 text-rose-800 border-rose-300'
+                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                }`}
+              >
+                {activePreflight?.overallStatus || 'UNCHECKED'}
+              </span>
+            </button>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1613,7 +1632,11 @@ export function VoiceLabPage() {
             </div>
           </div>
 
-          {activePreflight && (
+          <div className={showTelephonyPreflight ? 'px-5 pb-5 pt-3 border-t border-slate-100 space-y-3.5' : 'hidden'}>
+            <p className="text-[11px] text-slate-500">
+              Inspects isolated <code>%LOCALAPPDATA%\Northstar\voice-pilot.env</code> without affecting local Browser Voice Lab (<code>ws://127.0.0.1:7880</code>) or placing PSTN calls.
+            </p>
+            {activePreflight && (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-[11px] font-mono">
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -1712,6 +1735,7 @@ export function VoiceLabPage() {
               )}
             </>
           )}
+          </div>
         </div>
 
         {/* COLLAPSIBLE ADVANCED DIAGNOSTICS SECTION (Preserves All Detailed Telemetry, Credentials, Matrices & Utterance Injector) */}
