@@ -192,14 +192,14 @@ public class CallingIntentPolicy {
     private static final Set<String> IDENTITY_FRAMING_TOKENS = Set.of(
             "hello", "hi", "namaste", "haan", "han", "haanji", "hanji", "ji", "jee", "yes", "sorry", "maaf", "kijiye",
             "madam", "maam", "mam", "sir", "sirji", "bhaiya", "bhai", "didi", "sister", "brother", "please", "kripya", "uh", "um", "hmm",
-            "my", "name", "is", "i", "am", "this", "here", "from", "side", "speaking", "calling", "talking", "telling", "reading", "mention", "given", "and", "the",
-            "full", "complete", "poora", "pura", "registered", "linked", "printed", "called",
-            "order", "oder", "aarder", "booking", "code", "reference", "ref", "number", "num", "no", "id", "pin", "pincode",
-            "mera", "meri", "naam", "hai", "main", "mai", "hoon", "hun", "hu", "hum", "apna", "apni", "bol", "raha", "rahi", "rahe", "aur", "ka", "ki", "ke", "se", "toh", "bhi", "yeh", "ye",
-            "नमस्ते", "हाँ", "हाँजी", "जी", "माफ", "माफ़", "सॉरी", "कीजिए", "करें", "लीजिए", "लिखिए", "नोट", "बता", "बताइए", "बताता", "बताती", "नं", "संदर्भ",
-            "पूरा", "पूरी", "दर्ज", "रजिस्टर्ड", "प्रिंट", "दिखता", "दिखती", "रखा", "गया",
-            "मेरा", "मेरी", "नाम", "है", "मैं", "हूँ", "हूं", "हम", "बोल", "रहा", "रही", "रहे", "और", "का", "की", "के", "से", "तो", "ही", "भी", "यहाँ", "तरफ",
-            "ऑर्डर", "आर्डर", "बुकिंग", "कोड", "नंबर", "संख्या", "क्रमांक", "यह", "ये", "रेफरेंस", "रेफ़रेंस", "आईडी", "मैडम", "सर", "भैया", "भाई", "दीदी", "कृपया", "हम्म", "पिन", "पिनकोड");
+            "my", "name", "is", "i", "am", "this", "here", "from", "side", "speaking", "calling", "talking", "telling", "reading", "reads", "says", "listed", "mention", "given", "you", "reached", "directly", "holding", "front", "tracking", "back", "line", "now", "person", "phone", "and", "the", "on", "in", "at", "of", "with", "for", "regarding", "about",
+            "full", "complete", "poora", "pura", "registered", "linked", "printed", "called", "sms", "message",
+            "order", "oder", "aarder", "booking", "confirmation", "parcel", "slip", "receipt", "invoice", "code", "reference", "ref", "number", "num", "no", "id", "pin", "pincode",
+            "mera", "meri", "naam", "hai", "main", "mai", "hoon", "hun", "hu", "hum", "apna", "apni", "bol", "raha", "rahi", "rahe", "baat", "aur", "ka", "ki", "ke", "se", "toh", "bhi", "yeh", "ye", "par", "pe", "mein", "likha", "darj", "parchi", "aaya", "hua", "tha", "dikh", "laga", "jagah", "sahi", "bilkul",
+            "नमस्ते", "हाँ", "हाँजी", "जी", "माफ", "माफ़", "सॉरी", "कीजिए", "करें", "लीजिए", "लिखिए", "लिखा", "दिख", "नोट", "बता", "बताइए", "बताता", "बताती", "नं", "संदर्भ", "संदेश", "पर्ची", "रसीद",
+            "पूरा", "पूरी", "दर्ज", "रजिस्टर्ड", "प्रिंट", "दिखता", "दिखती", "रखा", "गया", "आया", "हुआ",
+            "मेरा", "मेरी", "नाम", "है", "मैं", "हूँ", "हूं", "हम", "बोल", "रहा", "रही", "रहे", "बात", "हो", "किया", "कॉल", "व्यक्ति", "और", "का", "की", "के", "में", "पर", "से", "तो", "ही", "भी", "यहाँ", "तरफ",
+            "ऑर्डर", "आर्डर", "बुकिंग", "कोड", "नंबर", "संख्या", "क्रमांक", "यह", "ये", "रेफरेंस", "रेफ़रेंस", "आईडी", "मैडम", "सर", "भैया", "भइया", "भाई", "दीदी", "कृपया", "हम्म", "पिन", "पिनकोड");
 
     private static final Map<String, String> ASR_TOKEN_MAP = Map.ofEntries(
             Map.entry("conferm", "confirm"), Map.entry("konfirm", "confirm"), Map.entry("kanfarm", "confirm"),
@@ -244,8 +244,8 @@ public class CallingIntentPolicy {
             "(?iu)^(?:(?:no\\s+wait|wait|my\\s+mistake|meri\\s+galti|arre\\s+sorry|sorry|maaf\\s+kijiye|माफ़\\s+कीजिए|ignore\\s+that|galti\\s+se\\s+bola|sorry\\s+गलती\\s+से\\s+बोला|गलती\\s+से\\s+बोला|do\\s+not\\s+cancel|don'?t\\s+cancel|cancel\\s+nahi(?:\\s+sorry)?|कैंसिल\\s+नहीं(?:\\s+माफ़\\s+कीजिए)?|(?:don'?t|do\\s+not)\\s+put\\s+(?:this|it|my\\s+order)\\s+on\\s+hold|no\\s+issues(?:\\s+at\\s+all)?|no\\s+problem|great|perfect|alright|certainly|okay\\s+no\\s+problem|ok\\s+no\\s+problem|chaliye\\s+koi\\s+baat\\s+nahi|koi\\s+baat\\s+nahi|haan\\s+sab\\s+theek\\s+hai|sab\\s+theek\\s+hai(?:\\s+ji)?|sure\\s+thing|yes\\s+definitely|yes\\s+sure|haan\\s+didi|जी\\s+दीदी|घर\\s+पर\\s+(?:मम्मी\\s+|चौकीदार\\s+के\\s+पास\\s+|पड़ोसी\\s+के\\s+पास\\s+)?(?:नकद\\s+)?पैसे\\s+(?:दे\\s+देंगी|दे\\s+देंगे|रख\\s+दिए\\s+हैं|मिल\\s+जाएगा)|chalo\\s+theek\\s+hai|theek\\s+hai(?:\\s+normal\\s+delivery\\s+chalegi)?|achha\\s+samajh\\s+gaya|normal\\s+cod\\s+chalega|standard\\s+delivery\\s+is\\s+fine|haan\\s+theek\\s+hai|er|let\\s+me\\s+see|yeah|um(?:\\s+let\\s+me\\s+think)?|hmm\\s+dekhiye)[,\\s—;-]+)+");
 
     private static final Pattern TAIL_NEGATION_VETO = Pattern.compile(
-            "(?iu)\\b(no|not|never|nobody|no\\s+one|don'?t|do\\s+not|didn'?t|doesn'?t|cannot|can'?t|nahi|nahin|nhi|mat|mana|galat|wrong|refuse|cancel|radd)\\b"
-                    + "|(?<![\\p{L}\\p{M}])(नहीं|मत|मना|गलत|कैंसिल|रद्द|न(?=\\s+(?:भेज|कर|ला|लें|दें)))(?![\\p{L}\\p{M}])");
+            "(?iu)\\b(no|not|never|nobody|no\\s+one|don'?t|do\\s+not|didn'?t|doesn'?t|cannot|can'?t|nahi|nahin|nhi|mat|mana|galat|wrong|refuse|cancel|radd|rok)\\b"
+                    + "|(?<![\\p{L}\\p{M}])(नहीं|मत|मना|गलत|कैंसिल|रद्द|रोक|न(?=\\s+(?:समझ|मान|भेज|कर|ला|लें|दें|लूँ|स्वीकार|कन्फर्म|अप्रूव|मंजूर|पक्का|फाइनल|डिस्पैच|डिलीवर|दर्ज))|ना(?=\\s+(?:समझ|मान|भेज|कर|लूँ|लें|कन्फर्म|स्वीकार)))(?![\\p{L}\\p{M}])");
 
     private static final Pattern EXPLICIT_ORDER_NOUN = Pattern.compile(
             "(?iu)\\b(order|parcel|samaan|saamaan|package|booking|purchase|item|delivery|shipment|cash\\s+order|cod|cash\\s+on\\s+delivery)\\b|(ऑर्डर|पार्सल|पैकेज|बुकिंग|सामान|आइटम|डिलीवरी|खरीद|कैश[\\s-]*ऑन[\\s-]*डिलीवरी|सीओडी)");
@@ -268,9 +268,9 @@ public class CallingIntentPolicy {
                     + "|mat\\s+cancel\\s+kar(?:na|o|iye)?"
                     + "|maine\\s+cancel\\s+(?:karne\\s+)?nahi\\s+(?:bola|kaha)"
                     + "|(?:order\\s+)?radd\\s+(?:mat|nahi)\\s*(?:kar(?:na|o|iye)?)?)\\b"
-                    + "|(?:\\b(?:cancel|radd)\\b|कैंसिल|रद्द)\\s*(?:करने\\s+की\\s+गलती\\s+)?(?:मत|नहीं|mat|nahi)"
+                    + "|(?:\\b(?:cancel|radd)\\b|कैंसिल|रद्द|निरस्त|बंद\\s+करने\\s+को)\\s*(?:करने\\s+की\\s+गलती\\s+|बिल्कुल\\s+|हरगिज\\s+|कतई\\s+|कभी\\s+|अभी\\s+|भी\\s+)*(?:मत|नहीं|न(?=\\s+(?:कर|किया|हो|जाए))|mat|nahi)"
                     + "|(?:मत|नहीं|mat|nahi)\\s+(?:कर\\s+(?:देना|दें|दो)\\s+)?(?:cancel|radd|कैंसिल|रद्द)"
-                    + "|(कैंसिल\\s+(?:मत|नहीं)|मत\\s+कैंसिल|रद्द\\s+(?:मत|नहीं)|मत\\s+रद्द|मैंने\\s+कैंसिल\\s+नहीं|किसने\\s+कहा\\s+कैंसिल|(?:कैंसिल|रद्द)[^?।]*?(?:नहीं\\s+रुको|रुक\\s+जाओ|रुकिए))");
+                    + "|(कैंसिल\\s+(?:मत|नहीं)|मत\\s+कैंसिल|रद्द\\s+(?:मत|नहीं)|मत\\s+रद्द|मैंने\\s+(?:कैंसिल|रद्द|बंद)\\s+(?:करने\\s+(?:को\\s+)?)?नहीं|किसने\\s+कहा\\s+कैंसिल|(?:कैंसिल|रद्द)[^?।]*?(?:(?:अरे\\s+)?नहीं\\s+(?:रुको|ठहरिए)|रुक\\s+जाओ|रुकिए|ठहरिए))");
     private static final Pattern OPPOSING_PRIOR_CLAIM = Pattern.compile(
             "(?iu)\\b(cancel|refuse|wrong\\s+number|not\\s+the\\s+buyer|did\\s+not\\s+place|didn't\\s+place)\\b"
                     + "|\\b(nahi\\s+chahiye|nahi\\s+hoon|galat\\s+number)\\b"

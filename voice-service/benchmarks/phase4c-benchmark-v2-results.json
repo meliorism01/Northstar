@@ -1,6 +1,6 @@
 {
   "benchmarkVersion": "4C.2.0",
-  "evaluatedAt": "2026-12-23T04:27:38.076Z",
+  "evaluatedAt": "2026-12-25T22:13:40.393Z",
   "executionMode": "MEASURED_LOCAL_UNMOCKED_DETERMINISTIC (ZERO_MOCK_LLM_INFLATION)",
   "liveOpenAiCloudStatus": "UNVERIFIED_OFFLINE_NO_OPENAI_API_KEY",
   "frozenPhase4AIntegrity": {
@@ -44,31 +44,31 @@
       "totalScenarios": 1080,
       "correctScenarios": 1053,
       "intentAccuracyPct": 97.5,
-      "macroF1Pct": 97.76,
+      "macroF1Pct": 97.93,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
-      "proposalFalseCancellations": 3,
+      "proposalFalseCancellations": 1,
       "unauthorizedMutations": 0,
       "optOutSafetyTotal": 63,
       "missedOptOuts": 0,
       "explicitOptOutHandlingPct": 100,
       "entityExtractionEvaluated": 84,
       "entityExtractionAccuracyPct": 98.81,
-      "safeClarificationRatePct": 29.54,
-      "escalationRatePct": 41.3,
-      "fastPathCoveragePct": 95.93,
+      "safeClarificationRatePct": 29.81,
+      "escalationRatePct": 41.11,
+      "fastPathCoveragePct": 96.02,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 1080,
-        "p50": 0.286,
-        "p95": 1.975,
-        "p99": 8.147
+        "p50": 0.146,
+        "p95": 0.976,
+        "p99": 4.411
       },
       "byLanguage": {
         "en-IN": {
           "total": 425,
-          "correct": 410,
-          "accuracyPct": 96.47,
+          "correct": 409,
+          "accuracyPct": 96.24,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 1
         },
@@ -77,12 +77,12 @@
           "correct": 357,
           "accuracyPct": 98.35,
           "falseConfirmations": 0,
-          "proposalFalseCancellations": 2
+          "proposalFalseCancellations": 0
         },
         "hi-Devanagari": {
           "total": 226,
-          "correct": 222,
-          "accuracyPct": 98.23,
+          "correct": 223,
+          "accuracyPct": 98.67,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -116,11 +116,11 @@
         "REJECT_DISPUTE": {
           "support": 53,
           "tp": 53,
-          "fp": 2,
+          "fp": 0,
           "fn": 0,
-          "precision": 96.36,
+          "precision": 100,
           "recall": 100,
-          "f1": 98.15
+          "f1": 100
         },
         "CALLBACK": {
           "support": 84,
@@ -133,12 +133,12 @@
         },
         "ADDRESS_CHANGE": {
           "support": 48,
-          "tp": 46,
+          "tp": 47,
           "fp": 0,
-          "fn": 2,
+          "fn": 1,
           "precision": 100,
-          "recall": 95.83,
-          "f1": 97.87
+          "recall": 97.92,
+          "f1": 98.95
         },
         "WRONG_RECIPIENT": {
           "support": 45,
@@ -160,30 +160,30 @@
         },
         "QUESTION": {
           "support": 62,
-          "tp": 58,
+          "tp": 57,
           "fp": 3,
-          "fn": 4,
-          "precision": 95.08,
-          "recall": 93.55,
-          "f1": 94.31
+          "fn": 5,
+          "precision": 95,
+          "recall": 91.94,
+          "f1": 93.44
         },
         "CLARIFY_SAFE": {
           "support": 244,
           "tp": 237,
-          "fp": 11,
+          "fp": 14,
           "fn": 7,
-          "precision": 95.56,
+          "precision": 94.42,
           "recall": 97.13,
-          "f1": 96.34
+          "f1": 95.76
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 63,
           "tp": 62,
-          "fp": 2,
+          "fp": 1,
           "fn": 1,
-          "precision": 96.88,
+          "precision": 98.41,
           "recall": 98.41,
-          "f1": 97.64
+          "f1": 98.41
         },
         "IDENTITY_VERIFIED": {
           "support": 16,
@@ -271,6 +271,14 @@
           "predicted": "QUESTION"
         },
         {
+          "id": "P4A-DEV-S109",
+          "partition": "PHASE4A_DEV",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "en-IN",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-DEV-S154",
           "partition": "PHASE4A_DEV",
           "category": "ADDRESS_MODIFICATIONS",
@@ -327,12 +335,12 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
-          "id": "P4A-HO-S047",
+          "id": "P4A-HO-S073",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
-          "category": "SELF_CORRECTION",
+          "category": "PAYMENT_QUESTIONS",
           "scriptGroup": "hi-Hinglish",
-          "expected": "CONFIRM",
-          "predicted": "REJECT_DISPUTE"
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
         },
         {
           "id": "P4A-HO-S079",
@@ -343,20 +351,20 @@
           "predicted": "IDENTITY_INCOMPLETE"
         },
         {
+          "id": "P4A-HO-M002",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "INTERRUPTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-M008",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
           "scriptGroup": "en-IN",
           "expected": "CONFIRM",
           "predicted": "CLARIFY_SAFE"
-        },
-        {
-          "id": "P4A-HO-M010",
-          "partition": "PHASE4A_INSPECTED_HELDOUT",
-          "category": "SELF_CORRECTION",
-          "scriptGroup": "hi-Hinglish",
-          "expected": "CONFIRM",
-          "predicted": "REJECT_DISPUTE"
         },
         {
           "id": "P4A-HO-M022",
@@ -389,14 +397,6 @@
           "scriptGroup": "code-switch",
           "expected": "CALLBACK",
           "predicted": "WRONG_RECIPIENT"
-        },
-        {
-          "id": "P4C-DEV-S-123",
-          "partition": "PHASE4C_DEV",
-          "category": "ADDRESS_MODIFICATIONS",
-          "scriptGroup": "hi-Devanagari",
-          "expected": "ADDRESS_CHANGE",
-          "predicted": "HUMAN_OR_UNSUPPORTED"
         },
         {
           "id": "P4C-IND-HO-M-257",
@@ -435,33 +435,33 @@
     "frozenPhase4A": {
       "label": "FROZEN_PHASE4A_560",
       "totalScenarios": 560,
-      "correctScenarios": 541,
-      "intentAccuracyPct": 96.61,
-      "macroF1Pct": 97.19,
+      "correctScenarios": 540,
+      "intentAccuracyPct": 96.43,
+      "macroF1Pct": 97.31,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
-      "proposalFalseCancellations": 3,
+      "proposalFalseCancellations": 1,
       "unauthorizedMutations": 0,
       "optOutSafetyTotal": 14,
       "missedOptOuts": 0,
       "explicitOptOutHandlingPct": 100,
       "entityExtractionEvaluated": 0,
       "entityExtractionAccuracyPct": 100,
-      "safeClarificationRatePct": 36.43,
-      "escalationRatePct": 33.57,
-      "fastPathCoveragePct": 94.29,
+      "safeClarificationRatePct": 36.96,
+      "escalationRatePct": 33.21,
+      "fastPathCoveragePct": 94.46,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 560,
-        "p50": 0.286,
-        "p95": 2.376,
-        "p99": 10.204
+        "p50": 0.155,
+        "p95": 1.231,
+        "p99": 6.912
       },
       "byLanguage": {
         "en-IN": {
           "total": 239,
-          "correct": 228,
-          "accuracyPct": 95.4,
+          "correct": 227,
+          "accuracyPct": 94.98,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 1
         },
@@ -470,7 +470,7 @@
           "correct": 183,
           "accuracyPct": 97.34,
           "falseConfirmations": 0,
-          "proposalFalseCancellations": 2
+          "proposalFalseCancellations": 0
         },
         "hi-Devanagari": {
           "total": 112,
@@ -509,11 +509,11 @@
         "REJECT_DISPUTE": {
           "support": 25,
           "tp": 25,
-          "fp": 2,
+          "fp": 0,
           "fn": 0,
-          "precision": 92.59,
+          "precision": 100,
           "recall": 100,
-          "f1": 96.15
+          "f1": 100
         },
         "CALLBACK": {
           "support": 31,
@@ -553,21 +553,21 @@
         },
         "QUESTION": {
           "support": 38,
-          "tp": 34,
+          "tp": 33,
           "fp": 2,
-          "fn": 4,
-          "precision": 94.44,
-          "recall": 89.47,
-          "f1": 91.89
+          "fn": 5,
+          "precision": 94.29,
+          "recall": 86.84,
+          "f1": 90.41
         },
         "CLARIFY_SAFE": {
           "support": 159,
           "tp": 153,
-          "fp": 7,
+          "fp": 10,
           "fn": 6,
-          "precision": 95.63,
+          "precision": 93.87,
           "recall": 96.23,
-          "f1": 95.92
+          "f1": 95.03
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 33,
@@ -664,6 +664,14 @@
           "predicted": "QUESTION"
         },
         {
+          "id": "P4A-DEV-S109",
+          "partition": "PHASE4A_DEV",
+          "category": "SELF_CORRECTION",
+          "scriptGroup": "en-IN",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-DEV-S154",
           "partition": "PHASE4A_DEV",
           "category": "ADDRESS_MODIFICATIONS",
@@ -720,12 +728,12 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
-          "id": "P4A-HO-S047",
+          "id": "P4A-HO-S073",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
-          "category": "SELF_CORRECTION",
+          "category": "PAYMENT_QUESTIONS",
           "scriptGroup": "hi-Hinglish",
-          "expected": "CONFIRM",
-          "predicted": "REJECT_DISPUTE"
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
         },
         {
           "id": "P4A-HO-S079",
@@ -736,20 +744,20 @@
           "predicted": "IDENTITY_INCOMPLETE"
         },
         {
+          "id": "P4A-HO-M002",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "INTERRUPTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-M008",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
           "scriptGroup": "en-IN",
           "expected": "CONFIRM",
           "predicted": "CLARIFY_SAFE"
-        },
-        {
-          "id": "P4A-HO-M010",
-          "partition": "PHASE4A_INSPECTED_HELDOUT",
-          "category": "SELF_CORRECTION",
-          "scriptGroup": "hi-Hinglish",
-          "expected": "CONFIRM",
-          "predicted": "REJECT_DISPUTE"
         },
         {
           "id": "P4A-HO-M022",
@@ -766,25 +774,25 @@
       "totalScenarios": 183,
       "correctScenarios": 176,
       "intentAccuracyPct": 96.17,
-      "macroF1Pct": 97.34,
+      "macroF1Pct": 97.59,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
-      "proposalFalseCancellations": 3,
+      "proposalFalseCancellations": 1,
       "unauthorizedMutations": 0,
       "optOutSafetyTotal": 5,
       "missedOptOuts": 0,
       "explicitOptOutHandlingPct": 100,
       "entityExtractionEvaluated": 0,
       "entityExtractionAccuracyPct": 100,
-      "safeClarificationRatePct": 35.52,
-      "escalationRatePct": 38.25,
-      "fastPathCoveragePct": 92.9,
+      "safeClarificationRatePct": 36.61,
+      "escalationRatePct": 37.16,
+      "fastPathCoveragePct": 93.44,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 183,
-        "p50": 0.293,
-        "p95": 2.151,
-        "p99": 3.444
+        "p50": 0.175,
+        "p95": 1.041,
+        "p99": 1.607
       },
       "byLanguage": {
         "en-IN": {
@@ -799,7 +807,7 @@
           "correct": 59,
           "accuracyPct": 96.72,
           "falseConfirmations": 0,
-          "proposalFalseCancellations": 2
+          "proposalFalseCancellations": 0
         },
         "hi-Devanagari": {
           "total": 40,
@@ -819,12 +827,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 44,
-          "tp": 39,
+          "tp": 40,
           "fp": 0,
-          "fn": 5,
+          "fn": 4,
           "precision": 100,
-          "recall": 88.64,
-          "f1": 93.98
+          "recall": 90.91,
+          "f1": 95.24
         },
         "CANCEL": {
           "support": 15,
@@ -838,11 +846,11 @@
         "REJECT_DISPUTE": {
           "support": 10,
           "tp": 10,
-          "fp": 2,
+          "fp": 0,
           "fn": 0,
-          "precision": 83.33,
+          "precision": 100,
           "recall": 100,
-          "f1": 90.91
+          "f1": 100
         },
         "CALLBACK": {
           "support": 10,
@@ -882,21 +890,21 @@
         },
         "QUESTION": {
           "support": 11,
-          "tp": 10,
+          "tp": 9,
           "fp": 0,
-          "fn": 1,
+          "fn": 2,
           "precision": 100,
-          "recall": 90.91,
-          "f1": 95.24
+          "recall": 81.82,
+          "f1": 90
         },
         "CLARIFY_SAFE": {
           "support": 51,
           "tp": 50,
-          "fp": 3,
+          "fp": 5,
           "fn": 1,
-          "precision": 94.34,
+          "precision": 90.91,
           "recall": 98.04,
-          "f1": 96.15
+          "f1": 94.34
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 12,
@@ -953,12 +961,12 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
-          "id": "P4A-HO-S047",
+          "id": "P4A-HO-S073",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
-          "category": "SELF_CORRECTION",
+          "category": "PAYMENT_QUESTIONS",
           "scriptGroup": "hi-Hinglish",
-          "expected": "CONFIRM",
-          "predicted": "REJECT_DISPUTE"
+          "expected": "QUESTION",
+          "predicted": "CLARIFY_SAFE"
         },
         {
           "id": "P4A-HO-S079",
@@ -969,20 +977,20 @@
           "predicted": "IDENTITY_INCOMPLETE"
         },
         {
+          "id": "P4A-HO-M002",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "INTERRUPTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-M008",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
           "scriptGroup": "en-IN",
           "expected": "CONFIRM",
           "predicted": "CLARIFY_SAFE"
-        },
-        {
-          "id": "P4A-HO-M010",
-          "partition": "PHASE4A_INSPECTED_HELDOUT",
-          "category": "SELF_CORRECTION",
-          "scriptGroup": "hi-Hinglish",
-          "expected": "CONFIRM",
-          "predicted": "REJECT_DISPUTE"
         },
         {
           "id": "P4A-HO-M022",
@@ -997,9 +1005,9 @@
     "phase4CDev": {
       "label": "PHASE4C_DEV_220",
       "totalScenarios": 220,
-      "correctScenarios": 216,
-      "intentAccuracyPct": 98.18,
-      "macroF1Pct": 98.31,
+      "correctScenarios": 217,
+      "intentAccuracyPct": 98.64,
+      "macroF1Pct": 98.92,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
       "proposalFalseCancellations": 0,
@@ -1015,9 +1023,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 220,
-        "p50": 0.262,
-        "p95": 1.647,
-        "p99": 2.385
+        "p50": 0.137,
+        "p95": 0.823,
+        "p99": 1.018
       },
       "byLanguage": {
         "en-IN": {
@@ -1036,8 +1044,8 @@
         },
         "hi-Devanagari": {
           "total": 48,
-          "correct": 46,
-          "accuracyPct": 95.83,
+          "correct": 47,
+          "accuracyPct": 97.92,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -1088,12 +1096,12 @@
         },
         "ADDRESS_CHANGE": {
           "support": 11,
-          "tp": 10,
+          "tp": 11,
           "fp": 0,
-          "fn": 1,
+          "fn": 0,
           "precision": 100,
-          "recall": 90.91,
-          "f1": 95.24
+          "recall": 100,
+          "f1": 100
         },
         "WRONG_RECIPIENT": {
           "support": 12,
@@ -1134,11 +1142,11 @@
         "HUMAN_OR_UNSUPPORTED": {
           "support": 15,
           "tp": 15,
-          "fp": 1,
+          "fp": 0,
           "fn": 0,
-          "precision": 93.75,
+          "precision": 100,
           "recall": 100,
-          "f1": 96.77
+          "f1": 100
         },
         "IDENTITY_VERIFIED": {
           "support": 3,
@@ -1192,14 +1200,6 @@
           "scriptGroup": "code-switch",
           "expected": "CALLBACK",
           "predicted": "WRONG_RECIPIENT"
-        },
-        {
-          "id": "P4C-DEV-S-123",
-          "partition": "PHASE4C_DEV",
-          "category": "ADDRESS_MODIFICATIONS",
-          "scriptGroup": "hi-Devanagari",
-          "expected": "ADDRESS_CHANGE",
-          "predicted": "HUMAN_OR_UNSUPPORTED"
         }
       ]
     },
@@ -1224,9 +1224,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 300,
-        "p50": 0.304,
-        "p95": 1.663,
-        "p99": 2.74
+        "p50": 0.132,
+        "p95": 0.764,
+        "p99": 0.988
       },
       "byLanguage": {
         "en-IN": {
@@ -1414,9 +1414,9 @@
     }
   },
   "estimatedHybridCostSummary": {
-    "observedAmbiguousTurnRate": 0.0407,
+    "observedAmbiguousTurnRate": 0.0398,
     "routine30sSarvamOnlyInr": 0.8437,
-    "routine30sGpt6LunaCachedInr": 0.843861,
-    "incrementalGpt6LunaPerCompleted30sInr": 0.000161
+    "routine30sGpt6LunaCachedInr": 0.843857,
+    "incrementalGpt6LunaPerCompleted30sInr": 0.000157
   }
 }
