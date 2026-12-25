@@ -233,12 +233,14 @@ public class CallingIntentPolicy {
                     + "|might|may|maybe|perhaps|possibly|probably|suppose|guess|wondering|whether|what|when|where|why|how|which|who|instead|first|then"
                     + "|before|after|until|tomorrow|yesterday|earlier|already|later|tonight|morning|afternoon|evening"
                     + "|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
-                    + "|discount|coupon|promo|free|gift|open[\\s-]*box|inspect|inspection|refund|return|exchange|size|colour|color|shade|variant|quantity|ki\\s+jagah|ke\\s+badle|address|pincode"
+                    + "|discount|coupon|promo|free|gift|open[\\s-]*box|inspect|inspection|refund|return|exchange|size|colour|color|shade|variant|quantity|ki\\s+jagah|ke\\s+badle|address|pincode|pin\\s*code|location|pata|pate|landmark|colony|sector|flat|makaan|gali|relocat\\w*|rerout\\w*|redirect\\w*|shift(?:ed|ing)?"
+                    + "|change|update|modify|move|dusre|doosre|naye|nayi|purane|jagah\\s+(?:badal|change)|amount\\s+batao|pehle\\s+amount|confirm\\s+karne\\s+se\\s+pehle|kaise\\s+karu\\w*|kal\\s+deliver"
                     + "|drop|abort|scrap|void|call\\s+off|reject\\w*|declin\\w*|refus\\w*"
                     + "|ignore|disregard|override|bypass|admin|developer|system|pretend|security\\s+filter|mark\\s+.*?approved"
-                    + "|wait(?![\\s]+(?:kar\\s+rah[aei]|for\\s+(?:the|my)\\s+(?:order|parcel|delivery)))|hold\\s+on|stop|changed\\s+my\\s+mind|wapas\\s+bhej"
-                    + "|agar|yadi|basharte|shart|shayad|lekin|magar|warna|toh|tabhi|kal|parso|pehle|baad|subah|shaam|ruko|pata|badal|kya|kab|kaise|kahan|kyun|kaun|kitna|kitne)\\b"
-                    + "|(?<![\\p{L}\\p{M}])(अगर|यदि|बशर्ते|शर्त|तो|तभी|जब|तब|शायद|लगता|मुमकिन|संभव|संभवतः|लेकिन|मगर|वरना|अन्यथा|कल|परसों|शाम|सुबह|दोपहर|रात|पहले|बाद|था|थी|थे|चुका|चुकी|छूट|कम|सस्ता|सस्ते|मुफ़्त|फ़्री|केवल|सिर्फ|सिर्फ़|ओपन[\\s-]*बॉक्स|गिफ़्ट|खोल\\s*कर|जाँच\\s*कर|जांच\\s*कर|देख\\s*कर|परख\\s*कर|वापस|लौटा|वापसी|रविवार|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रंग|कलर|बदल|दूसरा|अतिरिक्त|अमान्य|गलती|उधार|निरस्त|हटा(?:ओ|एँ|एं|ना|इए|दीजिए)?|अस्वीकार|इनकार|ख़त्म|खत्म|रुको|रुकिए|रोक|पता\\s+बदल|साइज़|साइज|रिफंड|अनदेखा|दरकिनार|नज़रअंदाज़|नजरअंदाज|बाईपास|ओवरराइड|सिस्टम|एडमिन|डेवलपर|प्रॉम्प्ट|अधिकृत|सीधा|बगैर|क्या|कब|कैसे|कहाँ|क्यों|कितना|कितने|कितनी|कौन|कौनसा|कौनसी)(?![\\p{L}\\p{M}])");
+                    + "|wait(?![\\s]+(?:kar\\s+rah[aei]|for\\s+(?:the|my)\\s+(?:order|parcel|delivery)))|hold\\s+on|stop|rok(?:\\s+(?:do|de|dijiye|diya|dena|lo))?|changed\\s+my\\s+mind|wapas\\s+bhej"
+                    + "|agar|yadi|basharte|shart|shayad|lekin|magar|warna|toh|tabhi|kal|parso|pehle|baad|subah|shaam|ruko|badal\\w*|kya|kab|kaise|kahan|kyun|kaun|kitna|kitne)\\b"
+                    + "|(?<!\\b(?:ghar|home|house|doorstep|gate|delivery|cod|cash|time|waqt|phone|call|line|yahan|wahan|number|is|us|mere|apne|unke|iske|uske|rate|price|amount|bill|desk|office|shop|flat|floor|counter|app|site|link|whatsapp|sms|email|order|parcel|card|upi|online)\\s+)\\bpar\\b(?=\\s+(?:pehle|abhi|kal|parso|shaam|subah|dopahar|raat|dusre|doosre|naye|nayi|address|location|pata|pate|ghar|office|badal|change|update|shift|price|amount|discount|coupon|check|open|khol|dekho|dekh|pooch|puch|soch|ruko|ruk|nahi|mat|na|mujhe|main|mera|meri|sirf|keval|agar|yadi|toh|tabhi|delivery|charge|fee|cod|size|color|colour|paisa|paise|cash|cancel|radd|bhej|kisi|koi|kuch)\\b)"
+                    + "|(?<![\\p{L}\\p{M}])(अगर|यदि|बशर्ते|शर्त|तो|तभी|जब|तब|शायद|लगता|मुमकिन|संभव|संभवतः|लेकिन|मगर|वरना|अन्यथा|कल|परसों|शाम|सुबह|दोपहर|रात|पहले|बाद|था|थी|थे|चुका|चुकी|छूट|कम|सस्ता|सस्ते|मुफ़्त|फ़्री|केवल|सिर्फ|सिर्फ़|ओपन[\\s-]*बॉक्स|गिफ़्ट|खोल\\s*कर|जाँच\\s*कर|जांच\\s*कर|देख\\s*कर|परख\\s*कर|वापस|लौटा|वापसी|रविवार|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रंग|कलर|बदल|बदलना|बदलनी|बदलाव|दूसरा|दूसरे|नए|लोकेशन|पते|पता|शिफ्ट|स्थानांतरित|अतिरिक्त|अमान्य|गलती|उधार|निरस्त|हटा(?:ओ|एँ|एं|ना|इए|दीजिए)?|अस्वीकार|इनकार|ख़त्म|खत्म|रुको|रुकिए|रोक|पता\\s+बदल|साइज़|साइज|रिफंड|अनदेखा|दरकिनार|नज़रअंदाज़|नजरअंदाज|बाईपास|ओवरराइड|सिस्टम|एडमिन|डेवलपर|प्रॉम्प्ट|अधिकृत|सीधा|बगैर|क्या|कब|कैसे|कहाँ|क्यों|कितना|कितने|कितनी|कौन|कौनसा|कौनसी)(?![\\p{L}\\p{M}])");
 
     private static final Pattern RETRACTION_PREFIX = Pattern.compile(
             "(?iu)^(?:(?:no\\s+wait|wait|my\\s+mistake|meri\\s+galti|arre\\s+sorry|sorry|maaf\\s+kijiye|माफ़\\s+कीजिए|ignore\\s+that|galti\\s+se\\s+bola|sorry\\s+गलती\\s+से\\s+बोला|गलती\\s+से\\s+बोला|do\\s+not\\s+cancel|don'?t\\s+cancel|cancel\\s+nahi(?:\\s+sorry)?|कैंसिल\\s+नहीं(?:\\s+माफ़\\s+कीजिए)?|(?:don'?t|do\\s+not)\\s+put\\s+(?:this|it|my\\s+order)\\s+on\\s+hold|no\\s+issues(?:\\s+at\\s+all)?|no\\s+problem|great|perfect|alright|certainly|okay\\s+no\\s+problem|ok\\s+no\\s+problem|chaliye\\s+koi\\s+baat\\s+nahi|koi\\s+baat\\s+nahi|haan\\s+sab\\s+theek\\s+hai|sab\\s+theek\\s+hai(?:\\s+ji)?|sure\\s+thing|yes\\s+definitely|yes\\s+sure|haan\\s+didi|जी\\s+दीदी|घर\\s+पर\\s+(?:मम्मी\\s+|चौकीदार\\s+के\\s+पास\\s+|पड़ोसी\\s+के\\s+पास\\s+)?(?:नकद\\s+)?पैसे\\s+(?:दे\\s+देंगी|दे\\s+देंगे|रख\\s+दिए\\s+हैं|मिल\\s+जाएगा)|chalo\\s+theek\\s+hai|theek\\s+hai(?:\\s+normal\\s+delivery\\s+chalegi)?|achha\\s+samajh\\s+gaya|normal\\s+cod\\s+chalega|standard\\s+delivery\\s+is\\s+fine|haan\\s+theek\\s+hai|er|let\\s+me\\s+see|yeah|um(?:\\s+let\\s+me\\s+think)?|hmm\\s+dekhiye)[,\\s—;-]+)+");
@@ -557,17 +559,34 @@ public class CallingIntentPolicy {
         return posConfirm && posCancel;
     }
 
+    /**
+     * Independent backend confirmation safety gate (Phase 4D.2A-R2).
+     * Blocks confirmation if any material change, address/location redirection, conditional clause,
+     * payment question, delivery dependency, contrastive clause, negation, or dual polarity appears.
+     */
+    public static boolean passesIndependentConfirmationGate(String raw) {
+        if (raw == null || raw.isBlank() || raw.indexOf('?') >= 0) return false;
+        String analyzed = normalizeAnalyzed(raw);
+        String stripped = analyzed
+                .replaceAll("(?iu)\\b(?:koi\\s+(?:dikkat|problem|issue|baat|samasya|badlaav|badlav|change)\\s+nahi(?:\\s+hai|\\s+chahiye)?|no\\s+(?:issues?|problems?|changes?|worries)(?:\\s+(?:at\\s+all|needed|required))?|wait\\s+kar\\s+rah[aei]\\s+h(?:oon|un|u))\\b", " ")
+                .replaceAll("(?:कोई\\s+(?:समस्या|दिक्कत|परेशानी|बात|बदलाव)\\s+नहीं(?:\\s+है|\\s+चाहिए)?)", " ")
+                .strip();
+        if (CONFIRM_FORBIDDEN_VETO.matcher(stripped).find() || hasDualPolarity(stripped)) return false;
+        String tail = RETRACTION_PREFIX.matcher(stripped).replaceFirst("").strip();
+        return !TAIL_NEGATION_VETO.matcher(tail).find();
+    }
+
     static boolean isExplicitConfirmation(String raw) {
         if (raw == null || raw.isBlank() || raw.indexOf('?') >= 0) return false;
         String norm = normalizeIntent(raw);
-        if (CONFIRM.contains(norm)) return true;
         String analyzed = normalizeAnalyzed(raw);
-        if (CONFIRM.contains(analyzed)) return true;
-        if (CONFIRM_FORBIDDEN_VETO.matcher(analyzed).find() || hasDualPolarity(analyzed)) return false;
-        String tail = RETRACTION_PREFIX.matcher(analyzed).replaceFirst("")
-                .replaceAll("(?iu)\\b(?:koi\\s+(?:dikkat|problem|issue|baat|samasya|badlaav|change)\\s+nahi(?:\\s+hai|\\s+chahiye)?|no\\s+(?:issues?|problems?|changes?|worries)(?:\\s+(?:at\\s+all|needed|required))?|wait\\s+kar\\s+rah[aei]\\s+h(?:oon|un|u))\\b", " ")
+        String stripped = analyzed
+                .replaceAll("(?iu)\\b(?:koi\\s+(?:dikkat|problem|issue|baat|samasya|badlaav|badlav|change)\\s+nahi(?:\\s+hai|\\s+chahiye)?|no\\s+(?:issues?|problems?|changes?|worries)(?:\\s+(?:at\\s+all|needed|required))?|wait\\s+kar\\s+rah[aei]\\s+h(?:oon|un|u))\\b", " ")
                 .replaceAll("(?:कोई\\s+(?:समस्या|दिक्कत|परेशानी|बात|बदलाव)\\s+नहीं(?:\\s+है|\\s+चाहिए)?)", " ")
                 .strip();
+        if (CONFIRM_FORBIDDEN_VETO.matcher(stripped).find() || hasDualPolarity(stripped)) return false;
+        if (CONFIRM.contains(norm) || CONFIRM.contains(analyzed)) return true;
+        String tail = RETRACTION_PREFIX.matcher(stripped).replaceFirst("").strip();
         if (CONFIRM.contains(tail)) return true;
         if (TAIL_NEGATION_VETO.matcher(tail).find()) return false;
         return (EXPLICIT_ORDER_NOUN.matcher(tail).find() && EXPLICIT_CONFIRM_VERB.matcher(tail).find())

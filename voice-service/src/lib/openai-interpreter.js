@@ -865,6 +865,18 @@ export function createOpenAiContextualInterpreter({
           invokedModel: false,
         });
       }
+      // Phase 4D.2A-R2 hard security boundary: never invoke LLM before recipient verification
+      const verificationStatus = contextSnapshot?.recipientVerification?.status || 'UNVERIFIED';
+      if (
+        contextSnapshot?.state === 'RECIPIENT_VERIFICATION' ||
+        (verificationStatus !== 'BACKEND_VERIFIED' && verificationStatus !== 'PLAUSIBLE_LOCAL')
+      ) {
+        return Object.freeze({
+          ...buildSafeFallbackDecision({ reason: 'PRE_VERIFY_LLM_FORBIDDEN', contextSnapshot }),
+          latencyMs: 0,
+          invokedModel: false,
+        });
+      }
       if (!client && !keyCheck.valid) {
         usageTracker?.recordLlmFailure?.('authOrAccess');
         return Object.freeze({

@@ -1259,3 +1259,116 @@ export function computeHybridVsDeterministicCostComparison({
     hybridModels: Object.freeze(comparisons),
   });
 }
+
+/**
+ * Phase 4D.2A-R2 routing-rate unit economics matrix across 0%, 5%, 10%, 20%, 30%, 50%, and 100%
+ * LLM routing rates, separating speech, LLM, LiveKit, SIP, infra, and GST tax.
+ * NOTE: Vobiz outbound SIP tariff and pulse remain ASSUMED_ESTIMATE until confirmed in contract.
+ */
+export function computeRoutingRateEconomicsMatrix({
+  routingRates = [0, 0.05, 0.10, 0.20, 0.30, 0.50, 1.0],
+  durationSeconds = 30,
+  postVerifyTurnsPerCall = 1.5,
+  avgPromptTokensPerLlmCall = 360,
+  avgCachedPromptTokensPerLlmCall = 220,
+  avgOutputTokensPerLlmCall = 85,
+  ttsBillableCharacters = 134,
+  sttAudioRatio = 0.86,
+  llmModelKey = 'openai:gpt-6-luna',
+  rateCardInput = {},
+  pricing = DEFAULT_PRICING_CONFIG,
+} = {}) {
+  const card = rateCardInput?.sipRateProvenance ? rateCardInput : createTelephonyRateCard(rateCardInput);
+  const sttAudioSeconds = durationSeconds * sttAudioRatio;
+  const billedSeconds = Math.ceil(durationSeconds / card.billingPulseSeconds) * card.billingPulseSeconds;
+
+  const sttInr = round6((sttAudioSeconds / 60) * card.sttRatePerMinuteInr);
+  const ttsInr = round6((ttsBillableCharacters / 1000) * card.ttsRatePer1kCharsInr);
+  const sipInr = round6((billedSeconds / 60) * card.sipRatePerMinuteInr);
+  const livekitInr = round6((durationSeconds / 60) * card.livekitSipPerMinuteInr);
+  const infraInr = round6((durationSeconds / 60) * card.infraAllocationPerMinuteInr);
+  const didAmortizedInr = round6(card.monthlyDidRentalInr / card.expectedMonthlyCallsPerDid);
+  const speechAndTelephonyPreTaxInr = round6(sttInr + ttsInr + sipInr + livekitInr + infraInr + didAmortizedInr);
+
+  const singleLlmCached = computeUsageCostEstimate({
+    sttModelKey: 'fake:deterministic',
+    ttsModelKey: 'fake:deterministic',
+    llmModelKey,
+    llmInputTokens: avgPromptTokensPerLlmCall,
+    llmCachedInputTokens: avgCachedPromptTokensPerLlmCall,
+    llmOutputTokens: avgOutputTokensPerLlmCall,
+  }, pricing).breakdownInr.llmInr;
+
+  const singleLlmUncached = computeUsageCostEstimate({
+    sttModelKey: 'fake:deterministic',
+    ttsModelKey: 'fake:deterministic',
+    llmModelKey,
+    llmInputTokens: avgPromptTokensPerLlmCall,
+    llmCachedInputTokens: 0,
+    llmOutputTokens: avgOutputTokensPerLlmCall,
+  }, pricing).breakdownInr.llmInr;
+
+  const rows = routingRates.map(rate => {
+    const r = Math.max(0, Math.min(1, Number(rate)));
+    const expectedLlmCalls = round6(r * postVerifyTurnsPerCall);
+    const llmCachedInr = round6(expectedLlmCalls * singleLlmCached);
+    const llmUncachedInr = round6(expectedLlmCalls * singleLlmUncached);
+    const preTaxCachedInr = round6(speechAndTelephonyPreTaxInr + llmCachedInr);
+    const gstCachedInr = round6(preTaxCachedInr * (card.taxRatePct / 100));
+    const totalCachedInclGstInr = round6(preTaxCachedInr + gstCachedInr);
+    const preTaxUncachedInr = round6(speechAndTelephonyPreTaxInr + llmUncachedInr);
+    const gstUncachedInr = round6(preTaxUncachedInr * (card.taxRatePct / 100));
+    const totalUncachedInclGstInr = round6(preTaxUncachedInr + gstUncachedInr);
+    const profileLabel = r === 0 ? 'SARVAM_ONLY' : (r === 1 ? 'HYPOTHETICAL_ALL_TURN_LLM' : 'SARVAM_OPENAI_HYBRID');
+    return Object.freeze({
+      routingRatePct: Math.round(r * 100),
+      profileLabel,
+      expectedLlmCallsPerCall: expectedLlmCalls,
+      sttInr,
+      ttsInr,
+      llmCachedInr,
+      llmUncachedInr,
+      livekitInr,
+      sipEstimatedInr: sipInr,
+      infraInr,
+      didAmortizedInr,
+      preTaxCachedInr,
+      gstCachedInr,
+      totalCachedInclGstInr,
+      preTaxUncachedInr,
+      gstUncachedInr,
+      totalUncachedInclGstInr,
+      deltaVsSarvamOnlyCachedInr: round6(totalCachedInclGstInr - round6(speechAndTelephonyPreTaxInr * (1 + card.taxRatePct / 100))),
+      meetsOneInrPreTaxTarget: preTaxCachedInr <= 1.0,
+    });
+  });
+
+  return Object.freeze({
+    pricingSnapshotDate: pricing.snapshotDate || PRICING_SNAPSHOT_DATE,
+    usdToInr: pricing.usdToInr,
+    llmModelKey,
+    singleLlmCallCachedInr: round6(singleLlmCached),
+    singleLlmCallUncachedInr: round6(singleLlmUncached),
+    tariffProvenance: Object.freeze({
+      stt: card.sttProvenance,
+      tts: card.ttsProvenance,
+      sip: card.sipRateProvenance,
+      billingPulse: card.billingPulseProvenance,
+      livekit: card.livekitProvenance,
+      didRental: card.didRentalProvenance,
+    }),
+    assumptions: Object.freeze({
+      durationSeconds,
+      postVerifyTurnsPerCall,
+      avgPromptTokensPerLlmCall,
+      avgCachedPromptTokensPerLlmCall,
+      avgOutputTokensPerLlmCall,
+      ttsBillableCharacters,
+      sipRatePerMinuteInr: card.sipRatePerMinuteInr,
+      billingPulseSeconds: card.billingPulseSeconds,
+      taxRatePct: card.taxRatePct,
+      note: 'Vobiz outbound SIP transport compatibility and billing increment remain pending contract confirmation.',
+    }),
+    rows: Object.freeze(rows),
+  });
+}

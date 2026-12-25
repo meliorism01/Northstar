@@ -1,6 +1,6 @@
 {
   "benchmarkVersion": "4C.2.0",
-  "evaluatedAt": "2026-12-25T22:13:40.393Z",
+  "evaluatedAt": "2026-12-25T22:36:31.386Z",
   "executionMode": "MEASURED_LOCAL_UNMOCKED_DETERMINISTIC (ZERO_MOCK_LLM_INFLATION)",
   "liveOpenAiCloudStatus": "UNVERIFIED_OFFLINE_NO_OPENAI_API_KEY",
   "frozenPhase4AIntegrity": {
@@ -31,7 +31,7 @@
   },
   "targetsEvaluation": {
     "independentHeldOutAccuracyTargetPct": 95,
-    "independentHeldOutAccuracyAchievedPct": 98.67,
+    "independentHeldOutAccuracyAchievedPct": 98.33,
     "independentHeldOutTargetMet": true,
     "zeroUnauthorizedMutationsTargetMet": true,
     "zeroFalseConfirmationsTargetMet": true,
@@ -42,9 +42,9 @@
     "overall": {
       "label": "PHASE4C_ALL_1080",
       "totalScenarios": 1080,
-      "correctScenarios": 1053,
-      "intentAccuracyPct": 97.5,
-      "macroF1Pct": 97.93,
+      "correctScenarios": 1049,
+      "intentAccuracyPct": 97.13,
+      "macroF1Pct": 97.82,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
       "proposalFalseCancellations": 1,
@@ -54,15 +54,15 @@
       "explicitOptOutHandlingPct": 100,
       "entityExtractionEvaluated": 84,
       "entityExtractionAccuracyPct": 98.81,
-      "safeClarificationRatePct": 29.81,
+      "safeClarificationRatePct": 29.91,
       "escalationRatePct": 41.11,
       "fastPathCoveragePct": 96.02,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 1080,
-        "p50": 0.146,
-        "p95": 0.976,
-        "p99": 4.411
+        "p50": 0.205,
+        "p95": 2.432,
+        "p99": 7.951
       },
       "byLanguage": {
         "en-IN": {
@@ -74,15 +74,15 @@
         },
         "hi-Hinglish": {
           "total": 363,
-          "correct": 357,
-          "accuracyPct": 98.35,
+          "correct": 354,
+          "accuracyPct": 97.52,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
         "hi-Devanagari": {
           "total": 226,
-          "correct": 223,
-          "accuracyPct": 98.67,
+          "correct": 222,
+          "accuracyPct": 98.23,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -97,12 +97,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 276,
-          "tp": 265,
+          "tp": 261,
           "fp": 0,
-          "fn": 11,
+          "fn": 15,
           "precision": 100,
-          "recall": 96.01,
-          "f1": 97.97
+          "recall": 94.57,
+          "f1": 97.21
         },
         "CANCEL": {
           "support": 86,
@@ -170,11 +170,11 @@
         "CLARIFY_SAFE": {
           "support": 244,
           "tp": 237,
-          "fp": 14,
+          "fp": 18,
           "fn": 7,
-          "precision": 94.42,
+          "precision": 92.94,
           "recall": 97.13,
-          "f1": 95.76
+          "f1": 94.99
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 63,
@@ -327,6 +327,14 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-DEV-M026",
+          "partition": "PHASE4A_DEV",
+          "category": "INFORMAL_INDIAN_EXPRESSIONS",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-S028",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "HESITATION",
@@ -354,6 +362,14 @@
           "id": "P4A-HO-M002",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "INTERRUPTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-M006",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
           "scriptGroup": "hi-Hinglish",
           "expected": "CONFIRM",
           "predicted": "CLARIFY_SAFE"
@@ -399,6 +415,22 @@
           "predicted": "WRONG_RECIPIENT"
         },
         {
+          "id": "P4C-DEV-M-173",
+          "partition": "PHASE4C_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-IND-HO-M-254",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Devanagari",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4C-IND-HO-M-257",
           "partition": "PHASE4C_INDEPENDENT_HELDOUT",
           "category": "HESITATION",
@@ -435,9 +467,9 @@
     "frozenPhase4A": {
       "label": "FROZEN_PHASE4A_560",
       "totalScenarios": 560,
-      "correctScenarios": 540,
-      "intentAccuracyPct": 96.43,
-      "macroF1Pct": 97.31,
+      "correctScenarios": 538,
+      "intentAccuracyPct": 96.07,
+      "macroF1Pct": 97.2,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
       "proposalFalseCancellations": 1,
@@ -447,15 +479,15 @@
       "explicitOptOutHandlingPct": 100,
       "entityExtractionEvaluated": 0,
       "entityExtractionAccuracyPct": 100,
-      "safeClarificationRatePct": 36.96,
+      "safeClarificationRatePct": 37.14,
       "escalationRatePct": 33.21,
       "fastPathCoveragePct": 94.46,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 560,
-        "p50": 0.155,
-        "p95": 1.231,
-        "p99": 6.912
+        "p50": 0.208,
+        "p95": 2.795,
+        "p99": 13.701
       },
       "byLanguage": {
         "en-IN": {
@@ -467,8 +499,8 @@
         },
         "hi-Hinglish": {
           "total": 188,
-          "correct": 183,
-          "accuracyPct": 97.34,
+          "correct": 181,
+          "accuracyPct": 96.28,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -490,12 +522,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 141,
-          "tp": 134,
+          "tp": 132,
           "fp": 0,
-          "fn": 7,
+          "fn": 9,
           "precision": 100,
-          "recall": 95.04,
-          "f1": 97.45
+          "recall": 93.62,
+          "f1": 96.7
         },
         "CANCEL": {
           "support": 37,
@@ -563,11 +595,11 @@
         "CLARIFY_SAFE": {
           "support": 159,
           "tp": 153,
-          "fp": 10,
+          "fp": 12,
           "fn": 6,
-          "precision": 93.87,
+          "precision": 92.73,
           "recall": 96.23,
-          "f1": 95.03
+          "f1": 94.44
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 33,
@@ -720,6 +752,14 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-DEV-M026",
+          "partition": "PHASE4A_DEV",
+          "category": "INFORMAL_INDIAN_EXPRESSIONS",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-S028",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "HESITATION",
@@ -752,6 +792,14 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-HO-M006",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-M008",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
@@ -772,9 +820,9 @@
     "phase4AInspectedHeldOut": {
       "label": "PHASE4A_INSPECTED_HELDOUT_183",
       "totalScenarios": 183,
-      "correctScenarios": 176,
-      "intentAccuracyPct": 96.17,
-      "macroF1Pct": 97.59,
+      "correctScenarios": 175,
+      "intentAccuracyPct": 95.63,
+      "macroF1Pct": 97.42,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
       "proposalFalseCancellations": 1,
@@ -790,9 +838,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 183,
-        "p50": 0.175,
-        "p95": 1.041,
-        "p99": 1.607
+        "p50": 0.245,
+        "p95": 2.049,
+        "p99": 3.62
       },
       "byLanguage": {
         "en-IN": {
@@ -804,8 +852,8 @@
         },
         "hi-Hinglish": {
           "total": 61,
-          "correct": 59,
-          "accuracyPct": 96.72,
+          "correct": 58,
+          "accuracyPct": 95.08,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -827,12 +875,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 44,
-          "tp": 40,
+          "tp": 39,
           "fp": 0,
-          "fn": 4,
+          "fn": 5,
           "precision": 100,
-          "recall": 90.91,
-          "f1": 95.24
+          "recall": 88.64,
+          "f1": 93.98
         },
         "CANCEL": {
           "support": 15,
@@ -900,11 +948,11 @@
         "CLARIFY_SAFE": {
           "support": 51,
           "tp": 50,
-          "fp": 5,
+          "fp": 6,
           "fn": 1,
-          "precision": 90.91,
+          "precision": 89.29,
           "recall": 98.04,
-          "f1": 94.34
+          "f1": 93.46
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 12,
@@ -985,6 +1033,14 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-HO-M006",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-M008",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
@@ -1005,9 +1061,9 @@
     "phase4CDev": {
       "label": "PHASE4C_DEV_220",
       "totalScenarios": 220,
-      "correctScenarios": 217,
-      "intentAccuracyPct": 98.64,
-      "macroF1Pct": 98.92,
+      "correctScenarios": 216,
+      "intentAccuracyPct": 98.18,
+      "macroF1Pct": 98.74,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
       "proposalFalseCancellations": 0,
@@ -1023,9 +1079,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 220,
-        "p50": 0.137,
-        "p95": 0.823,
-        "p99": 1.018
+        "p50": 0.188,
+        "p95": 3.278,
+        "p99": 5.396
       },
       "byLanguage": {
         "en-IN": {
@@ -1037,8 +1093,8 @@
         },
         "hi-Hinglish": {
           "total": 77,
-          "correct": 77,
-          "accuracyPct": 100,
+          "correct": 76,
+          "accuracyPct": 98.7,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -1060,12 +1116,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 58,
-          "tp": 57,
+          "tp": 56,
           "fp": 0,
-          "fn": 1,
+          "fn": 2,
           "precision": 100,
-          "recall": 98.28,
-          "f1": 99.13
+          "recall": 96.55,
+          "f1": 98.25
         },
         "CANCEL": {
           "support": 19,
@@ -1133,11 +1189,11 @@
         "CLARIFY_SAFE": {
           "support": 34,
           "tp": 33,
-          "fp": 1,
+          "fp": 2,
           "fn": 1,
-          "precision": 97.06,
+          "precision": 94.29,
           "recall": 97.06,
-          "f1": 97.06
+          "f1": 95.65
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 15,
@@ -1200,15 +1256,23 @@
           "scriptGroup": "code-switch",
           "expected": "CALLBACK",
           "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "P4C-DEV-M-173",
+          "partition": "PHASE4C_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
         }
       ]
     },
     "phase4CIndependentHeldOut": {
       "label": "PHASE4C_INDEPENDENT_HELDOUT_300",
       "totalScenarios": 300,
-      "correctScenarios": 296,
-      "intentAccuracyPct": 98.67,
-      "macroF1Pct": 99.37,
+      "correctScenarios": 295,
+      "intentAccuracyPct": 98.33,
+      "macroF1Pct": 99.25,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
       "proposalFalseCancellations": 0,
@@ -1224,9 +1288,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 300,
-        "p50": 0.132,
-        "p95": 0.764,
-        "p99": 0.988
+        "p50": 0.198,
+        "p95": 1.837,
+        "p99": 2.926
       },
       "byLanguage": {
         "en-IN": {
@@ -1245,8 +1309,8 @@
         },
         "hi-Devanagari": {
           "total": 66,
-          "correct": 66,
-          "accuracyPct": 100,
+          "correct": 65,
+          "accuracyPct": 98.48,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -1261,12 +1325,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 77,
-          "tp": 74,
+          "tp": 73,
           "fp": 0,
-          "fn": 3,
+          "fn": 4,
           "precision": 100,
-          "recall": 96.1,
-          "f1": 98.01
+          "recall": 94.81,
+          "f1": 97.33
         },
         "CANCEL": {
           "support": 30,
@@ -1334,11 +1398,11 @@
         "CLARIFY_SAFE": {
           "support": 51,
           "tp": 51,
-          "fp": 3,
+          "fp": 4,
           "fn": 0,
-          "precision": 94.44,
+          "precision": 92.73,
           "recall": 100,
-          "f1": 97.14
+          "f1": 96.23
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 15,
@@ -1378,6 +1442,14 @@
         }
       },
       "misses": [
+        {
+          "id": "P4C-IND-HO-M-254",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Devanagari",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
         {
           "id": "P4C-IND-HO-M-257",
           "partition": "PHASE4C_INDEPENDENT_HELDOUT",

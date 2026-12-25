@@ -19,6 +19,11 @@ import {
   recognizeFastPathIntent,
   VOICEMAIL_PATTERNS,
 } from '../../src/lib/intent-recognizer.js';
+import {
+  evaluateConfirmationSafetyGate,
+  evaluateRoutingDecision,
+  RoutingDecision,
+} from '../../src/lib/hybrid-routing-policy.js';
 import { createSessionTelemetry } from '../../src/lib/telemetry.js';
 import { formatTextForSpeechSynthesis } from '../../src/lib/tts-normalizer.js';
 
@@ -429,7 +434,7 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     maxQuestions = 3,
     maxTotalTurns = 16,
     retainCustomerLanguage = false,
-    llmEnabled = true,
+    llmEnabled = false,
     structuredInterpreter = null,
     echoGuardWindowMs = 800,
   } = options;
@@ -562,6 +567,21 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
     }
     if (meta.expectedEpoch !== undefined && meta.expectedEpoch !== turnEpoch) {
       return 'REJECTED';
+    }
+    // Phase 4D.2A-R2 defense-in-depth independent confirmation safety gate before backend submission
+    if (outcome === 'CONFIRMED') {
+      const lastCustomerTurn = [...turns].reverse().find(t => t.role === 'CUSTOMER');
+      if (lastCustomerTurn?.text) {
+        const confirmGate = evaluateConfirmationSafetyGate(lastCustomerTurn.text, snapshotContext(sessionCtx));
+        if (!confirmGate.allowed) {
+          sessionCtx.sessionMemory.rejectedProposals.push({
+            outcome,
+            reasons: confirmGate.blockingReasons,
+            atMs: nowMs(),
+          });
+          return 'REJECTED';
+        }
+      }
     }
 
     const sourceState = sessionCtx.state;
@@ -821,13 +841,131 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         sessionCtx.priorOpposingClaim = true;
       }
 
+      // Phase 4D.2A-R2: Independent safety & ambiguity routing policy runs BEFORE accepting deterministic predictions.
+      const routing = evaluateRoutingDecision({
+        rawUtterance: text,
+        deterministicResult: preliminary,
+        contextSnapshot: snapshotContext(sessionCtx),
+        meta: {
+          confidence: validConf,
+          isFinal: meta?.isFinal !== false,
+          recentAgentText: recentAgentPlayback.text || sessionCtx.previousAgentQuestion?.text || '',
+        },
+        llmEnabled,
+      });
+
       sessionCtx.latestCustomerIntent = {
-        label: preliminary.label,
-        source: preliminary.source,
+        label: routing.overrideLabel || preliminary.label,
+        source: routing.overrideLabel ? 'INDEPENDENT_SAFETY_POLICY' : preliminary.source,
         confidence: validConf ?? null,
         turnEpoch,
+        routingDecision: routing.decision,
+        routingReasons: routing.reasons,
       };
-      telemetry.markIntentClassified(turnEpoch, { source: preliminary.source, label: preliminary.label }, nowMs());
+      telemetry.markIntentClassified(turnEpoch, {
+        source: sessionCtx.latestCustomerIntent.source,
+        label: sessionCtx.latestCustomerIntent.label,
+      }, nowMs());
+
+      // Contact suppression is highest priority regardless of verification state or LLM availability.
+      if (routing.decision === RoutingDecision.CONTACT_SUPPRESSION) {
+        sessionCtx.counters.fastPathDecisions++;
+        pendingFastPath = {
+          outcome: routing.overrideOutcome || 'HUMAN_ESCALATION',
+          args: routing.overrideArgs || { customerOptOut: true },
+          recognitionSource: 'FAST_PATH',
+          expectedEpoch: turnEpoch,
+        };
+        return 'CLASSIFY';
+      }
+
+      // Prompt injection / severe conflict routes directly to safe human review (never confirms/cancels).
+      if (routing.decision === RoutingDecision.HUMAN_REVIEW_REQUIRED) {
+        sessionCtx.counters.fastPathDecisions++;
+        pendingFastPath = {
+          outcome: 'UNCERTAIN',
+          args: {},
+          recognitionSource: 'SYSTEM',
+          expectedEpoch: turnEpoch,
+        };
+        return 'CLASSIFY';
+      }
+
+      // Pre-verification LLM prohibition is enforced strictly via `routing.decision`.
+      if (routing.decision === RoutingDecision.INSUFFICIENT_IDENTITY_EVIDENCE) {
+        sessionCtx.recipientVerification.attempts++;
+        if (!sessionCtx.priorOpposingClaim && sessionCtx.identityRetries < maxIdentityRetries &&
+            turns.length + 4 <= maxTotalTurns) {
+          sessionCtx.counters.fastPathDecisions++;
+          sessionCtx.identityRetries++;
+          queuedPrompt = { kind: 'CLARIFY_IDENTITY', reason: 'INCOMPLETE_IDENTITY' };
+          pendingFastPath = null;
+          return 'CLARIFY_IDENTITY';
+        }
+        pendingFastPath = { outcome: 'WRONG_RECIPIENT', args: {}, recognitionSource: 'FAST_PATH', expectedEpoch: turnEpoch };
+        return 'CLASSIFY';
+      }
+
+      // Track unresolved material requests in session memory so later bare/soft affirmations cannot bypass them.
+      if (preliminary.label === IntentLabel.ADDRESS_CHANGE_REQUEST || routing.signals.addressLanguage) {
+        sessionCtx.sessionMemory.pendingCustomerRequests.push({
+          kind: 'ADDRESS_CHANGE_REQUEST',
+          resolved: false,
+          turnEpoch,
+        });
+      }
+
+      // Route to Level-2 structured LLM whenever independent safety checks identify ambiguity (hybrid mode only).
+      if (routing.decision === RoutingDecision.STRUCTURED_LLM_REQUIRED && llmEnabled) {
+        sessionCtx.counters.llmInvocations++;
+        pendingFastPath = null;
+        pendingContextualTurn = Object.freeze({
+          text,
+          expectedEpoch: turnEpoch,
+          snapshot: snapshotContext(sessionCtx),
+          routingReasons: routing.reasons,
+        });
+        return 'CLASSIFY';
+      }
+
+      // Safe clarification override when independent safety gate blocked deterministic acceptance in SARVAM_ONLY mode.
+      if (
+        routing.decision === RoutingDecision.CLARIFICATION_REQUIRED &&
+        preliminary.outcome === 'CONFIRMED'
+      ) {
+        sessionCtx.counters.fastPathDecisions++;
+        if (sessionCtx.clarificationAttempts < maxClarifications && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.clarificationAttempts++;
+          transitionState(sessionCtx, ConversationState.CLARIFICATION, 'SAFETY_GATE_CLARIFY', nowMs);
+          sessionCtx.currentObjective = DialogueObjective.RESOLVE_CLARIFICATION;
+          queuedPrompt = {
+            kind: routing.signals.conditionalClause ? 'CLARIFY_CONDITIONAL' : 'CLARIFY_INTENT',
+            reason: routing.reasons[0] || 'CONFIRM_SAFETY_GATE_BLOCKED',
+          };
+          pendingFastPath = null;
+          return 'CLARIFY_INTENT';
+        }
+        pendingFastPath = { outcome: 'UNCERTAIN', args: {}, recognitionSource: 'SYSTEM', expectedEpoch: turnEpoch };
+        return 'CLASSIFY';
+      }
+
+      // Safe clarification override when independent safety gate detected ambiguous opt-out or multi-intent conflict on CANCEL/REJECT
+      if (
+        routing.decision === RoutingDecision.CLARIFICATION_REQUIRED &&
+        (routing.signals.optOutAssessment.ambiguous || routing.signals.negatedCancelWithOtherRequest)
+      ) {
+        sessionCtx.counters.fastPathDecisions++;
+        if (sessionCtx.clarificationAttempts < maxClarifications && turns.length + 2 <= maxTotalTurns) {
+          sessionCtx.clarificationAttempts++;
+          transitionState(sessionCtx, ConversationState.CLARIFICATION, routing.reasons[0] || 'SAFETY_CLARIFY', nowMs);
+          sessionCtx.currentObjective = DialogueObjective.RESOLVE_CLARIFICATION;
+          queuedPrompt = { kind: 'CLARIFY_INTENT', reason: routing.reasons[0] || 'SAFETY_CLARIFY' };
+          pendingFastPath = null;
+          return 'CLARIFY_INTENT';
+        }
+        pendingFastPath = { outcome: 'UNCERTAIN', args: {}, recognitionSource: 'SYSTEM', expectedEpoch: turnEpoch };
+        return 'CLASSIFY';
+      }
 
       if (preliminary.label === IntentLabel.VOICEMAIL) {
         sessionCtx.counters.fastPathDecisions++;

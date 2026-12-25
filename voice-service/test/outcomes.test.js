@@ -251,7 +251,7 @@ test('unsealed proposals and weak secrets never receive evidence signatures, and
   // Post-turn classification watchdog prevents dead air when LLM produces zero tool calls
   const timedOut = [];
   let armedTimer;
-  const wd = createDialogue(ctx, async p => { timedOut.push(p.outcome); return 'CLARIFICATION'; }, () => {});
+  const wd = createDialogue(ctx, async p => { timedOut.push(p.outcome); return 'CLARIFICATION'; }, () => {}, { llmEnabled: true });
   const wAgent = verificationAgent(fakeVoice, fakeTool, wd, async () => {}, {
     classifyTimeoutMs: 15,
     onClassifyArm: t => { armedTimer = t; },

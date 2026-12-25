@@ -368,4 +368,36 @@ class CallingIntentPolicyTest {
         assertThat(policy.evaluate(proposal(Intent.CONFIRMED, hiPastConfirm), "Test Buyer", "REF-1001", "hi-IN", NOW, true)
                 .applied()).isFalse();
     }
+
+    @Test
+    void phase4d2aR2IndependentConfirmationGateBlocksMaterialChangesAndConflicts() {
+        for (String blocked : List.of(
+                "Haan bhej do lekin address badalna hai.",
+                "Order confirm hai par doosre address par bhejna.",
+                "Haan mera hi hai, location change karni hai.",
+                "Kal deliver kar sakte ho toh kar do.",
+                "Confirm karne se pehle amount batao.",
+                "Address sahi nahi hai, confirm kaise karu?",
+                "Cancel nahi karna hai, address update karna hai.",
+                "ऑर्डर कन्फर्म है पर दूसरे पते पर भेजना है।",
+                "Confirm है जी, बस delivery location बदल दो।")) {
+            assertThat(CallingIntentPolicy.passesIndependentConfirmationGate(blocked))
+                    .as("Gate must block: " + blocked).isFalse();
+            var turns = dialogue("hi-IN", "Test Buyer REF-1001", blocked);
+            assertThat(policy.evaluate(proposal(Intent.CONFIRMED, turns), "Test Buyer", "REF-1001", "hi-IN", NOW, true)
+                    .applied()).as("Policy must refuse CONFIRMED for: " + blocked).isFalse();
+        }
+        for (String clean : List.of(
+                "Yes, please confirm my order.",
+                "Haan ji order confirm kar dijiye.",
+                "No changes needed, confirm my order.",
+                "Koi badlav nahi hai, order bhej do.",
+                "Cancel nahi sorry, haan mera order confirm kar do.")) {
+            assertThat(CallingIntentPolicy.passesIndependentConfirmationGate(clean))
+                    .as("Gate must allow clean confirm: " + clean).isTrue();
+            var turns = dialogue("hi-IN", "Test Buyer REF-1001", clean);
+            assertThat(policy.evaluate(proposal(Intent.CONFIRMED, turns), "Test Buyer", "REF-1001", "hi-IN", NOW, true)
+                    .applied()).as("Policy must authorize clean CONFIRMED for: " + clean).isTrue();
+        }
+    }
 }

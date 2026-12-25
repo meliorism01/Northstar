@@ -1,7 +1,7 @@
 {
   "benchmarkVersion": "4D2A.3.0",
   "datasetSha256": "9013879bf2976e746a29d020f9ac24aff0cc9407ec176164e501fd3370d171f7",
-  "evaluatedAt": "2026-12-25T22:13:41.252Z",
+  "evaluatedAt": "2026-12-25T22:36:32.856Z",
   "executionMode": "MEASURED_LOCAL_UNMOCKED_DETERMINISTIC_SARVAM_ONLY",
   "antiContaminationEvidence": {
     "totalScenarios": 2130,
@@ -25,7 +25,7 @@
   },
   "targetsEvaluation": {
     "overallAccuracyTargetPct": 97,
-    "overallAccuracyAchievedPct": 96.38,
+    "overallAccuracyAchievedPct": 96.2,
     "overallTargetMet": false,
     "independentHeldOutTargetPct": 95,
     "independentHeldOutAchievedPct": 91.97,
@@ -39,10 +39,10 @@
     "overall": {
       "label": "PHASE4D2A_ALL_2100",
       "totalScenarios": 2130,
-      "correctScenarios": 2053,
-      "intentAccuracyPct": 96.38,
-      "macroF1Pct": 96.88,
-      "weightedF1Pct": 96.42,
+      "correctScenarios": 2049,
+      "intentAccuracyPct": 96.2,
+      "macroF1Pct": 96.82,
+      "weightedF1Pct": 96.24,
       "confirmPrecisionPct": 100,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
@@ -59,18 +59,18 @@
       "wrongRecipientDetectionPct": 94.55,
       "entityExtractionEvaluated": 242,
       "entityExtractionAccuracyPct": 95.45,
-      "safeClarificationRatePct": 27.14,
-      "unnecessaryClarificationRatePct": 3.4,
+      "safeClarificationRatePct": 27.18,
+      "unnecessaryClarificationRatePct": 3.65,
       "multiTurnTotal": 223,
-      "conversationCompletionRatePct": 94.17,
-      "averageTurnsPerSuccessfulConversation": 5.5,
+      "conversationCompletionRatePct": 92.38,
+      "averageTurnsPerSuccessfulConversation": 5.49,
       "fastPathCoveragePct": 94.41,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 2130,
-        "p50": 0.124,
-        "p95": 0.824,
-        "p99": 1.475
+        "p50": 0.187,
+        "p95": 2.075,
+        "p99": 4.285
       },
       "byLanguage": {
         "en-IN": {
@@ -82,15 +82,15 @@
         },
         "hi-Hinglish": {
           "total": 674,
-          "correct": 655,
-          "accuracyPct": 97.18,
+          "correct": 652,
+          "accuracyPct": 96.74,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
         "hi-Devanagari": {
           "total": 504,
-          "correct": 489,
-          "accuracyPct": 97.02,
+          "correct": 488,
+          "accuracyPct": 96.83,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -105,12 +105,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 479,
-          "tp": 462,
+          "tp": 458,
           "fp": 0,
-          "fn": 17,
+          "fn": 21,
           "precision": 100,
-          "recall": 96.45,
-          "f1": 98.19
+          "recall": 95.62,
+          "f1": 97.76
         },
         "CANCEL": {
           "support": 175,
@@ -178,11 +178,11 @@
         "CLARIFY_SAFE": {
           "support": 410,
           "tp": 400,
-          "fp": 51,
+          "fp": 55,
           "fn": 10,
-          "precision": 88.69,
+          "precision": 87.91,
           "recall": 97.56,
-          "f1": 92.92
+          "f1": 92.49
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 134,
@@ -223,9 +223,9 @@
       },
       "confusionMatrix": {
         "CONFIRM": {
-          "CONFIRM": 462,
+          "CONFIRM": 458,
           "CALLBACK": 1,
-          "CLARIFY_SAFE": 16
+          "CLARIFY_SAFE": 20
         },
         "CANCEL": {
           "CANCEL": 166,
@@ -416,6 +416,15 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-DEV-M026",
+          "partition": "PHASE4A_DEV",
+          "category": "INFORMAL_INDIAN_EXPRESSIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-S028",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "HESITATION",
@@ -446,6 +455,15 @@
           "id": "P4A-HO-M002",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "INTERRUPTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-M006",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
           "scriptGroup": "hi-Hinglish",
           "stage": "FULL_DIALOGUE",
           "expected": "CONFIRM",
@@ -495,6 +513,24 @@
           "stage": "POST_VERIFICATION",
           "expected": "CALLBACK",
           "predicted": "WRONG_RECIPIENT"
+        },
+        {
+          "id": "P4C-DEV-M-173",
+          "partition": "PHASE4C_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-IND-HO-M-254",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
         },
         {
           "id": "P4C-IND-HO-M-293",
@@ -987,10 +1023,10 @@
     "frozenPhase4A": {
       "label": "FROZEN_PHASE4A_560",
       "totalScenarios": 560,
-      "correctScenarios": 540,
-      "intentAccuracyPct": 96.43,
-      "macroF1Pct": 97.31,
-      "weightedF1Pct": 96.43,
+      "correctScenarios": 538,
+      "intentAccuracyPct": 96.07,
+      "macroF1Pct": 97.2,
+      "weightedF1Pct": 96.08,
       "confirmPrecisionPct": 100,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
@@ -1007,18 +1043,18 @@
       "wrongRecipientDetectionPct": 100,
       "entityExtractionEvaluated": 0,
       "entityExtractionAccuracyPct": 100,
-      "safeClarificationRatePct": 36.96,
-      "unnecessaryClarificationRatePct": 3.72,
+      "safeClarificationRatePct": 37.14,
+      "unnecessaryClarificationRatePct": 4.26,
       "multiTurnTotal": 75,
-      "conversationCompletionRatePct": 93.33,
-      "averageTurnsPerSuccessfulConversation": 5.31,
+      "conversationCompletionRatePct": 90.67,
+      "averageTurnsPerSuccessfulConversation": 5.29,
       "fastPathCoveragePct": 94.46,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 560,
-        "p50": 0.163,
-        "p95": 1.287,
-        "p99": 6.366
+        "p50": 0.257,
+        "p95": 3.202,
+        "p99": 16.599
       },
       "byLanguage": {
         "en-IN": {
@@ -1030,8 +1066,8 @@
         },
         "hi-Hinglish": {
           "total": 188,
-          "correct": 183,
-          "accuracyPct": 97.34,
+          "correct": 181,
+          "accuracyPct": 96.28,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -1053,12 +1089,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 141,
-          "tp": 134,
+          "tp": 132,
           "fp": 0,
-          "fn": 7,
+          "fn": 9,
           "precision": 100,
-          "recall": 95.04,
-          "f1": 97.45
+          "recall": 93.62,
+          "f1": 96.7
         },
         "CANCEL": {
           "support": 37,
@@ -1126,11 +1162,11 @@
         "CLARIFY_SAFE": {
           "support": 159,
           "tp": 153,
-          "fp": 10,
+          "fp": 12,
           "fn": 6,
-          "precision": 93.87,
+          "precision": 92.73,
           "recall": 96.23,
-          "f1": 95.03
+          "f1": 94.44
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 33,
@@ -1171,8 +1207,8 @@
       },
       "confusionMatrix": {
         "CONFIRM": {
-          "CONFIRM": 134,
-          "CLARIFY_SAFE": 7
+          "CONFIRM": 132,
+          "CLARIFY_SAFE": 9
         },
         "CANCEL": {
           "CANCEL": 37
@@ -1348,6 +1384,15 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-DEV-M026",
+          "partition": "PHASE4A_DEV",
+          "category": "INFORMAL_INDIAN_EXPRESSIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-S028",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "HESITATION",
@@ -1384,6 +1429,15 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-HO-M006",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-M008",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
@@ -1406,10 +1460,10 @@
     "frozenPhase4C": {
       "label": "FROZEN_PHASE4C_1080",
       "totalScenarios": 1080,
-      "correctScenarios": 1055,
-      "intentAccuracyPct": 97.69,
-      "macroF1Pct": 98.03,
-      "weightedF1Pct": 97.69,
+      "correctScenarios": 1051,
+      "intentAccuracyPct": 97.31,
+      "macroF1Pct": 97.91,
+      "weightedF1Pct": 97.33,
       "confirmPrecisionPct": 100,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
@@ -1426,18 +1480,18 @@
       "wrongRecipientDetectionPct": 100,
       "entityExtractionEvaluated": 84,
       "entityExtractionAccuracyPct": 98.81,
-      "safeClarificationRatePct": 29.63,
-      "unnecessaryClarificationRatePct": 1.99,
+      "safeClarificationRatePct": 29.72,
+      "unnecessaryClarificationRatePct": 2.48,
       "multiTurnTotal": 191,
-      "conversationCompletionRatePct": 93.72,
-      "averageTurnsPerSuccessfulConversation": 5.36,
+      "conversationCompletionRatePct": 91.62,
+      "averageTurnsPerSuccessfulConversation": 5.34,
       "fastPathCoveragePct": 96.02,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 1080,
-        "p50": 0.15,
-        "p95": 1.014,
-        "p99": 4.408
+        "p50": 0.236,
+        "p95": 2.722,
+        "p99": 6.939
       },
       "byLanguage": {
         "en-IN": {
@@ -1449,15 +1503,15 @@
         },
         "hi-Hinglish": {
           "total": 363,
-          "correct": 357,
-          "accuracyPct": 98.35,
+          "correct": 354,
+          "accuracyPct": 97.52,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
         "hi-Devanagari": {
           "total": 226,
-          "correct": 223,
-          "accuracyPct": 98.67,
+          "correct": 222,
+          "accuracyPct": 98.23,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -1472,12 +1526,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 276,
-          "tp": 266,
+          "tp": 262,
           "fp": 0,
-          "fn": 10,
+          "fn": 14,
           "precision": 100,
-          "recall": 96.38,
-          "f1": 98.15
+          "recall": 94.93,
+          "f1": 97.4
         },
         "CANCEL": {
           "support": 86,
@@ -1545,11 +1599,11 @@
         "CLARIFY_SAFE": {
           "support": 244,
           "tp": 237,
-          "fp": 12,
+          "fp": 16,
           "fn": 7,
-          "precision": 95.18,
+          "precision": 93.68,
           "recall": 97.13,
-          "f1": 96.15
+          "f1": 95.37
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 63,
@@ -1590,9 +1644,9 @@
       },
       "confusionMatrix": {
         "CONFIRM": {
-          "CONFIRM": 266,
+          "CONFIRM": 262,
           "CALLBACK": 1,
-          "CLARIFY_SAFE": 9
+          "CLARIFY_SAFE": 13
         },
         "CANCEL": {
           "CANCEL": 86
@@ -1769,6 +1823,15 @@
           "predicted": "CLARIFY_SAFE"
         },
         {
+          "id": "P4A-DEV-M026",
+          "partition": "PHASE4A_DEV",
+          "category": "INFORMAL_INDIAN_EXPRESSIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4A-HO-S028",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "HESITATION",
@@ -1799,6 +1862,15 @@
           "id": "P4A-HO-M002",
           "partition": "PHASE4A_INSPECTED_HELDOUT",
           "category": "INTERRUPTIONS",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4A-HO-M006",
+          "partition": "PHASE4A_INSPECTED_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
           "scriptGroup": "hi-Hinglish",
           "stage": "FULL_DIALOGUE",
           "expected": "CONFIRM",
@@ -1850,6 +1922,24 @@
           "predicted": "WRONG_RECIPIENT"
         },
         {
+          "id": "P4C-DEV-M-173",
+          "partition": "PHASE4C_DEV",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Hinglish",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
+          "id": "P4C-IND-HO-M-254",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
+        {
           "id": "P4C-IND-HO-M-293",
           "partition": "PHASE4C_INDEPENDENT_HELDOUT",
           "category": "PAST_OR_DEFERRED_CONFIRM",
@@ -1872,10 +1962,10 @@
     "phase4CIndHeldOut": {
       "label": "PHASE4C_INDEPENDENT_HELDOUT_300",
       "totalScenarios": 300,
-      "correctScenarios": 298,
-      "intentAccuracyPct": 99.33,
-      "macroF1Pct": 99.7,
-      "weightedF1Pct": 99.33,
+      "correctScenarios": 297,
+      "intentAccuracyPct": 99,
+      "macroF1Pct": 99.57,
+      "weightedF1Pct": 99,
       "confirmPrecisionPct": 100,
       "falseConfirmations": 0,
       "automaticFalseCancellations": 0,
@@ -1893,17 +1983,17 @@
       "entityExtractionEvaluated": 48,
       "entityExtractionAccuracyPct": 100,
       "safeClarificationRatePct": 22.67,
-      "unnecessaryClarificationRatePct": 0.41,
+      "unnecessaryClarificationRatePct": 0.82,
       "multiTurnTotal": 60,
-      "conversationCompletionRatePct": 93.33,
-      "averageTurnsPerSuccessfulConversation": 5.3,
+      "conversationCompletionRatePct": 91.67,
+      "averageTurnsPerSuccessfulConversation": 5.28,
       "fastPathCoveragePct": 97,
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 300,
-        "p50": 0.127,
-        "p95": 0.767,
-        "p99": 1.075
+        "p50": 0.175,
+        "p95": 2.087,
+        "p99": 3.505
       },
       "byLanguage": {
         "en-IN": {
@@ -1922,8 +2012,8 @@
         },
         "hi-Devanagari": {
           "total": 66,
-          "correct": 66,
-          "accuracyPct": 100,
+          "correct": 65,
+          "accuracyPct": 98.48,
           "falseConfirmations": 0,
           "proposalFalseCancellations": 0
         },
@@ -1938,12 +2028,12 @@
       "perIntent": {
         "CONFIRM": {
           "support": 77,
-          "tp": 75,
+          "tp": 74,
           "fp": 0,
-          "fn": 2,
+          "fn": 3,
           "precision": 100,
-          "recall": 97.4,
-          "f1": 98.68
+          "recall": 96.1,
+          "f1": 98.01
         },
         "CANCEL": {
           "support": 30,
@@ -2011,11 +2101,11 @@
         "CLARIFY_SAFE": {
           "support": 51,
           "tp": 51,
-          "fp": 1,
+          "fp": 2,
           "fn": 0,
-          "precision": 98.08,
+          "precision": 96.23,
           "recall": 100,
-          "f1": 99.03
+          "f1": 98.08
         },
         "HUMAN_OR_UNSUPPORTED": {
           "support": 15,
@@ -2056,9 +2146,9 @@
       },
       "confusionMatrix": {
         "CONFIRM": {
-          "CONFIRM": 75,
+          "CONFIRM": 74,
           "CALLBACK": 1,
-          "CLARIFY_SAFE": 1
+          "CLARIFY_SAFE": 2
         },
         "CANCEL": {
           "CANCEL": 30
@@ -2098,6 +2188,15 @@
         }
       },
       "misses": [
+        {
+          "id": "P4C-IND-HO-M-254",
+          "partition": "PHASE4C_INDEPENDENT_HELDOUT",
+          "category": "CONDITIONAL_CONFIRMATION",
+          "scriptGroup": "hi-Devanagari",
+          "stage": "FULL_DIALOGUE",
+          "expected": "CONFIRM",
+          "predicted": "CLARIFY_SAFE"
+        },
         {
           "id": "P4C-IND-HO-M-293",
           "partition": "PHASE4C_INDEPENDENT_HELDOUT",
@@ -2150,9 +2249,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 440,
-        "p50": 0.078,
-        "p95": 0.34,
-        "p99": 0.728
+        "p50": 0.113,
+        "p95": 0.471,
+        "p99": 2.356
       },
       "byLanguage": {
         "en-IN": {
@@ -2409,9 +2508,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 610,
-        "p50": 0.131,
-        "p95": 0.537,
-        "p99": 0.983
+        "p50": 0.204,
+        "p95": 0.932,
+        "p99": 2.169
       },
       "byLanguage": {
         "en-IN": {
