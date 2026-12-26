@@ -311,11 +311,19 @@ class CallingPhase4B2CloudPilotWebhookTest {
             assertThat(unattestedOut.decision()).isEqualTo(OutcomeDecision.Category.REJECTED);
             assertThat(unattestedOut.reason()).isEqualTo(OutcomeDecision.Reason.UNTRUSTED_CAPTURE);
 
-            // Attested outcome authorized in-memory
+            // Phase 4D.3 supervised pilot guarantee: attested confirmation is evaluated in-memory,
+            // downgraded to REQUIRES_HUMAN_REVIEW / SUPERVISED_PILOT_REVIEW_ONLY, and NEVER auto-applied!
             var authorizedOut = webhookController.receiveProviderWebhook(
                     Long.toString(ts), propWhSig, propEvSig, rawProp).getBody().data();
-            assertThat(authorizedOut.decision()).isEqualTo(OutcomeDecision.Category.AUTHORIZED);
-            assertThat(authorizedOut.applied()).isTrue();
+            assertThat(authorizedOut.decision()).isEqualTo(OutcomeDecision.Category.REQUIRES_HUMAN_REVIEW);
+            assertThat(authorizedOut.reason()).isEqualTo(OutcomeDecision.Reason.SUPERVISED_PILOT_REVIEW_ONLY);
+            assertThat(authorizedOut.applied()).isFalse();
+            assertThat(authorizedOut.reviewRequired()).isTrue();
+            var lastPilotSnap = pilotService.getReadiness().activeOrLastSession();
+            assertThat(lastPilotSnap.canonicalMutationPrevented()).isTrue();
+            assertThat(lastPilotSnap.reviewRecord()).isNotNull();
+            assertThat(lastPilotSnap.reviewRecord().proposedReason()).isEqualTo(OutcomeDecision.Reason.EXPLICIT_CONFIRMATION);
+            assertThat(lastPilotSnap.reviewRecord().automaticExecutionPrevented()).isTrue();
 
             // Exact replay returns DUPLICATE
             var replayOut = webhookController.receiveProviderWebhook(

@@ -212,11 +212,41 @@ class CallingPstnPilotUnitTest {
                                             "en-IN", null, t0),
                                     new OutcomeProposal.Turn(3, "CUSTOMER", "Yes, confirm my order.", "en-IN", BigDecimal.ONE, t0))))
                     .getBody().data();
-            assertThat(eval.finalDecision().applied()).isTrue();
+            // Phase 4D.3 supervised pilot safety: NEVER auto-executes confirmation; records proposal for human review!
+            assertThat(eval.canonicalMutationPrevented()).isTrue();
+            assertThat(eval.finalDecision().decision()).isEqualTo(
+                    com.ordexa.calling.dto.OutcomeDecision.Category.REQUIRES_HUMAN_REVIEW);
+            assertThat(eval.finalDecision().reason()).isEqualTo(
+                    com.ordexa.calling.dto.OutcomeDecision.Reason.SUPERVISED_PILOT_REVIEW_ONLY);
+            assertThat(eval.finalDecision().applied()).isFalse();
+            assertThat(eval.finalDecision().reviewRequired()).isTrue();
+            assertThat(eval.reviewRecord()).isNotNull();
+            assertThat(eval.reviewRecord().proposedReason()).isEqualTo(
+                    com.ordexa.calling.dto.OutcomeDecision.Reason.EXPLICIT_CONFIRMATION);
+            assertThat(eval.reviewRecord().automaticExecutionPrevented()).isTrue();
+            assertThat(eval.reviewRecord().humanReviewRequired()).isTrue();
 
             assertThatThrownBy(() -> controller.evaluatePilotOutcome(
                     created.sessionId(),
                     new PilotOutcomeEvaluationRequest(OutcomeProposal.Intent.NO_ANSWER, false, null, null, null)))
+                    .isInstanceOf(OrdexaException.class);
+
+            // Manual single-session termination endpoint + opt-out suppression check
+            PstnPilotService termSvc = new PstnPilotService(
+                    gwProps, cfgRepo, custRepo, prefRepo, actRepo, intentPolicy,
+                    gwSigner, objectMapper, devEnv, dayClock,
+                    "+919876543210", 90, new BigDecimal("10.00"), new BigDecimal("3.00"), true);
+            PstnPilotController termCtrl = new PstnPilotController(termSvc, dayClock);
+            var termSess = termCtrl.startPilotCall(new StartPilotCallRequest("+919876543210", true, "en-IN", null, null))
+                    .getBody().data();
+            var terminated = termCtrl.terminatePilotSession(termSess.sessionId(),
+                    new com.ordexa.calling.pilot.PstnPilotDtos.TerminatePilotSessionRequest("Manual test stop"))
+                    .getBody().data();
+            assertThat(terminated.status()).isEqualTo("TERMINATED_BY_OPERATOR_NO_REDIAL");
+            assertThat(terminated.canonicalMutationPrevented()).isTrue();
+            assertThatThrownBy(() -> termCtrl.terminatePilotSession(termSess.sessionId(), null))
+                    .isInstanceOf(OrdexaException.class);
+            assertThatThrownBy(() -> termCtrl.terminatePilotSession(UUID.randomUUID(), null))
                     .isInstanceOf(OrdexaException.class);
 
             // Emergency shutdown while a session is active aborts it cleanly

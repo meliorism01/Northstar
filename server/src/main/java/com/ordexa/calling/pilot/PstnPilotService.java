@@ -2,10 +2,14 @@ package com.ordexa.calling.pilot;
 
 import static com.ordexa.calling.dto.OutcomeDecision.Category.DUPLICATE;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.REJECTED;
+import static com.ordexa.calling.dto.OutcomeDecision.Category.REQUIRES_HUMAN_REVIEW;
 import static com.ordexa.calling.dto.OutcomeDecision.Category.STALE_OR_CONFLICTING;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.ATTEMPT_CLOSED;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.BINDING_MISMATCH;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.EVENT_REPLAY;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.OPT_OUT_REVIEW;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.SUPERVISED_PILOT_REVIEW_ONLY;
+import static com.ordexa.calling.dto.OutcomeDecision.Reason.TELEPHONY_RESULT;
 import static com.ordexa.calling.dto.OutcomeDecision.Reason.UNTRUSTED_CAPTURE;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -20,6 +24,7 @@ import com.ordexa.calling.entity.CallingConfiguration;
 import com.ordexa.calling.entity.CustomerCallingPreference;
 import com.ordexa.calling.integration.WebhookSignatureVerifier;
 import com.ordexa.calling.pilot.PstnPilotDtos.PilotOutcomeEvaluationRequest;
+import com.ordexa.calling.pilot.PstnPilotDtos.PilotOutcomeReviewRecord;
 import com.ordexa.calling.pilot.PstnPilotDtos.PilotReadinessDto;
 import com.ordexa.calling.pilot.PstnPilotDtos.PilotSessionDto;
 import com.ordexa.calling.pilot.PstnPilotDtos.StartPilotCallRequest;
@@ -103,6 +108,7 @@ public class PstnPilotService {
     private final Object pilotLock = new Object();
     private boolean emergencyShutdown = false;
     private String emergencyShutdownReason = null;
+    private boolean pilotOptOutSuppressed = false;
     private int consumedAttempts = 0;
     private BigDecimal committedSpendInr = BigDecimal.ZERO;
     private PilotSessionRecord currentSession = null;
@@ -122,6 +128,7 @@ public class PstnPilotService {
         String status;
         boolean recipientVerified;
         OutcomeDecision finalDecision;
+        PilotOutcomeReviewRecord reviewRecord;
 
         PilotSessionRecord(
                 UUID merchantId,
@@ -221,17 +228,39 @@ public class PstnPilotService {
         String singleValid = resolveSingleAllowlistedIndianMobile();
         Map<String, Object> gwReadiness = fetchGatewayPilotReadinessBestEffort();
         synchronized (pilotLock) {
+            int remainingAttempts = Math.max(0, 1 - consumedAttempts);
+            BigDecimal remainingBudget = budgetLimitInr.subtract(committedSpendInr).max(BigDecimal.ZERO);
+            String maskedDest = singleValid != null ? CallingDndPolicy.maskPhone(singleValid) : null;
+            boolean gwUp = Boolean.TRUE.equals(gwReadiness.get("gatewayPilotEnabled"))
+                    || Boolean.TRUE.equals(gwReadiness.get("ok"));
+            Map<String, Object> indicators = new LinkedHashMap<>();
+            indicators.put("backend", "UP");
+            indicators.put("gateway", gwUp ? "UP" : "UNREACHABLE_OR_DISABLED");
+            indicators.put("livekitCloud", "CHECK_READ_ONLY_PREFLIGHT");
+            indicators.put("voiceWorker", "CHECK_LOCAL_8081_OR_CLOUD");
+            indicators.put("sarvam", "SARVAM_ONLY_DEFERRED_LIVE_TEST");
+            indicators.put("vobiz", "PROVIDER_ELIGIBILITY_UNVERIFIED");
+            indicators.put("callerId", "CONFIGURED_IN_PRIVATE_PILOT_ENV");
+            indicators.put("maskedDestination", maskedDest != null ? maskedDest : "UNCONFIGURED");
+            indicators.put("remainingAuthorizedAttempts", remainingAttempts);
+            indicators.put("budgetLimitInr", budgetLimitInr);
+            indicators.put("remainingBudgetInr", remainingBudget);
+            indicators.put("emergencyStop", emergencyShutdown ? "ACTIVE" : "ARMED_READY");
             return new PilotReadinessDto(
                     true,
                     true,
+                    true,
+                    true,
+                    pilotOptOutSuppressed,
                     emergencyShutdown,
                     emergencyShutdownReason,
                     singleValid != null,
                     tokens.size(),
-                    singleValid != null ? CallingDndPolicy.maskPhone(singleValid) : null,
+                    maskedDest,
                     1,
                     1,
                     consumedAttempts,
+                    remainingAttempts,
                     configuredMaxDurationSec,
                     0,
                     budgetLimitInr,
@@ -239,6 +268,7 @@ public class PstnPilotService {
                     committedSpendInr,
                     SYNTHETIC_PILOT_ORDER,
                     currentSession != null ? toDto(currentSession) : null,
+                    indicators,
                     gwReadiness);
         }
     }
@@ -317,6 +347,12 @@ public class PstnPilotService {
                         "PSTN pilot emergency shutdown is active: " + emergencyShutdownReason,
                         ErrorCode.CALL_ACTION_NOT_ALLOWED,
                         HttpStatus.LOCKED);
+            }
+            if (pilotOptOutSuppressed) {
+                throw new OrdexaException(
+                        "Opt-out suppression is active for this controlled pilot; further contact is blocked",
+                        ErrorCode.CALL_ACTION_NOT_ALLOWED,
+                        HttpStatus.UNPROCESSABLE_ENTITY);
             }
             if (currentSession != null && "ADMITTED".equals(currentSession.status)) {
                 throw new OrdexaException(
@@ -410,7 +446,7 @@ public class PstnPilotService {
                     request.callbackPreference(),
                     null);
 
-            OutcomeDecision decision = intentPolicy.evaluate(
+            OutcomeDecision rawDecision = intentPolicy.evaluate(
                     proposal,
                     SYNTHETIC_PILOT_ORDER.customerName(),
                     SYNTHETIC_PILOT_ORDER.syntheticOrderRef(),
@@ -418,7 +454,8 @@ public class PstnPilotService {
                     currentSession.createdAt,
                     true);
 
-            currentSession.finalDecision = decision;
+            OutcomeDecision supervisedDecision = enforceSupervisedReviewOnly(currentSession, proposal, rawDecision, now);
+            currentSession.finalDecision = supervisedDecision;
             currentSession.status = "COMPLETED_NO_REDIAL";
             committedSpendInr = committedSpendInr.add(new BigDecimal("0.95"));
             return toDto(currentSession);
@@ -503,18 +540,125 @@ public class PstnPilotService {
             if (emergencyShutdown || !"ADMITTED".equals(currentSession.status)) {
                 return OutcomeDecision.of(proposal, STALE_OR_CONFLICTING, ATTEMPT_CLOSED);
             }
-            OutcomeDecision decision = intentPolicy.evaluate(
+            OutcomeDecision rawDecision = intentPolicy.evaluate(
                     proposal,
                     SYNTHETIC_PILOT_ORDER.customerName(),
                     SYNTHETIC_PILOT_ORDER.syntheticOrderRef(),
                     currentSession.language,
                     currentSession.createdAt,
                     true);
-            currentSession.seenEvents.put(proposal.eventId() + ":" + fingerprint, decision);
-            currentSession.finalDecision = decision;
+            OutcomeDecision supervisedDecision = enforceSupervisedReviewOnly(
+                    currentSession, proposal, rawDecision, OffsetDateTime.now(clock));
+            currentSession.seenEvents.put(proposal.eventId() + ":" + fingerprint, supervisedDecision);
+            currentSession.finalDecision = supervisedDecision;
             currentSession.status = "COMPLETED_NO_REDIAL";
             committedSpendInr = committedSpendInr.add(new BigDecimal("0.95"));
-            return decision;
+            return supervisedDecision;
+        }
+    }
+
+    /**
+     * Phase 4D.3 supervised pilot guarantee:
+     * - Never auto-executes confirmations or cancellations (`applied = false` always).
+     * - Records proposed outcomes separately for human review.
+     * - Respects opt-outs immediately by locking `pilotOptOutSuppressed = true`.
+     * - Preserves telephony-only outcomes (`NO_ANSWER`, `BUSY`, `CALL_FAILED`, `INVALID_NUMBER`).
+     */
+    private OutcomeDecision enforceSupervisedReviewOnly(
+            PilotSessionRecord session,
+            OutcomeProposal proposal,
+            OutcomeDecision rawDecision,
+            OffsetDateTime recordedAt) {
+        if (rawDecision.reason() == TELEPHONY_RESULT) {
+            return rawDecision;
+        }
+        boolean optOutDetected = Boolean.TRUE.equals(proposal.customerOptOut())
+                || rawDecision.reason() == OPT_OUT_REVIEW;
+        if (optOutDetected) {
+            pilotOptOutSuppressed = true;
+            OutcomeDecision optOutReview = new OutcomeDecision(
+                    proposal.eventId(), REQUIRES_HUMAN_REVIEW, OPT_OUT_REVIEW, false, false, true);
+            session.reviewRecord = new PilotOutcomeReviewRecord(
+                    proposal.outcome(),
+                    rawDecision.decision(),
+                    rawDecision.reason(),
+                    true,
+                    true,
+                    true,
+                    true,
+                    "Opt-out detected during supervised pilot; future pilot contact immediately suppressed pending human review.",
+                    recordedAt);
+            return optOutReview;
+        }
+        boolean wouldAutoExecute = rawDecision.applied() || rawDecision.decision() == OutcomeDecision.Category.AUTHORIZED;
+        OutcomeDecision effectiveDecision = wouldAutoExecute
+                ? new OutcomeDecision(proposal.eventId(), REQUIRES_HUMAN_REVIEW, SUPERVISED_PILOT_REVIEW_ONLY, false, false, true)
+                : new OutcomeDecision(proposal.eventId(), rawDecision.decision(), rawDecision.reason(), false, rawDecision.idempotentReplay(), rawDecision.reviewRequired());
+        session.reviewRecord = new PilotOutcomeReviewRecord(
+                proposal.outcome(),
+                rawDecision.decision(),
+                rawDecision.reason(),
+                false,
+                true,
+                true,
+                true,
+                wouldAutoExecute
+                        ? "Supervised pilot prevented automatic execution; proposed outcome recorded for human review (SARVAM_ONLY Blind V5: 76.43% accuracy)."
+                        : "Non-mutating pilot outcome recorded for human review; no canonical order state changed.",
+                recordedAt);
+        return effectiveDecision;
+    }
+
+    public PilotSessionDto terminatePilotSession(UUID sessionId, String reason) {
+        assertNonProductionProfile();
+        UUID merchantId = TenantContextHolder.requireActiveWorkspace().merchantId();
+        String effectiveReason = (reason == null || reason.isBlank())
+                ? "Terminated manually by workspace administrator"
+                : reason.trim();
+        String roomToTerminate;
+        PilotSessionDto result;
+        synchronized (pilotLock) {
+            if (currentSession == null || !currentSession.sessionId.equals(sessionId)
+                    || !currentSession.merchantId.equals(merchantId)) {
+                throw new OrdexaException("Pilot session not found", ErrorCode.RESOURCE_NOT_FOUND, HttpStatus.NOT_FOUND);
+            }
+            if (!"ADMITTED".equals(currentSession.status) && !"AMBIGUOUS_ORIGINATION".equals(currentSession.status)) {
+                throw new OrdexaException(
+                        "Pilot session is already closed (" + currentSession.status + ")",
+                        ErrorCode.CONCURRENT_MODIFICATION,
+                        HttpStatus.CONFLICT);
+            }
+            roomToTerminate = currentSession.roomName;
+            currentSession.status = "TERMINATED_BY_OPERATOR_NO_REDIAL";
+            result = toDto(currentSession);
+        }
+        if (forwardToGateway) {
+            propagateTerminateToGatewayBestEffort(sessionId, roomToTerminate, effectiveReason);
+        }
+        return result;
+    }
+
+    private void propagateTerminateToGatewayBestEffort(UUID sessionId, String roomName, String reason) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("sessionId", sessionId.toString());
+            body.put("roomName", roomName);
+            body.put("reason", reason);
+            String raw = objectMapper.writeValueAsString(body);
+            String path = "/v1/dev/pstn-pilot/terminate";
+            long ts = Instant.now(clock).getEpochSecond();
+            String sig = signatureVerifier.computeSignature(ts, "POST:" + path + ":" + raw);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(callingProperties.voiceServiceUrl().replaceAll("/+$", "") + path))
+                    .timeout(Duration.ofSeconds(4))
+                    .header("Content-Type", "application/json")
+                    .header("X-Northstar-Timestamp", Long.toString(ts))
+                    .header("X-Northstar-Signature", sig)
+                    .POST(HttpRequest.BodyPublishers.ofString(raw))
+                    .build();
+            httpClient.send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {
+            // Best-effort gateway hangup propagation; coordinator state is already closed with zero redials
         }
     }
 
@@ -581,7 +725,9 @@ public class PstnPilotService {
                 0,
                 r.reservedInr,
                 r.createdAt,
-                r.finalDecision);
+                r.finalDecision,
+                true,
+                r.reviewRecord);
     }
 
     private void forwardPilotOriginateToGateway(

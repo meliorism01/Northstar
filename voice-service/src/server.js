@@ -345,13 +345,70 @@ export function createGateway({
           return sendJson(res, 401, { error: 'UNAUTHORIZED' });
         }
         if (req.method === 'GET' && url.pathname === '/v1/dev/pstn-pilot/readiness') {
+          const telReadiness = inspectTelephonyReadiness(env);
+          const pilotSt = pilotGuard.status();
           return sendJson(res, 200, {
             ok: true,
             pilotMode: true,
+            supervisedReviewOnly: true,
+            automaticOrderMutationsPrevented: true,
             dispatchMode: mode,
-            telephonyReadiness: inspectTelephonyReadiness(env),
-            pilotBudgetStatus: pilotGuard.status(),
+            telephonyReadiness: telReadiness,
+            pilotBudgetStatus: pilotSt,
+            readinessIndicators: {
+              gateway: 'UP',
+              emergencyStopActive: Boolean(pilotSt.emergencyShutdown || telReadiness.emergencyShutdown),
+              remainingAuthorizedAttempts: Math.max(0, pilotSt.maxAuthorizedAttempts - pilotSt.consumedAttempts),
+              budgetLimitInr: pilotSt.spendingLimitInr,
+              remainingBudgetInr: pilotSt.remainingBudgetInr,
+              maxDurationSeconds: pilotSt.maxDurationSeconds,
+              maxConcurrentCalls: pilotSt.maxConcurrentCalls,
+            },
             costScenarios: computePilotTelephonyCostScenarios(),
+          });
+        }
+        if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/terminate') {
+          const parsed = raw ? JSON.parse(raw) : {};
+          const targetSessionId = typeof parsed?.sessionId === 'string' ? parsed.sessionId.trim() : '';
+          const reason = typeof parsed?.reason === 'string' && parsed.reason.trim()
+            ? parsed.reason.trim()
+            : 'Manual operator termination';
+          const activeRows = typeof pilotGuard.getActiveSessions === 'function'
+            ? pilotGuard.getActiveSessions()
+            : [];
+          const rowsToClose = targetSessionId
+            ? activeRows.filter(r => r?.session_id === targetSessionId)
+            : activeRows;
+          if (targetSessionId) {
+            pilotGuard.markDialTerminatedByOperator?.(targetSessionId, reason);
+          } else {
+            for (const row of rowsToClose) {
+              pilotGuard.markDialTerminatedByOperator?.(row.session_id, reason);
+            }
+          }
+          concurrency.releaseAll();
+          const terminatedRooms = [];
+          const explicitRoom = typeof parsed?.roomName === 'string' && parsed.roomName.startsWith('northstar-pilot-')
+            ? parsed.roomName
+            : null;
+          const roomsToClose = new Set(explicitRoom ? [explicitRoom] : []);
+          for (const row of rowsToClose) {
+            if (row?.room_name) roomsToClose.add(row.room_name);
+          }
+          for (const rm of roomsToClose) {
+            try {
+              if (await effectiveProvider.terminate(rm)) {
+                terminatedRooms.push(rm);
+              }
+            } catch {
+              // Best-effort manual room hangup
+            }
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            terminatedRooms,
+            pilotBudgetStatus: pilotGuard.status(),
+            redialsAllowed: 0,
           });
         }
         if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/emergency-stop') {
@@ -395,10 +452,13 @@ export function createGateway({
             }
             throw err;
           }
+          const roomName = `northstar-pilot-${account}-${parsed.callAttemptId}`;
+          const providerCallId = `voice-${account}-${parsed.callAttemptId}`;
           const reservation = pilotGuard.reservePilotCall({
             sessionId: String(parsed.callSessionId || ''),
             destinationE164: plan.destinationPhone,
             syntheticOrderRef: String(parsed.syntheticOrderRef || ''),
+            roomName,
           });
           if (!reservation.allowed) {
             return sendJson(res, 403, { ok: false, error: reservation.code, pilotBudgetStatus: reservation.status });
@@ -411,8 +471,6 @@ export function createGateway({
               message: 'Gateway is in DRY_RUN mode; no external PSTN call was placed and reservation was released.',
             });
           }
-          const roomName = `northstar-pilot-${account}-${parsed.callAttemptId}`;
-          const providerCallId = `voice-${account}-${parsed.callAttemptId}`;
           const deadline = Date.now() + 10_000;
           let networkDialStarted = false;
           try {

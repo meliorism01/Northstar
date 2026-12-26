@@ -1635,10 +1635,37 @@ export function VoiceLabPage() {
           <div className={showTelephonyPreflight ? 'px-5 pb-5 pt-3 border-t border-slate-100 space-y-3.5' : 'hidden'}>
             <p className="text-[11px] text-slate-500">
               Inspects isolated <code>%LOCALAPPDATA%\Northstar\voice-pilot.env</code> without affecting local Browser Voice Lab (<code>ws://127.0.0.1:7880</code>) or placing PSTN calls.
+              <strong> Supervised pilot lock:</strong> live origination is hard-disabled (<code>SANDBOX · DRY_RUN</code>), canonical order mutations are prevented, and <code>SARVAM_ONLY</code> Blind V5 accuracy is <strong>76.43%</strong> (5 false confirmations, 5 missed opt-outs).
             </p>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] text-slate-700" data-testid="pilot-operator-workflow">
+              <strong>Operator Workflow (6 steps):</strong>{' '}
+              1. Check readiness → 2. Explicitly authorize (offline CLI) → 3. Start 1 call → 4. Monitor → 5. End call / Emergency Stop → 6. Inspect diagnostics.
+            </div>
             {activePreflight && (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-[11px] font-mono">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px] font-mono">
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Backend</span>
+                  <strong data-testid="preflight-backend-status">{envStatus ? 'UP' : 'UNAVAILABLE'}</strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Gateway (:3104)</span>
+                  <strong data-testid="preflight-gateway-status">
+                    {envStatus?.gatewayReadiness ? (activePreflight.pilotAuthorization?.safeRuntimePosturePreserved ? 'UP · DRY_RUN' : 'UP · CHECK') : 'OFFLINE'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Sarvam Key</span>
+                  <strong data-testid="preflight-sarvam-status">
+                    {activePreflight.pilotAuthorization?.sarvamApiKeyReady || sarvamKeyInfo?.valid ? 'CONFIGURED' : 'MISSING'}
+                  </strong>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="block text-[10px] font-sans text-slate-500">Emergency Stop</span>
+                  <strong data-testid="preflight-emergency-stop">
+                    {activePreflight.ledgers?.pilotBudgetLedger?.emergencyShutdown ? 'HALTED_ACTIVE' : 'ARMED_READY'}
+                  </strong>
+                </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
                   <span className="block text-[10px] font-sans text-slate-500">LiveKit Cloud</span>
                   <strong data-testid="preflight-cloud-auth">
@@ -1650,13 +1677,9 @@ export function VoiceLabPage() {
                   </strong>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                  <span className="block text-[10px] font-sans text-slate-500">SIP Trunk</span>
-                  <strong data-testid="preflight-trunk-status">
-                    {activePreflight.sipTrunk?.discovered
-                      ? 'DISCOVERED'
-                      : activePreflight.pilotConfigVariables?.find((v) => v.name === 'LIVEKIT_SIP_TRUNK_ID_VOBIZ')?.valid
-                        ? 'ID_FORMAT_VALID'
-                        : 'MISSING'}
+                  <span className="block text-[10px] font-sans text-slate-500">Voice Worker (:8081)</span>
+                  <strong data-testid="preflight-worker-status">
+                    {activePreflight.workerReadiness?.status || (workerHealthy ? 'UP' : 'DOWN')}
                   </strong>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -1681,33 +1704,21 @@ export function VoiceLabPage() {
                   </strong>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                  <span className="block text-[10px] font-sans text-slate-500">India Routing / Region</span>
-                  <strong data-testid="preflight-india-routing">
-                    dest={activePreflight.indiaRoutingAndRegion?.trunkDestinationCountry || activePreflight.indiaRoutingAndRegion?.configuredDestinationCountry || 'n/a'} · data={activePreflight.indiaRoutingAndRegion?.projectDataRegion || 'us'}
+                  <span className="block text-[10px] font-sans text-slate-500">Masked Destination</span>
+                  <strong data-testid="preflight-masked-destination">
+                    {activePreflight.pilotAuthorization?.maskedAllowlistedNumber || 'UNCONFIGURED'}
                   </strong>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                  <span className="block text-[10px] font-sans text-slate-500">Authorization Posture</span>
-                  <strong data-testid="preflight-auth-posture">
-                    {activePreflight.pilotAuthorization?.safeRuntimePosturePreserved ? 'SANDBOX · DRY_RUN' : 'CHECK_POSTURE'}
+                  <span className="block text-[10px] font-sans text-slate-500">Remaining Attempts</span>
+                  <strong data-testid="preflight-remaining-attempts">
+                    {Math.max(0, (activePreflight.ledgers?.pilotBudgetLedger?.maxAuthorizedAttempts ?? 1) - (activePreflight.ledgers?.pilotBudgetLedger?.consumedAttempts ?? 0))}/{activePreflight.ledgers?.pilotBudgetLedger?.maxAuthorizedAttempts ?? 1}
                   </strong>
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
                   <span className="block text-[10px] font-sans text-slate-500">Pilot Budget Cap</span>
                   <strong data-testid="preflight-pilot-budget">
-                    INR {activePreflight.ledgers?.pilotBudgetLedger?.configuredSpendingLimitInr ?? 0} ({activePreflight.ledgers?.pilotBudgetLedger?.consumedAttempts ?? 0}/1 used)
-                  </strong>
-                </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                  <span className="block text-[10px] font-sans text-slate-500">Worker (:8081)</span>
-                  <strong data-testid="preflight-worker-status">
-                    {activePreflight.workerReadiness?.status || (workerHealthy ? 'UP' : 'DOWN')}
-                  </strong>
-                </div>
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                  <span className="block text-[10px] font-sans text-slate-500">PSTN Media State</span>
-                  <strong data-testid="preflight-media-status">
-                    {activePreflight.telephonyMediaStatus || 'TELEPHONY_MEDIA_UNVERIFIED'}
+                    INR {activePreflight.ledgers?.pilotBudgetLedger?.configuredSpendingLimitInr ?? 0} ({activePreflight.telephonyMediaStatus || 'MEDIA_UNVERIFIED'})
                   </strong>
                 </div>
               </div>

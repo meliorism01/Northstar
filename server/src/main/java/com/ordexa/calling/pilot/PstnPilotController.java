@@ -5,6 +5,7 @@ import com.ordexa.calling.pilot.PstnPilotDtos.PilotOutcomeEvaluationRequest;
 import com.ordexa.calling.pilot.PstnPilotDtos.PilotReadinessDto;
 import com.ordexa.calling.pilot.PstnPilotDtos.PilotSessionDto;
 import com.ordexa.calling.pilot.PstnPilotDtos.StartPilotCallRequest;
+import com.ordexa.calling.pilot.PstnPilotDtos.TerminatePilotSessionRequest;
 import com.ordexa.common.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -66,6 +67,18 @@ public class PstnPilotController {
         return ResponseEntity.ok(ApiResponse.success(
                 "Controlled PSTN pilot outcome evaluated",
                 pilotService.evaluatePilotOutcome(sessionId, request),
+                clock));
+    }
+
+    @PostMapping("/sessions/{sessionId}/terminate")
+    @PreAuthorize("@tenantAuth.hasMinimumRole('ADMIN')")
+    @Operation(summary = "Manually terminate an active controlled PSTN pilot session with zero automatic redials")
+    public ResponseEntity<ApiResponse<PilotSessionDto>> terminatePilotSession(
+            @PathVariable UUID sessionId,
+            @RequestBody(required = false) TerminatePilotSessionRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Controlled PSTN pilot session terminated manually",
+                pilotService.terminatePilotSession(sessionId, request != null ? request.reason() : null),
                 clock));
     }
 

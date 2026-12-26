@@ -9,15 +9,136 @@
  * - Never returns, logs, or serializes secret values, prefixes, hashes, or unmasked phone numbers —
  *   only variable names, boolean readiness flags, and masked E.164 identifiers (`+91******3210`).
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_REPO_ROOT = resolve(__dirname, '../../..');
 export const DEFAULT_VOICE_ENV_PATH = resolve(__dirname, '../../.env');
 export const DEFAULT_SERVER_ENV_PATH = resolve(__dirname, '../../../server/.env');
 export const DEFAULT_VOICE_LAB_ENV_PATH = resolve(__dirname, '../../../server/target/phase0/voice-lab.env');
+
+/**
+ * Resolves the primary checkout root when running inside a linked Git worktree (read-only).
+ * Returns `null` for standard checkouts or if `.git` does not point to `/.git/worktrees/<name>`.
+ */
+export function resolvePrimaryCheckoutRoot(repoRoot = DEFAULT_REPO_ROOT) {
+  try {
+    const dotGit = join(repoRoot, '.git');
+    if (!existsSync(dotGit) || !statSync(dotGit).isFile()) return null;
+    const raw = readFileSync(dotGit, 'utf8');
+    const match = raw.match(/^gitdir:\s*(.+)$/im);
+    if (!match) return null;
+    const gitDir = resolve(repoRoot, match[1].trim()).replace(/\\/g, '/');
+    const marker = gitDir.lastIndexOf('/.git/worktrees/');
+    if (marker <= 0) return null;
+    const primaryRoot = resolve(gitDir.slice(0, marker));
+    return existsSync(join(primaryRoot, '.git')) ? primaryRoot : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveSingleCredentialPath({
+  explicitPath = null,
+  localPath,
+  relativePath,
+  primaryRoot,
+  allowPrimaryFallback,
+  privateDefault = false,
+}) {
+  if (typeof explicitPath === 'string' && explicitPath.trim()) {
+    const p = resolve(explicitPath.trim());
+    return { path: p, exists: existsSync(p), source: existsSync(p) ? 'EXPLICIT_ENV' : 'EXPLICIT_ENV_MISSING' };
+  }
+  if (localPath && existsSync(localPath)) {
+    return { path: localPath, exists: true, source: privateDefault ? 'LOCALAPPDATA_PRIVATE' : 'WORKTREE_LOCAL' };
+  }
+  if (allowPrimaryFallback && primaryRoot && relativePath) {
+    const candidate = join(primaryRoot, relativePath);
+    if (existsSync(candidate)) {
+      return { path: candidate, exists: true, source: 'PRIMARY_CHECKOUT_REFERENCE' };
+    }
+  }
+  return { path: localPath, exists: false, source: 'MISSING' };
+}
+
+/**
+ * Resolves authorized credential file locations read-only without copying or exposing secrets.
+ * Precedence: explicit env var -> worktree-local file -> linked-worktree primary checkout reference.
+ */
+export function resolveAuthorizedCredentialPaths({
+  baseEnv = process.env,
+  repoRoot = DEFAULT_REPO_ROOT,
+} = {}) {
+  const allowPrimaryFallback = baseEnv?.NORTHSTAR_DISABLE_WORKTREE_CREDENTIAL_FALLBACK !== 'true';
+  const primaryRoot = allowPrimaryFallback ? resolvePrimaryCheckoutRoot(repoRoot) : null;
+  const pilotResolved = resolveDefaultPilotEnvPath(baseEnv);
+  const openAiResolved = resolveDefaultOpenAiHybridEnvPath(baseEnv);
+
+  const voice = resolveSingleCredentialPath({
+    explicitPath: baseEnv?.NORTHSTAR_VOICE_ENV_PATH || baseEnv?.VOICE_DOTENV_PATH || null,
+    localPath: join(repoRoot, 'voice-service', '.env'),
+    relativePath: join('voice-service', '.env'),
+    primaryRoot,
+    allowPrimaryFallback,
+  });
+  const server = resolveSingleCredentialPath({
+    explicitPath: baseEnv?.NORTHSTAR_SERVER_ENV_PATH || null,
+    localPath: join(repoRoot, 'server', '.env'),
+    relativePath: join('server', '.env'),
+    primaryRoot,
+    allowPrimaryFallback,
+  });
+  const voiceLab = resolveSingleCredentialPath({
+    explicitPath: baseEnv?.NORTHSTAR_VOICE_LAB_ENV_PATH || null,
+    localPath: join(repoRoot, 'server', 'target', 'phase0', 'voice-lab.env'),
+    relativePath: join('server', 'target', 'phase0', 'voice-lab.env'),
+    primaryRoot,
+    allowPrimaryFallback,
+  });
+  const pilot = resolveSingleCredentialPath({
+    explicitPath: baseEnv?.NORTHSTAR_PILOT_ENV_PATH || null,
+    localPath: pilotResolved,
+    relativePath: null,
+    primaryRoot: null,
+    allowPrimaryFallback: false,
+    privateDefault: true,
+  });
+  const openAi = resolveSingleCredentialPath({
+    explicitPath: baseEnv?.NORTHSTAR_OPENAI_ENV_PATH || null,
+    localPath: openAiResolved,
+    relativePath: null,
+    primaryRoot: null,
+    allowPrimaryFallback: false,
+    privateDefault: true,
+  });
+
+  return Object.freeze({
+    primaryCheckoutReferenceUsed: Boolean(
+      voice.source === 'PRIMARY_CHECKOUT_REFERENCE' ||
+      server.source === 'PRIMARY_CHECKOUT_REFERENCE' ||
+      voiceLab.source === 'PRIMARY_CHECKOUT_REFERENCE',
+    ),
+    voiceEnvPath: voice.path,
+    voiceEnvExists: voice.exists,
+    voiceEnvSource: voice.source,
+    serverEnvPath: server.path,
+    serverEnvExists: server.exists,
+    serverEnvSource: server.source,
+    voiceLabEnvPath: voiceLab.path,
+    voiceLabEnvExists: voiceLab.exists,
+    voiceLabEnvSource: voiceLab.source,
+    pilotEnvPath: pilot.path,
+    pilotEnvExists: pilot.exists,
+    pilotEnvSource: pilot.source,
+    openAiEnvPath: openAi.path,
+    openAiEnvExists: openAi.exists,
+    openAiEnvSource: openAi.source,
+  });
+}
 
 export function resolveDefaultPilotEnvPath(env = process.env) {
   if (typeof env?.NORTHSTAR_PILOT_ENV_PATH === 'string' && env.NORTHSTAR_PILOT_ENV_PATH.trim()) {
@@ -308,9 +429,9 @@ export function loadVoiceServiceEnvFile(
 export function buildIsolatedProfileEnv({
   profile = VoiceEnvironmentProfile.LOCAL_DEV,
   baseEnv = {},
-  voiceEnvPath = DEFAULT_VOICE_ENV_PATH,
-  serverEnvPath = DEFAULT_SERVER_ENV_PATH,
-  voiceLabEnvPath = DEFAULT_VOICE_LAB_ENV_PATH,
+  voiceEnvPath = undefined,
+  serverEnvPath = undefined,
+  voiceLabEnvPath = undefined,
   pilotEnvPath = undefined,
   openAiEnvPath = undefined,
   authorizeLivePilot = false,
@@ -318,12 +439,16 @@ export function buildIsolatedProfileEnv({
   const normalizedProfile = Object.values(VoiceEnvironmentProfile).includes(profile)
     ? profile
     : VoiceEnvironmentProfile.LOCAL_DEV;
+  const resolvedPaths = resolveAuthorizedCredentialPaths({ baseEnv });
+  const effectiveVoiceEnvPath = voiceEnvPath !== undefined ? voiceEnvPath : resolvedPaths.voiceEnvPath;
+  const effectiveServerEnvPath = serverEnvPath !== undefined ? serverEnvPath : resolvedPaths.serverEnvPath;
+  const effectiveVoiceLabEnvPath = voiceLabEnvPath !== undefined ? voiceLabEnvPath : resolvedPaths.voiceLabEnvPath;
   const resolvedPilotPath = pilotEnvPath || resolveDefaultPilotEnvPath(baseEnv);
   const resolvedOpenAiPath = openAiEnvPath || resolveDefaultOpenAiHybridEnvPath(baseEnv);
 
-  const serverMap = parseEnvFileKeysOnly(serverEnvPath);
-  const labMap = parseEnvFileKeysOnly(voiceLabEnvPath);
-  const voiceMap = parseEnvFileKeysOnly(voiceEnvPath);
+  const serverMap = parseEnvFileKeysOnly(effectiveServerEnvPath);
+  const labMap = parseEnvFileKeysOnly(effectiveVoiceLabEnvPath);
+  const voiceMap = parseEnvFileKeysOnly(effectiveVoiceEnvPath);
   const pilotMap = (normalizedProfile === VoiceEnvironmentProfile.CLOUD_PREFLIGHT ||
     normalizedProfile === VoiceEnvironmentProfile.AUTHORIZED_PSTN_PILOT)
     ? parseEnvFileKeysOnly(resolvedPilotPath)
@@ -415,8 +540,20 @@ export function buildIsolatedProfileEnv({
     pilotEnvExists: existsSync(resolvedPilotPath),
     openAiEnvPath: resolvedOpenAiPath,
     openAiEnvExists: existsSync(resolvedOpenAiPath),
-    voiceEnvPath,
-    voiceEnvExists: existsSync(voiceEnvPath),
+    voiceEnvPath: effectiveVoiceEnvPath,
+    voiceEnvExists: existsSync(effectiveVoiceEnvPath),
+    credentialSources: Object.freeze({
+      voiceEnv: voiceEnvPath !== undefined ? (existsSync(effectiveVoiceEnvPath) ? 'EXPLICIT_OVERRIDE' : 'MISSING') : resolvedPaths.voiceEnvSource,
+      serverEnv: serverEnvPath !== undefined ? (existsSync(effectiveServerEnvPath) ? 'EXPLICIT_OVERRIDE' : 'MISSING') : resolvedPaths.serverEnvSource,
+      voiceLabEnv: voiceLabEnvPath !== undefined ? (existsSync(effectiveVoiceLabEnvPath) ? 'EXPLICIT_OVERRIDE' : 'MISSING') : resolvedPaths.voiceLabEnvSource,
+      pilotEnv: resolvedPaths.pilotEnvSource,
+      openAiEnv: resolvedPaths.openAiEnvSource,
+      primaryCheckoutReferenceUsed: (
+        (voiceEnvPath === undefined && resolvedPaths.voiceEnvSource === 'PRIMARY_CHECKOUT_REFERENCE') ||
+        (serverEnvPath === undefined && resolvedPaths.serverEnvSource === 'PRIMARY_CHECKOUT_REFERENCE') ||
+        (voiceLabEnvPath === undefined && resolvedPaths.voiceLabEnvSource === 'PRIMARY_CHECKOUT_REFERENCE')
+      ),
+    }),
     reusedLocalKeyNames: Object.freeze([...new Set(reusedFromLocal)]),
     loadedPilotKeyNames: Object.freeze([...new Set(loadedFromPilot)]),
     env: Object.freeze(out),

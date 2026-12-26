@@ -53,6 +53,29 @@ function Stop-ProcessTreeFromPidFile([string]$pidFile) {
     return $stopped
 }
 
+function Resolve-AuthorizedEnvFile([string]$explicitEnvVar, [string]$relativePath) {
+    $explicit = [Environment]::GetEnvironmentVariable($explicitEnvVar)
+    if ($explicit -and (Test-Path -LiteralPath $explicit)) {
+        return $explicit
+    }
+    $localPath = Join-Path $root $relativePath
+    if (Test-Path -LiteralPath $localPath) {
+        return $localPath
+    }
+    try {
+        $commonDir = (& git -C $root rev-parse --git-common-dir 2>$null | Select-Object -First 1)
+        if ($commonDir) {
+            $resolvedCommon = if ([System.IO.Path]::IsPathRooted($commonDir)) { $commonDir } else { Join-Path $root $commonDir }
+            $primaryRoot = Split-Path -Parent (Resolve-Path -LiteralPath $resolvedCommon).Path
+            $candidate = Join-Path $primaryRoot $relativePath
+            if (Test-Path -LiteralPath $candidate) {
+                return $candidate
+            }
+        }
+    } catch {}
+    return $localPath
+}
+
 function Read-SafeEnvMap([string]$filePath) {
     $map = @{}
     if (-not (Test-Path -LiteralPath $filePath)) { return $map }
@@ -292,9 +315,12 @@ try {
             exit 1
         }
 
-        $serverMap = Read-SafeEnvMap (Join-Path $root 'server/.env')
-        $labMap = Read-SafeEnvMap (Join-Path $phase0Dir 'voice-lab.env')
-        $voiceMap = Read-SafeEnvMap (Join-Path $voiceDir '.env')
+        $serverEnvPath = Resolve-AuthorizedEnvFile 'NORTHSTAR_SERVER_ENV_PATH' 'server/.env'
+        $labEnvPath = Resolve-AuthorizedEnvFile 'NORTHSTAR_VOICE_LAB_ENV_PATH' 'server/target/phase0/voice-lab.env'
+        $voiceEnvPath = Resolve-AuthorizedEnvFile 'NORTHSTAR_VOICE_ENV_PATH' 'voice-service/.env'
+        $serverMap = Read-SafeEnvMap $serverEnvPath
+        $labMap = Read-SafeEnvMap $labEnvPath
+        $voiceMap = Read-SafeEnvMap $voiceEnvPath
 
         foreach ($k in @('CALLING_WEBHOOK_SECRET', 'CALLING_EVIDENCE_SECRET', 'NORTHSTAR_BACKEND_URL')) {
             $val = if ($serverMap[$k]) { $serverMap[$k] } else { $labMap[$k] }

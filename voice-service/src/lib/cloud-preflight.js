@@ -701,6 +701,7 @@ export async function runLiveKitVobizPreflight({
     pilotEnvFile: Object.freeze({
       configured: Boolean(isolated.pilotEnvExists),
       locationHint: '%LOCALAPPDATA%\\Northstar\\voice-pilot.env',
+      credentialSources: isolated.credentialSources || null,
       reusedLocalKeyNames: isolated.reusedLocalKeyNames,
       loadedPilotKeyNames: isolated.loadedPilotKeyNames,
     }),

@@ -354,6 +354,11 @@ export function closing(result, lang, actionType = null) {
       : 'हम स्पष्ट जवाब सत्यापित नहीं कर सके। हमारी टीम इस ऑर्डर की जाँच करेगी। धन्यवाद।';
   }
   if (result === 'REVIEW') {
+    if (actionType === ActionType.COD_CONFIRMATION) {
+      return en
+        ? 'Your response has been saved for human review. No automatic order change was made. Thank you.'
+        : 'आपका जवाब टीम समीक्षा के लिए दर्ज कर लिया गया है। कोई स्वचालित ऑर्डर बदलाव नहीं किया गया है। धन्यवाद।';
+    }
     if (actionType === ActionType.CALLBACK_REQUEST) {
       return en
         ? 'Your callback preference has been noted for our team to review. Thank you.'

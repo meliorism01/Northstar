@@ -475,6 +475,7 @@ export function openPstnPilotGuard(sqlitePath, {
       session_id TEXT PRIMARY KEY,
       destination_e164 TEXT NOT NULL,
       synthetic_order_ref TEXT NOT NULL,
+      room_name TEXT,
       status TEXT NOT NULL,
       reserved_inr REAL NOT NULL,
       actual_inr REAL NOT NULL DEFAULT 0,
@@ -483,6 +484,11 @@ export function openPstnPilotGuard(sqlitePath, {
       updated_at INTEGER NOT NULL,
       failure_reason TEXT
     ) STRICT;`);
+  try {
+    db.exec('ALTER TABLE pstn_pilot_attempts ADD COLUMN room_name TEXT');
+  } catch {
+    // Column already exists on fresh or migrated pilot guard databases
+  }
 
   db.prepare(`INSERT OR IGNORE INTO pstn_pilot_control (id, emergency_shutdown, updated_at) VALUES (1, 0, ?)`)
     .run(Math.floor(Date.now() / 1000));
@@ -553,7 +559,7 @@ export function openPstnPilotGuard(sqlitePath, {
       }
       return currentStatus();
     },
-    reservePilotCall({ sessionId, destinationE164, syntheticOrderRef, reservationInr = defaultReservationInr }) {
+    reservePilotCall({ sessionId, destinationE164, syntheticOrderRef, roomName = null, reservationInr = defaultReservationInr }) {
       const st = currentStatus();
       if (st.emergencyShutdown) {
         return { allowed: false, code: 'PILOT_EMERGENCY_SHUTDOWN', status: st };
@@ -572,10 +578,11 @@ export function openPstnPilotGuard(sqlitePath, {
         return { allowed: false, code: 'PILOT_MAX_ATTEMPTS_REACHED', status: st };
       }
       const nowSec = Math.floor(Date.now() / 1000);
+      const safeRoom = typeof roomName === 'string' && roomName.startsWith('northstar-pilot-') ? roomName : null;
       db.prepare(`INSERT INTO pstn_pilot_attempts
-        (session_id, destination_e164, synthetic_order_ref, status, reserved_inr, actual_inr, provider_dial_initiated, created_at, updated_at)
-        VALUES (?, ?, ?, 'RESERVED', ?, 0, 0, ?, ?)`)
-        .run(sessionId, destinationE164, syntheticOrderRef, reservationInr, nowSec, nowSec);
+        (session_id, destination_e164, synthetic_order_ref, room_name, status, reserved_inr, actual_inr, provider_dial_initiated, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'RESERVED', ?, 0, 0, ?, ?)`)
+        .run(sessionId, destinationE164, syntheticOrderRef, safeRoom, reservationInr, nowSec, nowSec);
       return { allowed: true, code: 'RESERVED', status: currentStatus() };
     },
     markDialInitiated(sessionId) {
@@ -592,6 +599,20 @@ export function openPstnPilotGuard(sqlitePath, {
          WHERE session_id=?
            AND status IN ('RESERVED', 'DIALING', 'ACTIVE')
       `).run(String(failureReason).slice(0, 200), nowSec, sessionId);
+      return currentStatus();
+    },
+    markDialTerminatedByOperator(sessionId, reason = 'Manual operator termination') {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const safeReason = String(reason || 'Manual operator termination').slice(0, 200);
+      db.prepare(`
+        UPDATE pstn_pilot_attempts
+           SET status = CASE WHEN provider_dial_initiated = 1 THEN 'TERMINATED_BY_OPERATOR_NO_REDIAL' ELSE 'RELEASED_PRE_DIAL' END,
+               reserved_inr = CASE WHEN provider_dial_initiated = 1 THEN reserved_inr ELSE 0 END,
+               failure_reason=?,
+               updated_at=?
+         WHERE session_id=?
+           AND status IN ('RESERVED', 'DIALING', 'ACTIVE')
+      `).run(safeReason, nowSec, sessionId);
       return currentStatus();
     },
     releaseIfPreDial(sessionId, failureReason = 'PRE_DIAL_ABORT') {

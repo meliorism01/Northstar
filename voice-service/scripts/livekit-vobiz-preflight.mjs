@@ -44,6 +44,9 @@ export function formatPreflightHumanReport(report) {
     ` Telephony Media     : ${report.telephonyMediaStatus}`,
     ` Calls Placed        : ${report.callsPlaced} (read-only non-billable)`,
     ` Pilot Env File      : ${report.pilotEnvFile.locationHint} (exists=${report.pilotEnvFile.configured})`,
+    ...(report.pilotEnvFile.credentialSources
+      ? [` Credential Sources  : voice=${report.pilotEnvFile.credentialSources.voiceEnv}, server=${report.pilotEnvFile.credentialSources.serverEnv}, lab=${report.pilotEnvFile.credentialSources.voiceLabEnv}, pilot=${report.pilotEnvFile.credentialSources.pilotEnv}`]
+      : []),
     '----------------------------------------------------------------------',
     ' Stage Progression:',
     `   [1] CONFIGURATION_VALID           : ${report.stageChecklist.CONFIGURATION_VALID}`,

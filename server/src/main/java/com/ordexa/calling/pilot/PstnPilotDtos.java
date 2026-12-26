@@ -28,9 +28,23 @@ public final class PstnPilotDtos {
             String paymentMethod,
             String canonicalDbIsolationGuarantee) {}
 
+    public record PilotOutcomeReviewRecord(
+            OutcomeProposal.Intent proposedIntent,
+            OutcomeDecision.Category proposedDecision,
+            OutcomeDecision.Reason proposedReason,
+            boolean optOutDetected,
+            boolean automaticExecutionPrevented,
+            boolean canonicalMutationPrevented,
+            boolean humanReviewRequired,
+            String summary,
+            OffsetDateTime recordedAt) {}
+
     public record PilotReadinessDto(
             boolean pilotModeEnabled,
             boolean generalMerchantDispatchBlocked,
+            boolean supervisedReviewOnly,
+            boolean automaticOrderMutationsPrevented,
+            boolean pilotOptOutSuppressed,
             boolean emergencyShutdownActive,
             String emergencyShutdownReason,
             boolean allowlistValid,
@@ -39,6 +53,7 @@ public final class PstnPilotDtos {
             int maxConcurrentCalls,
             int maxAuthorizedAttempts,
             int consumedAttempts,
+            int remainingAuthorizedAttempts,
             int maxDurationSeconds,
             int automaticRedialsAllowed,
             BigDecimal budgetLimitInr,
@@ -46,6 +61,7 @@ public final class PstnPilotDtos {
             BigDecimal committedSpendInr,
             SyntheticPilotOrderFixture syntheticOrder,
             PilotSessionDto activeOrLastSession,
+            Map<String, Object> readinessIndicators,
             Map<String, Object> gatewayPilotReadiness) {}
 
     public record StartPilotCallRequest(
@@ -68,7 +84,9 @@ public final class PstnPilotDtos {
             int redialsAllowed,
             BigDecimal reservedInr,
             OffsetDateTime createdAt,
-            OutcomeDecision finalDecision) {}
+            OutcomeDecision finalDecision,
+            boolean canonicalMutationPrevented,
+            PilotOutcomeReviewRecord reviewRecord) {}
 
     public record PilotOutcomeEvaluationRequest(
             @NotNull OutcomeProposal.Intent outcome,
@@ -76,6 +94,8 @@ public final class PstnPilotDtos {
             OutcomeProposal.CallbackPreference callbackPreference,
             String failureReason,
             @Valid List<OutcomeProposal.Turn> transcriptTurns) {}
+
+    public record TerminatePilotSessionRequest(String reason) {}
 
     public record EmergencyShutdownRequest(String reason) {}
 }
