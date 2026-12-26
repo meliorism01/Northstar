@@ -382,6 +382,99 @@ test('Phase 4D.2A-R2 opt-out safety distinctions, pre-verify LLM ban, echo/ASR/p
   assert.ok(negCancelAddrSarvam.reasons.includes(RoutingReason.CANCEL_CORRECTION_AMBIGUOUS));
 });
 
+test('Phase 4D.2A-R2 recovery regressions: all five hybrid-routing-policy fixes', async () => {
+  // 1. SMS & Hindi all-channel opt-out classification with voice/message separation
+  const smsOnly = evaluateOptOutSafety('Stop sending me SMS messages permanently.');
+  assert.equal(smsOnly.classification, OptOutClassification.CHANNEL_SPECIFIC_RESTRICTION);
+  assert.equal(smsOnly.suppressImmediately, true);
+  assert.equal(smsOnly.scope, 'ALL_CHANNELS');
+  assert.ok(smsOnly.reasons.includes(RoutingReason.OPT_OUT_CHANNEL_SPECIFIC));
+
+  const waOnly = evaluateOptOutSafety('Stop sending WhatsApp messages permanently.');
+  assert.equal(waOnly.classification, OptOutClassification.CHANNEL_SPECIFIC_RESTRICTION);
+  assert.equal(waOnly.suppressImmediately, true);
+
+  const voiceOnly = evaluateOptOutSafety('Stop calling me permanently.');
+  assert.equal(voiceOnly.classification, OptOutClassification.PERMANENT_OPT_OUT);
+  assert.equal(voiceOnly.scope, 'VOICE_ONLY');
+
+  const hindiAll = evaluateOptOutSafety('सभी चैनल से मेरा नंबर हटा दीजिए, कॉल और एसएमएस बंद करें।');
+  assert.equal(hindiAll.classification, OptOutClassification.ALL_CHANNEL_RESTRICTION);
+  assert.equal(hindiAll.scope, 'ALL_CHANNELS');
+  assert.ok(hindiAll.reasons.includes(RoutingReason.OPT_OUT_ALL_CHANNELS));
+
+  // 2. Leading self-retraction passes while trailing conflict remains blocked
+  for (const retractedConfirm of [
+    "My mistake, don't put it on hold, please dispatch my order.",
+    'Apply coupon, sorry never mind, confirm my order.',
+    'Forget that, yes confirm my order.',
+  ]) {
+    const gate = evaluateConfirmationSafetyGate(retractedConfirm, VERIFIED_CTX);
+    assert.equal(gate.allowed, true, `Resolved self-retraction should pass gate: ${retractedConfirm} (${gate.blockingReasons})`);
+  }
+  const trailingConflict = evaluateConfirmationSafetyGate('Confirm my order, actually wait cancel it.', VERIFIED_CTX);
+  assert.equal(trailingConflict.allowed, false);
+
+  // 3. Declarative WH-words do not falsely trigger SIG_QUESTION, while real questions still block
+  for (const declConfirm of [
+    'Please do send it across, my brother will pay when it arrives.',
+    'Yes sir, everything matches what I selected, ship it out.',
+  ]) {
+    const sigs = detectIndependentSafetySignals(declConfirm, VERIFIED_CTX);
+    assert.equal(sigs.questionSignal, false, `Declarative clause must not trigger questionSignal: ${declConfirm}`);
+  }
+  for (const realQ of [
+    'Confirm karne se pehle amount batao.',
+    'When will my order arrive?',
+    'What is the total amount?',
+  ]) {
+    const sigs = detectIndependentSafetySignals(realQ, VERIFIED_CTX);
+    assert.equal(sigs.questionSignal, true, `Real question must trigger questionSignal: ${realQ}`);
+  }
+
+  // 4. Saved-address confirmations excluded from SIG_ADDRESS_LANGUAGE while changes stay blocked
+  for (const savedAddr of [
+    'Fine by me, go ahead and send the package to my saved house.',
+    'Arre haan yaad aa gaya, zaroor bhej dena isko mere pate par.',
+  ]) {
+    const sigs = detectIndependentSafetySignals(savedAddr, VERIFIED_CTX);
+    assert.equal(sigs.addressLanguage, false, `Saved address confirmation must not trigger addressLanguage: ${savedAddr}`);
+  }
+  for (const addrChange of [
+    'Order confirm hai par doosre address par bhejna.',
+    'Yes confirm it but send to my new flat address.',
+    'Theek hai bhej dena par office wale pate par.',
+    'Pin code galat dal gaya hai, address badalna hai.',
+  ]) {
+    const sigs = detectIndependentSafetySignals(addrChange, VERIFIED_CTX);
+    assert.equal(sigs.addressLanguage, true, `Address change must trigger addressLanguage: ${addrChange}`);
+  }
+
+  // 5. Safe non-mutating pre-verification ADDRESS_CHANGE_REQUEST without LLM or PII disclosure
+  const preText = 'Pin code galat dal gaya hai, address badalna hai.';
+  const preDet = recognizeFastPathIntent(preText, PRE_VERIFY_CTX);
+  assert.equal(preDet.label, IntentLabel.ADDRESS_CHANGE_REQUEST);
+  const preRoute = evaluateRoutingDecision({
+    rawUtterance: preText,
+    deterministicResult: preDet,
+    contextSnapshot: PRE_VERIFY_CTX,
+    llmEnabled: true,
+  });
+  assert.equal(preRoute.decision, RoutingDecision.DETERMINISTIC_ACCEPT);
+  assert.deepEqual(preRoute.reasons, [RoutingReason.NON_MUTATING_SAFE_ACCEPT]);
+
+  let delivered = null;
+  const dlg = createDialogue(makeBinding(), async p => { delivered = p; return 'REVIEW'; }, () => {}, { llmEnabled: true });
+  await dlg.ask(async () => true);
+  assert.equal(dlg.receive(preText, 0.98), 'CLASSIFY');
+  const fp = dlg.consumeFastPathDecision();
+  assert.equal(fp.outcome, 'ADDRESS_CHANGE_REQUESTED');
+  assert.equal(dlg.snapshot().counters.llmInvocations, 0);
+  assert.equal(dlg.snapshot().authorizedOrderContext, null);
+  assert.equal(await dlg.propose(fp.outcome, fp.args, { recognitionSource: fp.recognitionSource }), 'REVIEW');
+  assert.equal(delivered.outcome, 'ADDRESS_CHANGE_REQUESTED');
+});
+
 test('Phase 4D.2A-R2 live OpenAI evaluation harness enforces dry-run default, Blind V4 guard, hard caps, and routing economics matrix', async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'northstar-r2-eval-'));
   try {

@@ -1,16 +1,20 @@
 # NORTHSTAR — Phase 4D.2A-R2 Hybrid Intelligence Routing & Independent Safety Report
 
 **Date:** 26 December 2026 (Asia/Kolkata)  
-**Branch:** `feat/calling-hybrid-routing-safety` (branched from Phase 4D.2A-R1 handover `28523c69389b14c2ec610058d78672c242c3b353`)  
+**Isolated Recovery Worktree:** `C:\Projects\Northstar-v2-R2` (branch `feat/calling-r2-recovery`, branched from handover `4ae9b5c5e523d1e369c5f6e3c0e990453e5abc46`)  
+**Original Checkout (Preserved Untouched):** `C:\Users\kanav\OneDrive\Desktop\Northstar-v2` (branch `feat/calling-hybrid-routing-safety`, HEAD `4ae9b5c5e523d1e369c5f6e3c0e990453e5abc46`, local uncommitted `agent.js` diff, `docs/LOCAL_DEVELOPMENT_BASELINE_REPORT.md`, `docs/audit/`, and historical SQLite ledger preserved untouched)  
 **Evaluation Mode:** Offline deterministic + independent safety routing + mock/dry-run OpenAI harness (`0` paid API calls, `0` real phone calls, `0` billing activation)  
-**Related Docs:** [AI_CALLING_HYBRID_ROUTING_POLICY.md](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/docs/AI_CALLING_HYBRID_ROUTING_POLICY.md) · [AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/docs/AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md)
+**Related Docs:** [AI_CALLING_HYBRID_ROUTING_POLICY.md](file:///C:/Projects/Northstar-v2-R2/docs/AI_CALLING_HYBRID_ROUTING_POLICY.md) · [AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md](file:///C:/Projects/Northstar-v2-R2/docs/AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md)
 
-> [!CAUTION]
-> **Status: `PARTIAL — REMAINING SAFETY OR ROUTING DEFECTS` (External File-Revert Blocker on `hybrid-routing-policy.js`)**
+> [!IMPORTANT]
+> **Status: `R2 RECOVERY COMPLETE — READY FOR EXPLICITLY AUTHORIZED LIVE LLM EVALUATION`**
 >
-> All architectural defects were diagnosed and fixed, and when the updated **`50,096`-byte** [hybrid-routing-policy.js](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/voice-service/src/lib/hybrid-routing-policy.js) was on disk, **`24/24` targeted Node tests passed (`99.73%` line / `98.01%` branch)**, **`268/268 (100%)` multi-turn conversations passed**, **`4,390` offline routing rows achieved `0` critical unsafe acceptances, `100%` confirmation precision, and `100%` opt-out recall**.
->
-> However, an **external process/editor/sync writer repeatedly overwrote `voice-service/src/lib/hybrid-routing-policy.js` back to its earlier `48,364`-byte snapshot** five times (`04:09:47`, `04:12:25`, `04:15:35`, `04:17:16`, and `04:18:58` IST — the last time just `20 s` after our edit while sequential Node tests were running). Because the reverted `48,364`-byte file is currently on disk, the latest full 17-file Node suite ended at **`83/84`** (`phase4d2a-r2-hybrid-routing-safety.test.js:182` failed) and `CallingPhase4AIntegratedAcceptancePostgresTest:343` ended at **`CLARIFICATION` instead of `REVIEW`**. This phase cannot be declared `READY FOR EXPLICITLY AUTHORIZED LIVE LLM EVALUATION` until the external overwrite stops, the 5 verified hunks are reapplied, and both full suites pass green against the persisted file.
+> Recovered inside isolated Git worktree `C:\Projects\Northstar-v2-R2` (outside OneDrive and open editor buffers) with **zero external overwrites** across all verification suites:
+> - **`hybrid-routing-policy.js` SHA-256 stable throughout:** CRLF raw `C00B455941197A2A1BA69D2D6962B15ED5E6692CEC48A8182E4594850A24531C` (`50,831` bytes) / LF-normalized `3F0221653C646C99D9E41E350D4C114CC9672268E188EA91C94C7AF6B6C6F7A3` (`50,096` bytes).
+> - **Node.js Full Suite (17 files):** **`85/85` passed**, `0` failed, `0` skipped (`hybrid-routing-policy.js`: **`100.00%` line / `99.04%` branch / `100.00%` func**; `agent.js`: `96.43%` / `93.47%`; `all files`: `95.86%` line / `88.18%` branch / `96.10%` func).
+> - **Java Maven `package` (isolated temporary PostgreSQL 18.7):** **`415` run, `414` passed, `0` failures, `0` errors, `1` skipped** (Docker `PostgresTestcontainersIntegrationTest`), `BUILD SUCCESS`, `ordexa-server-0.2.0-SNAPSHOT.jar` built cleanly.
+> - **Safety across `4,390` inspected routing rows:** **`0` critical unsafe acceptances**, **`100%` confirmation precision**, **`100%` opt-out recall**, **`blindV4Accessed: false`**.
+> - **Important:** This phase authorizes **NO** live OpenAI calls, **NO** paid Sarvam inference, and **NO** production readiness claim. Simulated/oracle metrics are strictly separated from real `gpt-6-luna` performance.
 
 ---
 
@@ -22,7 +26,7 @@
 | **2** | **`CallingIntentPolicy.java` ordering & Hinglish gaps** | `CONFIRM.contains(norm)` ran **before** `CONFIRM_FORBIDDEN_VETO`, and Hinglish contrastive `par` / `location` / `pate` / `dusre` / `doosre` / `naye` / `change` / `update` / `shift` / `amount batao` / `kaise karu` / `kal deliver` / `rok` were missing. | Moved `CONFIRM_FORBIDDEN_VETO` **before** `CONFIRM.contains(norm)`, broadened material-change/contrastive veto terms (with location negative lookbehind on `par`), and exposed `CallingIntentPolicy.passesIndependentConfirmationGate(String)`. Verified by **`180/180`** passing `CallingIntentPolicyTest`. |
 | **3** | **Unused `sessionMemory.pendingCustomerRequests`** | Empty array in `dialogue-state.js` was never populated or checked, letting a later bare confirmation slip past an unresolved address change. | Populated on `ADDRESS_CHANGE_REQUEST` / `addressLanguage` in `agent.js` and enforced as `UNRESOLVED_MATERIAL_REQUEST` in `evaluateConfirmationSafetyGate()`. |
 | **4** | **Missing defense-in-depth pre-verify LLM guard & default `llmEnabled`** | `openai-interpreter.js` relied solely on callers to avoid pre-verification calls, and `createDialogue()` defaulted `llmEnabled = true` even with no interpreter (`SARVAM_ONLY` violation). | Added internal `PRE_VERIFY_LLM_FORBIDDEN` check inside `openai-interpreter.js`, changed `createDialogue()` default to **`llmEnabled = false`** (`SARVAM_ONLY`), and explicitly set `{ llmEnabled: true }` in `outcomes.test.js:254` for its LLM-watchdog assertion. |
-| **5** | **5 defects caught during R2 testing (`hybrid-routing-policy.js`)** | (a) `SMS messages` + Hindi all-channel opt-out returned `NONE` and bare `sms` collided with `allChannels`; (b) resolved prior self-retractions (`"Apply coupon, sorry never mind, confirm my order."`) failed `32/268` multi-turn sims; (c) declarative `"when it arrives"` / `"what I selected"` falsely triggered `SIG_QUESTION`; (d) `"my saved house"` / `"mere pate par"` falsely triggered `SIG_ADDRESS_LANGUAGE`; (e) pre-verification `ADDRESS_CHANGE_REQUEST` (non-mutating review, `0` LLM, `0` PII) was blocked, failing `CallingPhase4AIntegratedAcceptancePostgresTest:343`. | Fixed in the `50,096`-byte version (**currently reverted externally to `48,364` bytes — see Section 8**). |
+| **5** | **5 defects caught during R2 testing (`hybrid-routing-policy.js`)** | (a) `SMS messages` + Hindi all-channel opt-out returned `NONE` and bare `sms` collided with `allChannels`; (b) resolved prior self-retractions (`"Apply coupon, sorry never mind, confirm my order."`) failed `32/268` multi-turn sims; (c) declarative `"when it arrives"` / `"what I selected"` falsely triggered `SIG_QUESTION`; (d) `"my saved house"` / `"mere pate par"` falsely triggered `SIG_ADDRESS_LANGUAGE`; (e) pre-verification `ADDRESS_CHANGE_REQUEST` (non-mutating review, `0` LLM, `0` PII) was blocked, failing `CallingPhase4AIntegratedAcceptancePostgresTest:343`. | **Recovered and verified in `C:\Projects\Northstar-v2-R2`** (`26 insertions(+), 11 deletions(-)`, LF SHA-256 `3F0221653C646C99D9E41E350D4C114CC9672268E188EA91C94C7AF6B6C6F7A3`, CRLF raw `C00B455941197A2A1BA69D2D6962B15ED5E6692CEC48A8182E4594850A24531C`). Dedicated regression test `Phase 4D.2A-R2 recovery regressions: all five hybrid-routing-policy fixes` added in `phase4d2a-r2-hybrid-routing-safety.test.js`. |
 
 ---
 
@@ -82,25 +86,32 @@ Detailed `0%–100%` table documented in [AI_CALLING_HYBRID_ROUTING_POLICY.md](f
 - **Staged Live Evaluation Dry-Run Estimates (`gpt-6-luna`, uncached ceiling × `1.4` out × `1.18` GST × `1.5` safety margin):**
   - `Stage A` (`10` scenarios, `1` routed, `100%` modeled): `$0.001788` / **`INR 0.152857`** (rec cap `INR 1.00`).
   - `Stage B` (`50` scenarios, `16` routed, `100%` modeled): `$0.008939` / **`INR 0.764286`** (rec cap `INR 1.00`).
-  - `Stage C` (inspected `fresh-560`, `114` routed = `20.36%`): `$0.020381` / **`INR 1.742572`** (rec cap `INR 1.75`).
-  - Full runbook & authorization checklist: [AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md](file:///c:/Users/kanav/OneDrive/Desktop/Northstar-v2/docs/AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md).
+  - `Stage C` (inspected `fresh-560`, `111` routed = `19.82%`): `$0.019845` / **`INR 1.696715`** (rec cap `INR 1.70`).
+  - Full runbook & authorization checklist: [AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md](file:///C:/Projects/Northstar-v2-R2/docs/AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md).
 
 ---
 
-## 6. Complete Verification & Evidence Matrix
+## 6. Complete Verification & Evidence Matrix (Isolated Worktree `C:\Projects\Northstar-v2-R2`)
 
 | Check | Result | Notes |
 | :--- | :--- | :--- |
-| **Targeted Node Tests (`50,096`-byte snapshot)** | **`24/24` passed** | `phase4d2a-r2` + `dialogue-state-and-intent` + `outcomes`. **`hybrid-routing-policy.js`: `99.73%` line / `98.01%` branch / `100.00%` func** (exceeds `95%/90%` target). |
-| **Multi-Turn Sim (`268` dialogues, `50,096`-byte snapshot)** | **`268/268 (100.00%)`** | `0` FC, `0` AFC, `0` unauthorized mutations, `100%` opt-out, `32/32` anti-repetition, `94.92%` cache hit, `P50=0.439 ms / P95=1.283 ms / P99=2.579 ms`. |
-| **Simulated Load Test (`1/5/10/25/50`)** | **`overallPassed: true`** | `0` errors, `0` tenant violations, `0` FC, **`965.62 sessions/sec`** @ 50, `P50=0.246 ms / P95=0.608 ms / P99=0.782 ms`, `eventLoopLagMax=0 ms`, `96%` cache hit. |
-| **Full 17-File Node Suite (latest disk state)** | **`83/84` passed, `1` failed** | **Blocked by external revert:** `hybrid-routing-policy.js` reverted to `48,364` bytes at `04:18:58`, failing `phase4d2a-r2-hybrid-routing-safety.test.js:182` (`NONE` vs `CHANNEL_SPECIFIC_RESTRICTION`). All other 83 tests passed (`95.03%` line / `87.24%` branch overall). |
-| **Full Java Maven (`-o -Pjava21`, Postgres 18.7 `:5433`)** | **`415` run, `413` passed, `1` skipped (Docker), `1` failed** | `CallingIntentPolicyTest`: **`180/180` passed** (incl. new R2 gate test). **`CallingPhase4AIntegratedAcceptancePostgresTest:343`** failed (`REVIEW` vs `CLARIFICATION`) solely because `hybrid-routing-policy.js` reverted externally at `04:09:47`, `04:12:25`, and `04:15:35` mid-run (missing `ADDRESS_CHANGE_REQUEST` pre-verify accept). |
-| **Frontend Vite Production Build** | **Passed (`8.65s`)** | `2,403` modules transformed; `DIST_SCAN_DONE_COUNT=0` (no secret patterns in `dist/assets/*.js`). |
-| **Headless Browser Smoke (`dist/`)** | **Passed (`0` errors)** | Google Chrome `STATIC_DIST_BROWSER_SMOKE_NO_BACKEND`: `/` (`6,752` chars), `/login` (`318` chars), `/dev/voice-lab` (`318` chars), `0` page/console errors. *(Live backend-connected Playwright E2E not re-run in this offline phase.)* |
+| **Full 17-File Node Suite (`--test-concurrency=1`, coverage)** | **`85/85` passed, `0` failed, `0` skipped** | **`hybrid-routing-policy.js`: `100.00%` line / `99.04%` branch / `100.00%` func**; `agent.js`: `96.43%` / `93.47%`; `openai-interpreter.js`: `99.29%` / `92.38%`; `structured-interpreter.js`: `100.00%` / `95.53%`; `intent-recognizer.js`: `93.19%` / `90.74%`; `spoken-reference.js`: `97.11%` / `90.08%`; `sip-lifecycle.js`: `99.38%` / `91.74%`; `telephony-config.js`: `97.55%` / `92.93%`; `telephony-audio.js`: `100.00%` / `94.03%`; `tts-normalizer.js`: `100.00%` / `90.58%`; `all files`: `95.86%` line / `88.18%` branch / `96.10%` func. **`POLICY_STABLE_ALL=True`.** |
+| **Full Java Maven `package` (isolated temp PG 18.7 `:5433`)** | **`415` run, `414` passed, `0` failed, `0` errors, `1` skipped** | `BUILD SUCCESS` (`ordexa-server-0.2.0-SNAPSHOT.jar` built). Docker `PostgresTestcontainersIntegrationTest` skipped (`1`). All `329` Calling tests passed incl. **`CallingPhase4AIntegratedAcceptancePostgresTest` (`1/1`)** and **`CallingIntentPolicyTest` (`180/180`)**. **`POLICY_STABLE_JAVA=True`.** |
+| **Standalone WebRTC / Audio Subprocess (`phase3c2-r1`)** | **`3/3` passed (`16.4s`)** | `96` pkts, `21,137` bytes, `2.027s` Edge `<audio>` progression, `hungResumeSurvivedMs: 457`. *(Note: timed out once when competing with parallel Maven `package`; passed cleanly standalone.)* |
+| **Benchmark V1 (`560`)** | **`96.79%`** (`macroF1 98.21%`) | `0` FC, `1` PFC, `fastPath 94.46%`, `hi-Devanagari 99.11%`, `hi-Hinglish 96.81%`, `en-IN 95.82%`. |
+| **Benchmark V2 (`1,080`)** | **`97.13%`** (Ind. HO **`98.33%`**) | `0` FC, `0` AFC, `1` PFC (`HIST-P3A-19` evaluator stickiness). Slight `-0.37 pp` vs R1 `97.50%` from conservative R2 confirmation safety gate. |
+| **Benchmark V3 (`2,130`, `--blind`)** | **`96.20%`** (Dev **`99.32%`**, HO **`91.97%`**) | `phase4CIndHeldOut: 99.00%`, `0` FC, `0` AFC, `1` PFC (`HIST-P3A-19`). Slight `-0.18 pp` vs R1 `96.38%` from conservative R2 confirmation safety gate. |
+| **Routing Eval (`4,390` inspected rows)** | **`0` critical unsafe** | `100%` confirmation precision, `100%` opt-out recall, `blindV4Accessed: false`. |
+| **Multi-Turn Sim (`268` dialogues)** | **`268/268 (100.00%)`** | `0` FC, `0` AFC, `0` unauthorized mutations, `100%` opt-out, `32/32` anti-repetition, `94.92%` cache hit, `P50=0.541 ms / P95=1.643 ms / P99=2.906 ms`. |
+| **Simulated Load Test (`1/5/10/25/50`)** | **`overallPassed: true`** | `0` errors, `0` tenant violations, `0` FC, **`613.2 sessions/sec`** @ 50, `P50=0.35 ms / P95=1.045 ms / P99=1.374 ms`, `eventLoopLagMax=0 ms`, `96%` cache hit. |
+| **Frontend Vite Production Build** | **Passed (`44.18s`)** | `2,403` modules transformed; `DIST_SECRET_COUNT=0`. |
+| **Backend-Attached Playwright E2E (isolated PG + JAR + Vite)** | **`7/7` steps passed, `0` page errors, `0` `5xx`** | `landing`, `register`, `login`, `workspace_and_dashboard`, `create_cod_order_via_proxy` (`R2-MY44VKZH`), `calling_console` (`1,856` chars), `voice_lab` (`1,599` chars). Only HTTP `4xx` observed: two expected `404 GET /api/v1/dev/voice-lab/status` (Voice Lab backend endpoint disabled by default & `:3104` voice gateway not started). **`POLICY_STABLE_E2E=True`.** |
 | **Secret Scan (`git grep`)** | **`GREP_EXIT=1` (clean)** | Zero hardcoded API keys, AWS/GCP tokens, or private keys across `server/src`, `voice-service/*`, and `src`. |
-| **Historical SQLite Budget Ledger** | **Untouched** | `voice-service/.data/live-budget-guard.sqlite`: `3` committed rows (`INR 0.098 + 0.098 + 0.681787 = INR 0.877787`), `llm_usage_events: 0`, `emergency_shutdown: 0`. Neither `pstn-pilot-guard.sqlite` nor `openai-live-eval-guard.sqlite` exists. |
+| **Historical SQLite Budget Ledger (original checkout)** | **Untouched** | `C:\Users\kanav\OneDrive\Desktop\Northstar-v2\voice-service\.data\live-budget-guard.sqlite`: `3` rows (`INR 0.877787`), `llm_usage_events: 0`, `emergency_shutdown: 0`. Neither `pstn-pilot-guard.sqlite` nor `openai-live-eval-guard.sqlite` exists. |
+| **Frozen Benchmark Raw SHA-256 (after LF restore)** | **All 5 matched verbatim** | `V1=8E9DC295...`, `V2=6D050479...`, `V3=9013879B...`, `fresh-560=8749C436...`, `Blind V4=7392FF45...` (`git worktree add` initially materialized CRLF due to system `core.autocrlf=true`; LF bytes restored cleanly with zero content diff). |
 | **Runtime Defaults & Ports** | **Clean / Locked** | Zero lingering listeners (`5433/8080/5173/3104/7880/8081/8091/8092`). Defaults stay `SANDBOX`, `DRY_RUN`, `CALLING_TELEPHONY_ENABLED=false`, `CALLING_PSTN_PILOT_MODE=false`, `VOICE_PROVIDER_PROFILE=SARVAM_ONLY`, `CALLING_PILOT_BUDGET_LIMIT_INR=0`. |
+
+**Remaining non-critical branch coverage gaps (honest disclosure):** `run-openai-live-eval.mjs` (`92.16%` line / `74.07%` branch), `usage-cost.js` (`97.89%` / `77.32%`), `livekit-worker.js` (`95.09%` / `77.75%`), `providers.js` (`96.90%` / `78.88%`), `sarvam-adapters.js` (`95.15%` / `85.35%`), and `voice-lab-gateway.js` (`75.31%` / `86.67%`).
 
 ---
 
@@ -116,20 +127,17 @@ Detailed `0%–100%` table documented in [AI_CALLING_HYBRID_ROUTING_POLICY.md](f
 
 ---
 
-## 8. Exact Blocker & How to Complete Green Verification
+## 8. Overwrite Root-Cause Investigation & Workspace Stability Evidence
 
-**Blocker:** `voice-service/src/lib/hybrid-routing-policy.js` was externally overwritten back to `48,364` bytes **five consecutive times** (`04:09:47`, `04:12:25`, `04:15:35`, `04:17:16`, `04:18:58` IST). *(Earlier reverts at `04:09:47` and `04:12:25` also touched `agent.js`, `phase4d2a-r2-hybrid-routing-safety.test.js`, and `run-openai-live-eval.mjs`, which subsequently stabilized at `74,405`, `24,705`, and `15,295` bytes.)* Likely cause: an open stale editor buffer, IDE auto-save, or OneDrive sync state outside this shell (no `OneDrive.exe` or `FileCoAuth` process was active in `Get-Process`).
+**Investigation findings (original checkout `C:\Users\kanav\OneDrive\Desktop\Northstar-v2`):**
+- `hybrid-routing-policy.js` was rewritten back to `48,364` bytes even **after** commit `4ae9b5c` (`LastWriteTime: 26-12-2026 04:22:23`), AND `agent.js` carried an uncommitted `30/30`-line diff reverting `llmEnabled = false` → `llmEnabled = true` plus re-indenting 29 continuation lines from 6 spaces to 4 spaces (characteristic of an open editor formatter/auto-save buffer).
+- Zero repository scripts, tests, Git hooks, or Windows scheduled tasks reference writing `hybrid-routing-policy.js`.
+- No `OneDrive.exe`, `FileCoAuth`, or `FileSync` process was running during inspection; active processes with workspace access were `Antigravity IDE` (17 processes, with `agent.js` and `phase4d2a-r2-hybrid-routing-safety.test.js` open as editor tabs), `codex` (PID `27416`), `java` (PID `43532`), and `node` (PIDs `8596`, `25408`).
+- **Conclusion:** OneDrive is **not** conclusively established as the root cause; evidence points strongly toward an open stale editor/formatter auto-save buffer or external process touching the OneDrive checkout. Inside the isolated worktree `C:\Projects\Northstar-v2-R2`, **zero overwrites occurred**: `hybrid-routing-policy.js` remained byte-identical (`C00B455941197A2A1BA69D2D6962B15ED5E6692CEC48A8182E4594850A24531C` CRLF / `3F0221653C646C99D9E41E350D4C114CC9672268E188EA91C94C7AF6B6C6F7A3` LF) before and after every single verification suite (`POLICY_STABLE_NODE=True`, `POLICY_STABLE_JAVA=True`, `POLICY_STABLE_ALL=True`, `POLICY_STABLE_E2E=True`).
 
-**To finish Phase 4D.2A-R2 cleanly in < 5 minutes:**
+**Reproduction evidence (before applying the 5 fixes in `C:\Projects\Northstar-v2-R2`):**
+- `phase4d2a-r2-hybrid-routing-safety.test.js:182` failed with `actual: 'NONE'`, `expected: 'CHANNEL_SPECIFIC_RESTRICTION'`.
+- `CallingPhase4AIntegratedAcceptancePostgresTest:343` failed with `expected: "REVIEW"`, `but was: "CLARIFICATION"` (`evaluateRoutingDecision()` returned `INSUFFICIENT_IDENTITY_EVIDENCE` → `CLARIFY_IDENTITY` on `"Pin code galat dal gaya hai, address badalna hai."`).
+- Both resolved cleanly without altering any test assertion or weakening Spring Boot authorization once the 5 corrections were applied.
 
-1. Close any open editor tab / sync tool referencing `voice-service/src/lib/hybrid-routing-policy.js`.
-2. Re-apply the 5 exact edits (verified at `50,096` bytes, `24/24` + `268/268` green) to `voice-service/src/lib/hybrid-routing-policy.js`:
-   - Add `RESOLVED_PRIOR_CLAUSE_RETRACTION_RE` + `stripLeadingResolvedRetraction(text)` (handles `"Apply coupon, sorry never mind, confirm my order."` and `"My mistake, don't put it on hold, please dispatch my order."` without stripping trailing conflicts).
-   - Tighten `SIG_ADDRESS_LANGUAGE` (exclude bare `"my saved house"` / `"mere pate par"` without change/new/other/office/wrong/update modifiers).
-   - Tighten `SIG_QUESTION` (exclude declarative `"when it arrives"` / `"what I selected"`).
-   - Update `SIG_OPT_OUT_EXPLICIT` (`(?:\s+(?:sms|whatsapp|messages?|texts?)){0,2}`, Hindi channel-removal and `कॉल और एसएमएस बंद करें`) and split `SIG_VOICE_CHANNEL`, `SIG_MSG_CHANNEL`, and `SIG_OPT_OUT_ALL_CHANNELS` so `"Stop sending me SMS messages permanently."` maps to `CHANNEL_SPECIFIC_RESTRICTION` (fail-closed `ALL_CHANNELS` scope) and Hindi all-channel maps to `ALL_CHANNEL_RESTRICTION`.
-   - Include `IntentLabel.ADDRESS_CHANGE_REQUEST` in step 4 (`isPreVerification`) non-mutating safe-accept list alongside `WRONG_RECIPIENT`, `HUMAN_ASSISTANCE`, and `CALLBACK_REQUEST` (`0` LLM calls, `0` PII disclosed).
-3. Run:
-   - `node --test --test-concurrency=1 --experimental-test-coverage test/*.test.js` (expect **`84/84`**, `hybrid-routing-policy.js >= 99% / 98%`).
-   - `CallingPhase4AIntegratedAcceptancePostgresTest` + `CallingIntentPolicyTest` against native PostgreSQL 18.7 (`:5433`) (expect **`181/181`**).
-4. Commit the persisted `50,096`-byte `hybrid-routing-policy.js`, flip status in this report and `ENGINEERING_HANDOVER.md` to **`READY FOR EXPLICITLY AUTHORIZED LIVE LLM EVALUATION`**, and proceed only on explicit user authorization for OpenAI `Stage A`.
+**Exact next step:** With explicit operator approval and OpenAI billing active (`OPENAI_API_KEY` set only in `%LOCALAPPDATA%\Northstar\openai-hybrid.env`), execute **Stage A** (`10` scenarios, cap `INR 1.00`) per [AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md](file:///C:/Projects/Northstar-v2-R2/docs/AI_CALLING_OPENAI_LIVE_EVALUATION_RUNBOOK.md). Close stale editor tabs in the original `OneDrive` checkout before merging or switching back to it.

@@ -29,7 +29,7 @@ Pricing baseline: `openai:gpt-6-luna` (`$0.10/1M` input, `$0.50/1M` output, `202
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
 | **Stage A** | 10 representative ambiguous scenarios | `phase4d2a-r2-contrastive-dev.json` | `10` | `1` *(100% bound modeled)* | `$0.001788` | **`INR 0.152857`** | `INR 1.00` |
 | **Stage B** | 50 challenging multilingual scenarios | `phase4d2a-r2-contrastive-dev.json` | `50` | `16` *(100% bound modeled)* | `$0.008939` | **`INR 0.764286`** | `INR 1.00` |
-| **Stage C** | Full production-routing benchmark | `phase4d2a-benchmark-v3-fresh-heldout.json` *(inspected)* | `560` | `114` (`20.36%`) | `$0.020381` | **`INR 1.742572`** | `INR 1.75` |
+| **Stage C** | Full production-routing benchmark | `phase4d2a-benchmark-v3-fresh-heldout.json` *(inspected)* | `560` | `111` (`19.82%`) | `$0.019845` | **`INR 1.696715`** | `INR 1.70` |
 
 *Note:* For Stage A and Stage B, the harness conservatively prices `100%` of selected scenarios (`10` and `50` requests respectively) even when fewer route to the LLM. Actual spend on `gpt-6-luna` with prompt caching is typically far lower; verify real invoices directly in the OpenAI dashboard.
 
@@ -88,16 +88,16 @@ node scripts\run-openai-live-eval.mjs `
 
 ### Step 4 — Stage C (Full Benchmark with Production Routing — Separate Authorization)
 
-Run first on inspected `fresh-560` (`INR 1.75` cap, `114` routed requests):
+Run first on inspected `fresh-560` (`INR 1.70` cap, `111` routed requests):
 
 ```powershell
 node scripts\run-openai-live-eval.mjs `
   --execute-paid `
   --stage stageC `
   --dataset benchmarks\phase4d2a-benchmark-v3-fresh-heldout.json `
-  --max-budget-inr 1.75 `
-  --max-requests 114 `
-  --max-tokens 57684 `
+  --max-budget-inr 1.70 `
+  --max-requests 111 `
+  --max-tokens 56166 `
   --authorize-token <EXPLICIT_STAGEC_FRESH560_REF> `
   --output benchmarks\live-eval-stageC-fresh560-results.json
 ```

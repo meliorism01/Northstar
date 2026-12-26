@@ -1,7 +1,7 @@
 {
   "benchmarkVersion": "4D2A.3.0",
   "datasetSha256": "9013879bf2976e746a29d020f9ac24aff0cc9407ec176164e501fd3370d171f7",
-  "evaluatedAt": "2026-12-25T22:36:32.856Z",
+  "evaluatedAt": "2026-12-26T08:03:26.825Z",
   "executionMode": "MEASURED_LOCAL_UNMOCKED_DETERMINISTIC_SARVAM_ONLY",
   "antiContaminationEvidence": {
     "totalScenarios": 2130,
@@ -68,9 +68,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 2130,
-        "p50": 0.187,
-        "p95": 2.075,
-        "p99": 4.285
+        "p50": 0.19,
+        "p95": 2.108,
+        "p99": 3.806
       },
       "byLanguage": {
         "en-IN": {
@@ -1052,9 +1052,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 560,
-        "p50": 0.257,
-        "p95": 3.202,
-        "p99": 16.599
+        "p50": 0.244,
+        "p95": 2.98,
+        "p99": 16.334
       },
       "byLanguage": {
         "en-IN": {
@@ -1489,9 +1489,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 1080,
-        "p50": 0.236,
-        "p95": 2.722,
-        "p99": 6.939
+        "p50": 0.214,
+        "p95": 2.678,
+        "p99": 7.894
       },
       "byLanguage": {
         "en-IN": {
@@ -1991,9 +1991,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 300,
-        "p50": 0.175,
-        "p95": 2.087,
-        "p99": 3.505
+        "p50": 0.173,
+        "p95": 2.72,
+        "p99": 3.976
       },
       "byLanguage": {
         "en-IN": {
@@ -2249,9 +2249,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 440,
-        "p50": 0.113,
-        "p95": 0.471,
-        "p99": 2.356
+        "p50": 0.147,
+        "p95": 0.645,
+        "p99": 1.828
       },
       "byLanguage": {
         "en-IN": {
@@ -2508,9 +2508,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 610,
-        "p50": 0.204,
-        "p95": 0.932,
-        "p99": 2.169
+        "p50": 0.189,
+        "p95": 0.818,
+        "p99": 2.01
       },
       "byLanguage": {
         "en-IN": {

@@ -1,6 +1,6 @@
 {
   "benchmarkVersion": "4C.2.0",
-  "evaluatedAt": "2026-12-25T22:36:31.386Z",
+  "evaluatedAt": "2026-12-26T08:03:25.211Z",
   "executionMode": "MEASURED_LOCAL_UNMOCKED_DETERMINISTIC (ZERO_MOCK_LLM_INFLATION)",
   "liveOpenAiCloudStatus": "UNVERIFIED_OFFLINE_NO_OPENAI_API_KEY",
   "frozenPhase4AIntegrity": {
@@ -60,9 +60,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 1080,
-        "p50": 0.205,
-        "p95": 2.432,
-        "p99": 7.951
+        "p50": 0.218,
+        "p95": 2.53,
+        "p99": 7.928
       },
       "byLanguage": {
         "en-IN": {
@@ -485,9 +485,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 560,
-        "p50": 0.208,
-        "p95": 2.795,
-        "p99": 13.701
+        "p50": 0.24,
+        "p95": 2.815,
+        "p99": 16.453
       },
       "byLanguage": {
         "en-IN": {
@@ -838,9 +838,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 183,
-        "p50": 0.245,
-        "p95": 2.049,
-        "p99": 3.62
+        "p50": 0.271,
+        "p95": 2.595,
+        "p99": 3.592
       },
       "byLanguage": {
         "en-IN": {
@@ -1079,9 +1079,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 220,
-        "p50": 0.188,
-        "p95": 3.278,
-        "p99": 5.396
+        "p50": 0.173,
+        "p95": 2.12,
+        "p99": 3.121
       },
       "byLanguage": {
         "en-IN": {
@@ -1288,9 +1288,9 @@
       "llmInvocationRatePct": 0,
       "classificationLatencyMs": {
         "count": 300,
-        "p50": 0.198,
-        "p95": 1.837,
-        "p99": 2.926
+        "p50": 0.196,
+        "p95": 1.922,
+        "p99": 2.95
       },
       "byLanguage": {
         "en-IN": {
