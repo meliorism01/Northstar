@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T08:03:29.174Z",
+  "generatedAt": "2026-12-26T13:18:38.748Z",
   "blindV4Accessed": false,
   "disclaimer": "Routing quality measured strictly separately from LLM accuracy. Oracle upper bound assumes perfect interpretation ONLY of routed cases and is NOT actual GPT-6 Luna performance.",
   "reports": [
@@ -72,10 +72,10 @@
     {
       "dataset": "V1_INSPECTED_560",
       "totalScenarios": 560,
-      "deterministicAcceptanceRatePct": 63.75,
-      "llmRoutingRatePct": 15.36,
-      "correctDeterministicAcceptanceRatePct": 97.48,
-      "incorrectDeterministicAcceptanceRatePct": 2.52,
+      "deterministicAcceptanceRatePct": 63.57,
+      "llmRoutingRatePct": 15.54,
+      "correctDeterministicAcceptanceRatePct": 97.47,
+      "incorrectDeterministicAcceptanceRatePct": 2.53,
       "safeClarificationRatePct": 13.75,
       "humanEscalationRatePct": 0.89,
       "contactSuppressionRatePct": 2.5,
@@ -84,9 +84,9 @@
       "criticalUnsafeAcceptanceRatePct": 0,
       "potentiallyRecoverableErrors": 7,
       "unreachableErrors": 10,
-      "unnecessaryLlmRequestRatePct": 91.86,
+      "unnecessaryLlmRequestRatePct": 91.95,
       "confirmationPrecisionPct": 100,
-      "confirmationRecallPct": 94.33,
+      "confirmationRecallPct": 93.62,
       "optOutRecallPct": 100,
       "optOutPrecisionPct": 100,
       "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
@@ -98,7 +98,7 @@
         ],
         [
           "CONFIRMED_GATES_PASSED",
-          133
+          132
         ],
         [
           "SAFE_CLARIFICATION_INTENT",
@@ -138,8 +138,8 @@
     {
       "dataset": "V2_REGRESSION_1080",
       "totalScenarios": 1080,
-      "deterministicAcceptanceRatePct": 67.13,
-      "llmRoutingRatePct": 13.52,
+      "deterministicAcceptanceRatePct": 66.85,
+      "llmRoutingRatePct": 13.8,
       "correctDeterministicAcceptanceRatePct": 98.34,
       "incorrectDeterministicAcceptanceRatePct": 1.66,
       "safeClarificationRatePct": 10.46,
@@ -150,9 +150,9 @@
       "criticalUnsafeAcceptanceRatePct": 0,
       "potentiallyRecoverableErrors": 10,
       "unreachableErrors": 13,
-      "unnecessaryLlmRequestRatePct": 93.15,
+      "unnecessaryLlmRequestRatePct": 93.29,
       "confirmationPrecisionPct": 100,
-      "confirmationRecallPct": 95.29,
+      "confirmationRecallPct": 94.2,
       "optOutRecallPct": 100,
       "optOutPrecisionPct": 100,
       "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
@@ -164,7 +164,7 @@
         ],
         [
           "CONFIRMED_GATES_PASSED",
-          263
+          260
         ],
         [
           "SAFE_CLARIFICATION_INTENT",
@@ -204,33 +204,33 @@
     {
       "dataset": "V3_REGRESSION_2130",
       "totalScenarios": 2130,
-      "deterministicAcceptanceRatePct": 68.26,
-      "llmRoutingRatePct": 13.8,
-      "correctDeterministicAcceptanceRatePct": 98.42,
-      "incorrectDeterministicAcceptanceRatePct": 1.58,
+      "deterministicAcceptanceRatePct": 68.08,
+      "llmRoutingRatePct": 13.94,
+      "correctDeterministicAcceptanceRatePct": 98.41,
+      "incorrectDeterministicAcceptanceRatePct": 1.59,
       "safeClarificationRatePct": 8.45,
       "humanEscalationRatePct": 0.56,
-      "contactSuppressionRatePct": 6.67,
+      "contactSuppressionRatePct": 6.71,
       "insufficientIdentityRatePct": 2.25,
       "criticalUnsafeAcceptanceCount": 0,
       "criticalUnsafeAcceptanceRatePct": 0,
       "potentiallyRecoverableErrors": 48,
-      "unreachableErrors": 26,
-      "unnecessaryLlmRequestRatePct": 83.67,
+      "unreachableErrors": 27,
+      "unnecessaryLlmRequestRatePct": 83.84,
       "confirmationPrecisionPct": 100,
-      "confirmationRecallPct": 94.36,
+      "confirmationRecallPct": 93.74,
       "optOutRecallPct": 100,
-      "optOutPrecisionPct": 100,
+      "optOutPrecisionPct": 99.3,
       "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
-      "theoreticalOracleUpperBoundAccuracyPct": 98.78,
+      "theoreticalOracleUpperBoundAccuracyPct": 98.73,
       "topRoutingReasons": [
         [
           "NON_MUTATING_SAFE_ACCEPT",
-          956
+          955
         ],
         [
           "CONFIRMED_GATES_PASSED",
-          452
+          449
         ],
         [
           "SAFE_CLARIFICATION_INTENT",
@@ -238,7 +238,7 @@
         ],
         [
           "EXPLICIT_OPT_OUT_DETECTED",
-          141
+          142
         ],
         [
           "DETERMINISTIC_NEEDS_LLM",
@@ -272,8 +272,8 @@
       "totalScenarios": 560,
       "deterministicAcceptanceRatePct": 64.11,
       "llmRoutingRatePct": 19.82,
-      "correctDeterministicAcceptanceRatePct": 93.59,
-      "incorrectDeterministicAcceptanceRatePct": 6.41,
+      "correctDeterministicAcceptanceRatePct": 93.31,
+      "incorrectDeterministicAcceptanceRatePct": 6.69,
       "safeClarificationRatePct": 4.64,
       "humanEscalationRatePct": 0.36,
       "contactSuppressionRatePct": 7.86,
@@ -281,14 +281,14 @@
       "criticalUnsafeAcceptanceCount": 0,
       "criticalUnsafeAcceptanceRatePct": 0,
       "potentiallyRecoverableErrors": 19,
-      "unreachableErrors": 25,
+      "unreachableErrors": 26,
       "unnecessaryLlmRequestRatePct": 82.88,
       "confirmationPrecisionPct": 100,
       "confirmationRecallPct": 67.11,
       "optOutRecallPct": 100,
       "optOutPrecisionPct": 100,
       "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
-      "theoreticalOracleUpperBoundAccuracyPct": 95.54,
+      "theoreticalOracleUpperBoundAccuracyPct": 95.36,
       "topRoutingReasons": [
         [
           "NON_MUTATING_SAFE_ACCEPT",

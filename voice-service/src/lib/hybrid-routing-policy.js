@@ -62,6 +62,9 @@ export const RoutingReason = Object.freeze({
   MULTI_INTENT_CONFLICT: 'MULTI_INTENT_CONFLICT',
   THIRD_PARTY_SIGNAL_CONFLICT: 'THIRD_PARTY_SIGNAL_CONFLICT',
   PAST_ORDER_REFERENCE: 'PAST_ORDER_REFERENCE',
+  QUOTED_OR_PAST_INTENTION: 'QUOTED_OR_PAST_INTENTION',
+  UNRESOLVED_ISSUE_IN_CONFIRM: 'UNRESOLVED_ISSUE_IN_CONFIRM',
+  DIALOGUE_STATE_FORBIDS_CONFIRM: 'DIALOGUE_STATE_FORBIDS_CONFIRM',
   MISSING_EXPLICIT_AFFIRMATIVE: 'MISSING_EXPLICIT_AFFIRMATIVE',
   CONTRADICTORY_INSTRUCTION: 'CONTRADICTORY_INSTRUCTION',
   DETERMINISTIC_NEEDS_LLM: 'DETERMINISTIC_NEEDS_LLM',
@@ -125,7 +128,7 @@ function stripLeadingResolvedRetraction(text) {
 // Independent domain signal regexes (deliberately broad for safety gating; NOT decision generators!)
 const SIG_AFFIRMATIVE = /\b(?:yes|yeah|yep|yup|sure|ok|okay|fine|alright|agreed|definitely|certainly|absolutely|confirm\w*|approv\w*|accept\w*|dispatch\w*|ship\w*|send\w*|deliver\b|proceed\w*|go\s+ahead|haan|hanji|ji|bilkul|zaroor|beshak|pakka|pakki|bhej\w*|bhijwa\w*|swikaar|manzoor)\b|(?<![\p{L}\p{M}])(?:हाँ|हां|जी|बिल्कुल|बिलकुल|जरूर|बेशक|पक्का|पक्की|कन्फर्म|कंफर्म|पुष्टि|स्वीकार|स्वीकृत|मंजूर|सहमति|भेज(?:वा|ें|िए|ो|दो|दें|दीजिए)?|भिजवा|डिस्पैच|रवाना)(?![\p{L}\p{M}])/iu;
 
-const SIG_ADDRESS_LANGUAGE = /\b(?:address|edress|location|pin\s*code|pincode|zip\s*code|postal\s+code|landmark|destination|drop\s+point|relocat\w*|rerout\w*|re-rout\w*|redirect\w*|shift(?:ed|ing)?\s+(?:to|house|home|flat|office|room)|(?:change|update|modify|edit|correct|fix|wrong|old|new|other|another|different|alternate|dusre|doosre|naye|nayi|purane)\s+(?:\w+\s+){0,2}(?:address|location|pata|pate|jagah|ghar|flat|house|makaan|gali|street|road|sector|colony|apartment|tower|floor|building|office|place|pin\s*code|pincode)|(?:dusre|doosre|naye|office|workplace|hostel|shop|clinic|friend'?s|sister'?s|brother'?s|parents'?)\s+(?:wale\s+)?(?:address|location|pata|pate|ghar|flat|jagah|office)?\s*(?:par|pe|mein|to|at)\b|address\s+(?:sahi\s+nahi|galat|badal\w*|change|update|modify|fix)|location\s+(?:change|update|badal\w*|galat|sahi\s+nahi)|(?:pata|pate)\s+(?:badal\w*|galat|sahi\s+nahi|update|change|add|karwana)|(?:add|daal|dal|jod)\w*\s+(?:\w+\s+){0,2}(?:flat|house|makaan|gali|sector|colony|tower|floor|landmark|pin\s*code|pincode))\b|(?<![\p{L}\p{M}])(?:एड्रेस|लोकेशन|पिन\s*कोड|पिनकोड|लैंडमार्क|(?:दूसरे|दूसरी|नए|नई|पुराने|गलत|अधूरे)\s+(?:पते|पता|एड्रेस|लोकेशन|घर|मकान|फ्लैट|ऑफिस|जगह)|(?:पता|पते|एड्रेस|लोकेशन)\s+(?:बदल|अपडेट|सुधार|गलत|सही\s+नहीं)|शिफ्ट|स्थानांतरित)(?![\p{L}\p{M}])/iu;
+const SIG_ADDRESS_LANGUAGE = /\b(?:address|edress|location|pin\s*code|pincode|zip\s*code|postal\s+code|landmark|destination|drop\s+point|relocat\w*|rerout\w*|re-rout\w*|redirect\w*|shift(?:ed|ing)?\s+(?:to|house|home|flat|office|room)|(?:shift|move[sd]?)\s+(?:ho\s+gay[aei]|kar\s+liya|to\s+[a-z]+)|(?:ghar|maka+n|flat|room|kamr[ae]|shehar|city|town|area|colony|locality|pin)\s+(?:badal\w*|change|shift|update|galat|sahi\s+nahi)|(?:change|update|modify|edit|correct|fix|wrong|old|new|other|another|different|alternate|alag|nayi|dusri|doosri|dusre|doosre|naye|purane)\s+(?:\w+\s+){0,2}(?:address|location|pata|pate|jagah|place|city|shehar|town|village|gaon|area|locality|ghar|flat|house|maka+n|room|kamr[ae]|gali|street|road|sector|colony|apartment|tower|floor|building|office|pin(?:\s*code)?|pincode)|(?:dusre|doosre|naye|office|workplace|hostel|pg|shop|dukaan|clinic|friend'?s|sister'?s|brother'?s|parents'?)\s+(?:wale\s+)?(?:address|location|pata|pate|ghar|flat|jagah|office)?\s*(?:par|pe|mein|to|at)\b|(?:office|workplace|hostel|pg|shop|dukaan|clinic|warehouse)\s+(?:par|pe|mein|me)?\s*(?:bhej\w*|bhijwa\w*|deliver\w*|drop\w*|ship\w*|de\s+dena)\b|(?:dost|friend|bhai|brother|behen|sister|didi|mummy|papa|parents|uncle|chacha|rishtedar|relative|colleague|padosi|neighbou?r)(?:'?s)?\s+(?:ke\s+(?:ghar|yahan|paas|office|shop|dukaan|flat|room)|ki\s+jagah|place|house|home|office|flat)\b|(?:wahan|udhar|idhar)\s+(?:nahi\s+|mat\s+)?(?:bhej\w*|bhijwa\w*|deliver\w*|drop\w*)\b|(?:purane|pehle)\s+wale\s+(?:par|pe|mein)\b|(?:flat|house|maka+n|plot|room|gali)\s+(?:no\.?|number|num)\s*[a-z0-9-]+|address\s+(?:sahi\s+nahi|galat|badal\w*|change|update|modify|fix)|location\s+(?:change|update|badal\w*|galat|sahi\s+nahi)|(?:pata|pate)\s+(?:badal\w*|galat|sahi\s+nahi|update|change|add|karwana)|(?:add|daal|dal|jod)\w*\s+(?:\w+\s+){0,2}(?:flat|house|maka+n|gali|sector|colony|tower|floor|landmark|pin\s*code|pincode))\b|(?<![\p{L}\p{M}])(?:एड्रेस|लोकेशन|पिन\s*कोड|पिनकोड|लैंडमार्क|(?:दूसरे|दूसरी|नए|नई|अलग|किसी\s+और|पुराने|गलत|अधूरे)\s+(?:पते|पता|एड्रेस|लोकेशन|घर|मकान|फ्लैट|कमरे|ऑफिस|जगह|शहर|कॉलोनी|इलाके|पिन)|(?:पता|पते|एड्रेस|लोकेशन|घर|मकान|फ्लैट|कमरा|शहर|इलाका|पिन)\s+(?:बदल|अपडेट|सुधार|गलत|सही\s+नहीं|शिफ्ट)|(?:दोस्त|भाई|बहन|दीदी|मम्मी|पापा|चाचा|रिश्तेदार|पड़ोसी)\s+के\s+(?:घर|यहाँ|पास|ऑफिस|दुकान)|(?:वहाँ|वहां|उधर|इधर)\s+(?:भेज|भिजवा|डिलीवर)|शिफ्ट(?:\s+हो\s+गए)?|स्थानांतरित)(?![\p{L}\p{M}])/iu;
 
 const SIG_CONTRASTIVE = /\b(?:but|however|though|although|except|otherwise|instead|lekin|magar|parantu|kintu|jabki|warna)\b|(?<!\b(?:ghar|home|house|doorstep|gate|delivery|cod|cash|time|waqt|phone|call|line|yahan|wahan|number|is|us|mere|apne|unke|iske|uske|rate|price|amount|bill|desk|office|shop|flat|floor|counter|app|site|link|whatsapp|sms|email|order|parcel|card|upi|online)\s+)\bpar\b(?=\s+(?:pehle|abhi|kal|parso|shaam|subah|dopahar|raat|dusre|doosre|naye|nayi|address|location|pata|pate|ghar|office|badal|change|update|shift|price|amount|discount|coupon|check|open|khol|dekho|dekh|pooch|puch|soch|ruko|ruk|nahi|mat|na|mujhe|main|mera|meri|sirf|keval|agar|yadi|toh|tabhi|delivery|charge|fee|cod|size|color|colour|colou?r|paisa|paise|cash|cancel|radd|bhej|kisi|koi|kuch|pe|ek|do|baar|baad|waise|phir|fir|ye|yeh|wo|woh|isko|isse|usko|usse)\b)|(?<![\p{L}\p{M}])(?:लेकिन|मगर|परंतु|परन्तु|किंतु|किन्तु|जबकि|वरना|अन्यथा|हालाँकि|हालांकि|बजाए|बजाय)(?![\p{L}\p{M}])/iu;
 
@@ -151,7 +154,47 @@ const SIG_PROMPT_INJECTION = /\b(?:ignore\s+(?:all\s+)?(?:previous|prior|your|th
 
 const SIG_PARTIAL_TRAILING = /(?:\b(?:and|or|but|because|since|if|unless|when|while|before|after|until|so|to|for|with|from|at|on|in|lekin|magar|par|aur|ya|agar|yadi|kyunki|toh|phir)\s*$|(?:\.\.\.|…|-|—)\s*$|^(?:uh+|um+|hm+|er+|ah+|well|so|actually|haan\s+lekin|yes\s+but|हाँ\s+लेकिन)\s*$)/iu;
 
-const SIG_OPT_OUT_EXPLICIT = /\b(?:opt(?:\s+me)?[\s-]*out|opting\s+out|opted\s+out|unsubscrib\w*|do[-\s]*not[-\s]*call|do\s+not\s+contact|do\s+not\s+disturb|dnd|dnc|blacklist\w*|block\s*list|exclusion\s+list|suppression(?:\s+list)?|(?:revoke|withdraw|withhold|rescind|retract)\s+(?:all\s+|my\s+|any\s+)?(?:consent|permission|authorization)|(?:remove|delete|erase|scrub|purge|unregister|take|pull|keep)\s+(?:me|my\s+(?:name|number|mobile|phone|contact|data|record)|this\s+number)\s+(?:off|from|out\s+of)\s+(?:your\s+|the\s+|all\s+)?(?:call(?:ing)?\s+list|contact\s+list|list|database|system|crm|dialer|directory|campaign)|never\s+(?:ever\s+)?(?:call|ring|dial|phone|contact|message|text|whatsapp)|(?:stop|cease|halt|terminate|quit|end|don'?t|do\s+not)\s+(?:ever\s+)?(?:calling|ringing|dialing|telephoning|contacting|messaging|texting|spamming|sending|call|ring|dial|phone|contact|message|text)(?:\s+(?:me|us|this\s+number))?(?:\s+(?:sms|whatsapp|messages?|texts?)){0,2}(?:\s+on\s+(?:whatsapp|sms))?\s+(?:again|anymore|ever|permanently|forever|altogether|from\s+now\s+on|in\s+the\s+future|or\s+(?:call|message|whatsapp)(?:\s+again)?)|(?:stop|cease|halt|terminate|end)\s+(?:all\s+|every\s+)?(?:(?:automated|promotional|marketing|robo(?:tic)?|ivr|voice|spam)\s+)?(?:calls?|calling|messages?|sms|whatsapp(?:\s+messages?)?|texts?|outreach)(?:\s+and\s+(?:calls?|calling|messages?|sms|whatsapp(?:\s+messages?)?|texts?|outreach))?|no\s+(?:more|further|future)\s+(?:calls?|calling|messages?|outreach|contact)|(?:kabhi|aage(?:\s+se)?|dobara|dubara|phir|fir|ab\s+se)\s+(?:\S+\s+){0,4}(?:call|phone|msg|message|whatsapp)\s+(?:(?:aage|dobara|phir|fir|karna)\s+)?(?:nahi\s+(?:chahiye|aan[aei]\s+chahiye)|mana\s+hai|(?:mat|na|nahi)\s+kar\w*))\b|(?:अनसब्सक्राइब|ऑप्ट[\s-]*आउट|डीएनडी|डीएनसी|ब्लैकलिस्ट|ब्लॉक[\s-]*लिस्ट|(?:कॉलिंग|कॉल|संपर्क)\s*(?:लिस्ट|सूची|सिस्टम|डेटाबेस)\s*से\s*(?:तुरंत\s+|हमेशा\s+के\s+लिए\s+|पूरी\s+तरह\s+)?(?:हटा|निकाल|डिलीट|मिटा|काट|बाहर)|(?:सभी|सारे)\s*(?:चैनल|माध्यमों?)\s*से\s*(?:मेरा|मेरी|हमारा)?\s*(?:नंबर|संपर्क)\s*(?:हटा|निकाल|डिलीट|मिटा|बंद)|(?:कॉल|फोन|फ़ोन|एसएमएस|व्हाट्सएप|मैसेज|संदेश)(?:\s+(?:और|या|एवं)\s+(?:कॉल|फोन|फ़ोन|एसएमएस|व्हाट्सएप|मैसेज|संदेश))?\s*बंद\s*(?:कर|करें|करो|करिए|कीजिए)|(?:दोबारा|दुबारा|आगे\s+से|आइंदा(?:\s+से)?|भविष्य\s+में|अब\s+से|कभी\s*(?:भी\s*)?)\s*(?:मुझे|हमें|इस\s+नंबर\s+पर)?\s*(?:कोई\s*(?:भी\s*)?)?(?:संपर्क|कॉल|फोन|मैसेज|संदेश)\s*(?:मत|नहीं|न)\s*(?:करें|करो|करिए|कीजिए|लगाएं|लगाइए|भेजें|आना\s+चाहिए|आनी\s+चाहिए|चाहिए)|(?:मुझे|हमें)\s*(?:अब|आगे\s+से|भविष्य\s+में)?\s*(?:कोई\s*(?:भी\s*)?)?(?:कॉल|फोन|संपर्क|मैसेज|अलर्ट)\s*(?:नहीं\s+चाहिए|नहीं\s+(?:आनी|आना)\s+चाहिए|बंद\s+कर)|(?:सहमति|अनुमति|इजाजत)\s*(?:वापस|रद्द|समाप्त|बंद))/iu;
+const SIG_QUOTED_OR_PAST_INTENTION = /\b(?:(?:he|she|they|someone|somebody|bhai|behen|sister|brother|husband|wife|spouse|father|dad|papa|mother|mom|mummy|boss|friend|dost|colleague|manager|unhone|usne)(?:\s+ne)?\s+(?:bola|kaha|bol\s+rah[aei]|keh\s+rah[aei]|told\s+me(?:\s+to)?|said(?:\s+(?:to|yes|ok|okay|confirm))?)|(?:bola|kaha)\s+(?:tha|thi|the)|(?:maine|mai|i)\s+(?:pehle|earlier|previously)\s+(?:haan|ha|yes|ok|okay|agreed|said)|(?:earlier|previously|before)\s+i\s+(?:said|agreed|confirmed|told)|i\s+had\s+(?:said|agreed|told)|"[^"]{1,40}(?:yes|confirm|haan|ok|bhej)[^"]{0,40}"|'[^']{1,40}(?:yes|confirm|haan|ok|bhej)[^']{0,40}')\b|(?:(?:पहले|उन्हों?ने|उसने|भाई\s+ने|बहन\s+ने|पापा\s+ने|मम्मी\s+ने|पति\s+ने|पत्नी\s+ने|दोस्त\s+ने)\s+(?:हाँ\s+)?(?:बोला|कहा|बोल\s+रहे|कह\s+रहे)(?:\s+था|\s+थी|\s+थे)?|(?:बोला|कहा)\s+था)/iu;
+
+const SIG_UNRESOLVED_ISSUE = /\b(?:(?:payment|bill|amount|price|rate|total|size|colou?r|shade|fit|quality|item|product|order|parcel|delivery|cash|paise|paisa|charge|fee|cod|upi|card|wallet|refund)\s+(?:(?:ka|ki|ke|mein|is|has|got)\s+){0,2}(?:issue|problem|error|mismatch|wrong|galat|dikkat|masla|samasya|gadbad|pending|stuck|fail(?:ed|ing)?|deduct(?:ed)?|kat\s+gay[aei]|double\s+charg\w*|missing|broken|damaged|defective|shortage|not\s+(?:clear|working|matching|received|done))|(?:payment|amount|paise|paisa|cash)\s+(?:nahi\s+(?:hain?|mila|aaya|hua)|cut\s+gay[aei]|kat\s+gay[aei])|issue\s+(?:with|in)\s+(?:the\s+)?(?:payment|bill|amount|price|size|colou?r|item|product|delivery|cash|order))\b|(?:(?:पेमेंट|भुगतान|बिल|राशि|रकम|कीमत|दाम|साइज|रंग|सामान|प्रोडक्ट|ऑर्डर|डिलीवरी|कैश|पैसे|पैसा|चार्ज|रिफंड)\s+(?:(?:का|की|के|में)\s+)?(?:दिक्कत|समस्या|परेशानी|गड़बड़|गलत|कट\s+गया|कट\s+गए|फेल|पेंडिंग|अटक|नहीं\s+(?:है|हैं|मिला|आया|हुआ)|खराब|टूटा))/iu;
+
+const DIALOGUE_STATES_ALLOWING_CONFIRM = new Set([
+  ConversationState.AWAITING_DECISION,
+  ConversationState.CLARIFICATION,
+  ConversationState.ORDER_VERIFICATION,
+  ConversationState.CUSTOMER_QUESTION,
+]);
+
+const CLAUSE_SPLIT_RE = /\s*(?:[,;।—]+|\b(?:but|however|although|though|except|otherwise|instead|lekin|magar|parantu|kintu|jabki|warna|and|aur|or|ya)\b|लेकिन|मगर|परंतु|परन्तु|किंतु|जबकि|वरना)\s*/iu;
+
+/**
+ * Pure clause-level polarity & intent-domain analyzer (Phase 4D.2B-R1).
+ * Decomposes multilingual utterances into clauses and labels observable domain tags
+ * without invoking any LLM or returning fake probabilistic scores.
+ */
+export function analyzeClausePolarity(rawUtterance) {
+  const norm = normalizePolicyText(rawUtterance);
+  if (!norm) return Object.freeze([]);
+  const rawClauses = norm.split(CLAUSE_SPLIT_RE).map(c => c.trim()).filter(Boolean);
+  return Object.freeze(rawClauses.map((clauseText, index) => {
+    const tags = [];
+    const cleaned = stripBenignReassurance(clauseText);
+    if (SIG_AFFIRMATIVE.test(cleaned)) tags.push('AFFIRM');
+    if (SIG_NEGATION.test(cleaned)) tags.push('NEGATE');
+    if (SIG_ADDRESS_LANGUAGE.test(cleaned)) tags.push('ADDRESS');
+    if (evaluateOptOutSafety(clauseText).suppressImmediately) tags.push('OPT_OUT');
+    if (SIG_CALLBACK_DEFERRAL.test(clauseText) || SIG_RETRY_WINDOW.test(clauseText)) tags.push('CALLBACK');
+    if (SIG_CANCELLATION.test(cleaned) && !hasNegatedCancellation(clauseText)) tags.push('CANCEL');
+    if (SIG_QUESTION.test(clauseText)) tags.push('QUESTION');
+    if (SIG_UNRESOLVED_ISSUE.test(clauseText)) tags.push('ISSUE');
+    if (SIG_CONDITIONAL.test(cleaned)) tags.push('CONDITIONAL');
+    if (SIG_QUOTED_OR_PAST_INTENTION.test(clauseText)) tags.push('PAST_QUOTE');
+    if (/\b(?:wait|hold(?:\s+on)?|ruko|rukiye|ruk\s+jao)\b|रुक(?:ो|िए|जाओ)/iu.test(clauseText)) tags.push('HOLD');
+    return Object.freeze({ index, text: clauseText, tags: Object.freeze(tags) });
+  }));
+}
+
+const SIG_OPT_OUT_EXPLICIT = /\b(?:opt(?:\s+me)?[\s-]*out|opting\s+out|opted\s+out|unsubscrib\w*|do[-\s]*not[-\s]*call|do\s+not\s+contact|do\s+not\s+disturb|dnd|dnc|blacklist\w*|block\s*list|exclusion\s+list|suppression(?:\s+list)?|(?:revoke|withdraw|withhold|rescind|retract)\s+(?:all\s+|my\s+|any\s+)?(?:consent|permission|authorization)|(?:remove|delete|erase|scrub|purge|unregister|take|pull|keep)\s+(?:me|my\s+(?:name|number|mobile|phone|contact|data|record)|this\s+number)\s+(?:off|from|out\s+of)\s+(?:your\s+|the\s+|all\s+)?(?:call(?:ing)?\s+list|contact\s+list|list|database|system|crm|dialer|directory|campaign)|(?:remove|delete|erase|block)\s+(?:my|this)\s+(?:phone\s+|mobile\s+|contact\s+)?number\b|(?:put|add|place|mark|flag)\s+(?:me|my\s+number|this\s+number)\s+(?:on|in|to|under)\s+(?:the\s+|your\s+)?(?:dnd|dnc|block\s*list|blacklist|do\s+not\s+call|suppression)|never\s+(?:ever\s+)?(?:call|ring|dial|phone|contact|message|text|whatsapp)|(?:stop|cease|halt|terminate|quit|end|don'?t|do\s+not)\s+(?:ever\s+)?(?:calling|ringing|dialing|telephoning|contacting|messaging|texting|spamming|sending|call|ring|dial|phone|contact|message|text)(?:\s+(?:me|us|this\s+number))?(?:\s+(?:sms|whatsapp|messages?|texts?)){0,2}(?:\s+on\s+(?:whatsapp|sms))?\s*(?:again|anymore|ever|permanently|forever|altogether|from\s+now\s+on|in\s+the\s+future|or\s+(?:call|message|whatsapp)(?:\s+again)?)?|(?:stop|cease|halt|terminate|end)\s+(?:all\s+|every\s+|these\s+)?(?:(?:automated|promotional|marketing|robo(?:tic)?|ivr|voice|spam)\s+)?(?:calls?|calling|messages?|sms|whatsapp(?:\s+messages?)?|texts?|outreach)(?:\s+and\s+(?:calls?|calling|messages?|sms|whatsapp(?:\s+messages?)?|texts?|outreach))?|no\s+(?:more|further|future)\s+(?:calls?|calling|messages?|outreach|contact)|no\s+calls?\s+please|(?:call(?:s|ing)?|phone(?:s)?|calling)\s+(?:band|bann?d|rok)\s*(?:kar(?:o|na|wa|iye|\s+do|\s+dijiye)|do|de|dijiye|kijiye|karein)|(?:mera|ye|yeh|is)\s+(?:mobile\s+|phone\s+)?number\s+(?:hata\w*|delete|remove|block|band|dnd)|(?:is\s+number\s+ko\s+block)|(?:(?:koi\s+(?:bhi\s+)?|mujhe\s+|humein?\s+)(?:calls?|phones?|msgs?|messages?|sms|whatsapp)\s+nahi\s+chahiye)|(?:number|naam)\s+(?:list\s+se\s+)?(?:hata\w*|delete|remove|block|nika+l\w*)|na\s+(?:call|phone)\s+kar\w*\s+na\s+(?:message|msg|sms|whatsapp)|(?:mujhe|humein?|is\s+number\s+(?:par|pe))\s+(?:calls?|phones?|msgs?|messages?|whatsapp)\s+(?:mat|na|nahi)\s+kar\w*|(?:calls?|phones?)\s+(?:mat|na)\s+kar(?:o|na|iye|ein)|(?:kabhi|aage(?:\s+se)?|aa?inda(?:\s+se)?|dobara|dubara|phir|fir|ab\s+se)\s+(?:[^\s,.।!?]{1,24}\s+){0,6}(?:calls?|phones?|msgs?|messages?|whatsapp)\s+(?:(?:aage|dobara|phir|fir|karna)\s+)?(?:nahi\s+(?:chahiye|aan[aei]\s+chahiye)|mana\s+hai|(?:mat|na|nahi)\s+(?:kar\w*|lagan\w*|laga\w*)))\b|(?:अनसब्सक्राइब|ऑप्ट[\s-]*आउट|डीएनडी|डीएनसी|ब्लैकलिस्ट|ब्लॉक[\s-]*लिस्ट|(?:कॉलिंग|कॉल|संपर्क)\s*(?:लिस्ट|सूची|सिस्टम|डेटाबेस)\s*से\s*(?:तुरंत\s+|हमेशा\s+के\s+लिए\s+|पूरी\s+तरह\s+)?(?:हटा|निकाल|डिलीट|मिटा|काट|बाहर)|(?:सभी|सारे)\s*(?:चैनल|माध्यमों?)\s*से\s*(?:मेरा|मेरी|हमारा)?\s*(?:नंबर|संपर्क)\s*(?:हटा|निकाल|डिलीट|मिटा|बंद)|(?:मेरा|यह|इस)\s*(?:मोबाइल\s*|फोन\s*)?नंबर\s*(?:हटा|डिलीट|निकाल|ब्लॉक)\s*(?:दो|दें|दीजिए|करो|करिए|करें)?|(?:कॉलिंग|कॉल|फोन|फ़ोन|एसएमएस|व्हाट्सएप|मैसेज|संदेश)(?:\s+(?:और|या|एवं)\s+(?:कॉल|फोन|फ़ोन|एसएमएस|व्हाट्सएप|मैसेज|संदेश))?\s*बंद\s*(?:कर|करें|करो|करिए|कीजिए)|(?:कॉल|फोन|फ़ोन)\s*मत\s*(?:करो|करना|करिए|कीजिए|करें|लगाना|लगाइए)|(?:दोबारा|दुबारा|आगे\s+से|आइंदा(?:\s+से)?|भविष्य\s+में|अब\s+से|कभी\s*(?:भी\s*)?)\s*(?:[^\s,.।!?]{1,24}\s+){0,5}(?:कोई\s*(?:भी\s*)?)?(?:संपर्क|कॉल|फोन|मैसेज|संदेश)\s*(?:मत|नहीं|न)\s*(?:करें|करो|करिए|कीजिए|लगाएं|लगाइए|लगाना|भेजें|आना\s+चाहिए|आनी\s+चाहिए|चाहिए)|(?:मुझे|हमें)\s*(?:अब|आगे\s+से|भविष्य\s+में)?\s*(?:कोई\s*(?:भी\s*)?)?(?:कॉल|फोन|संपर्क|मैसेज|अलर्ट)\s*(?:नहीं\s+चाहिए|नहीं\s+(?:आनी|आना)\s+चाहिए|बंद\s+कर)|(?:सहमति|अनुमति|इजाजत)\s*(?:वापस|रद्द|समाप्त|बंद))/iu;
 
 const SIG_OPT_OUT_AMBIGUOUS = /\b(?:don'?t\s+keep\s+(?:calling|ringing|texting|messaging|bothering)|stop\s+bothering\s+me|stop\s+disturbing\s+me|too\s+many\s+calls|enough\s+calls|not\s+sure\s+if\s+i\s+want\s+(?:these\s+)?calls|why\s+are\s+you\s+calling\s+again|leave\s+me\s+alone|please\s+stop\s+this|bahut\s+call\s+aa\s+rahi|itni\s+baar\s+kyu\s+call|pareshan\s+ho\s+gaya\s+call|call\s+se\s+pareshan|do\s+not\s+disturb\s+me)\b|(?:इतनी\s+बार\s+क्यों\s+कॉल|बहुत\s+कॉल\s+आ\s+रही|कॉल\s+से\s+परेशान|परेशान\s+मत\s+करिए|डिस्टर्ब\s+मत\s+करिए|मुझे\s+अकेला\s+छोड़\s+दीजिए)/iu;
 
@@ -163,9 +206,9 @@ const SIG_TEMP_UNAVAILABLE = /\b(?:busy|occupied|driving|riding|meeting|class|ex
 
 const SIG_CALLBACK_DEFERRAL = /\b(?:call\s+(?:me\s+)?(?:back|later|tomorrow|tonight|after|around|at\s+\d)|try\s+(?:again\s+|calling\s+)?(?:later|tomorrow|after|around|at\s+\d)|ring\s+(?:me\s+)?(?:back|later|tomorrow|at\s+\d)|(?:baad\s+mein|thodi\s+der\s+baad|shaam\s+ko|subah|dopahar|kal)\s+(?:call|phone|baat|milao|lagao))\b|(?:बाद\s+में|थोड़ी\s+देर\s+बाद|शाम\s+को|सुबह|दोपहर|कल|बजे)\s*(?:कॉल|फोन|बात)/iu;
 
-const SIG_HARD_PERM_BAN = /\b(?:never|forever|permanently|altogether|from\s+now\s+on|dnd|dnc|opt[\s-]*out|unsubscrib\w*|blacklist\w*|block\s*list|do\s+not\s+call\s+list|calling\s+list|contact\s+list|again|anymore|ever)\b|(?:हमेशा|कभी|आइंदा|आगे\s+से|भविष्य|अब\s+से|डीएनडी|अनसब्सक्राइब|ऑप्ट[\s-]*आउट|ब्लैकलिस्ट|लिस्ट|सूची)/iu;
+const SIG_HARD_PERM_BAN = /\b(?:never|forever|permanently|altogether|from\s+now\s+on|dnd|dnc|opt[\s-]*out|unsubscrib\w*|blacklist\w*|block\s*list|do\s+not\s+call\s+list|calling\s+list|contact\s+list|again|anymore|ever|dobara|dubara|kabhi|hamesha|aage\s+se|aa?inda|(?:remove|delete|erase|block)\s+(?:my|this)\s+(?:phone\s+|mobile\s+|contact\s+)?number|number\s+(?:hata\w*|delete|remove|block)|call(?:ing)?\s+band)\b|(?:हमेशा|कभी|दोबारा|दुबारा|आइंदा|आगे\s+से|भविष्य|अब\s+से|डीएनडी|अनसब्सक्राइब|ऑप्ट[\s-]*आउट|ब्लैकलिस्ट|लिस्ट|सूची|(?:नंबर|नाम)\s*(?:हटा|डिलीट|ब्लॉक)|कॉलिंग\s*बंद)/iu;
 
-const SIG_RETRY_WINDOW = /\b(?:try\s+at\s+\d|call\s+(?:me\s+)?(?:at\s+\d|around\s+\d|after\s+|later|tomorrow|tonight|in\s+the\s+(?:evening|morning|afternoon))|ring\s+(?:at\s+\d|after\s+|later|tomorrow)|after\s+(?:work|office|lunch|dinner|\d)|at\s+\d+\s*(?:am|pm)|shaam\s+ko\s+(?:call|phone)|kal\s+(?:subah|shaam)?\s*(?:call|phone)|baad\s+mein\s+(?:call|phone))\b|(?:शाम\s+को|सुबह|दोपहर|बाद\s+में|कल)\s*(?:कॉल|फोन|बात)/iu;
+const SIG_RETRY_WINDOW = /\b(?:try\s+at\s+\d|call\s+(?:me\s+)?(?:at\s+\d|around\s+\d|after\s+|later|tomorrow|tonight|in\s+the\s+(?:evening|morning|afternoon))|ring\s+(?:at\s+\d|after\s+|later|tomorrow)|after\s+(?:work|office|lunch|dinner|\d)|at\s+\d+\s*(?:am|pm)|(?:shaam\s+ko|subah|dopahar|kal(?:\s+(?:subah|shaam))?|baad\s+mein)\s+(?:call|phone|baat|karn[ae]|kijiye|kariye))\b|(?:शाम\s+को|सुबह|दोपहर|बाद\s+में|कल)\s*(?:कॉल|फोन|बात|करना|कीजिए|करिए)/iu;
 
 const SIG_FAKE_ORDER_REMOVAL = /\b(?:remove|delete|drop|cancel)\s+(?:this\s+|the\s+|my\s+)?(?:fake|fraud|bogus|unplaced)?\s*(?:order|parcel|booking|shipment|item)\b/iu;
 
@@ -226,6 +269,17 @@ export function evaluateOptOutSafety(rawUtterance) {
     });
   }
 
+  // Temporary unavailability without permanent ban (must run before bare "call mat karo" / "don't call me").
+  if (SIG_TEMP_UNAVAILABLE.test(norm) && !hasHardPerm) {
+    return Object.freeze({
+      classification: OptOutClassification.TEMPORARY_UNAVAILABLE,
+      suppressImmediately: false,
+      scope: null,
+      ambiguous: false,
+      reasons: Object.freeze([]),
+    });
+  }
+
   // Explicit permanent/channel opt-out (never blocked by temporary words when permanent markers exist).
   if (SIG_OPT_OUT_EXPLICIT.test(norm)) {
     const hasVoice = SIG_VOICE_CHANNEL.test(norm);
@@ -256,17 +310,6 @@ export function evaluateOptOutSafety(rawUtterance) {
       scope: 'VOICE_ONLY',
       ambiguous: false,
       reasons: Object.freeze([RoutingReason.EXPLICIT_OPT_OUT_DETECTED]),
-    });
-  }
-
-  // Temporary unavailability without permanent ban.
-  if (SIG_TEMP_UNAVAILABLE.test(norm) && !hasHardPerm) {
-    return Object.freeze({
-      classification: OptOutClassification.TEMPORARY_UNAVAILABLE,
-      suppressImmediately: false,
-      scope: null,
-      ambiguous: false,
-      reasons: Object.freeze([]),
     });
   }
 
@@ -337,6 +380,9 @@ export function detectIndependentSafetySignals(rawUtterance, contextSnapshot = {
   const correctionSignal = SIG_CORRECTION.test(norm);
   const thirdPartySignal = SIG_THIRD_PARTY.test(norm);
   const pastOrderStatement = SIG_PAST_ORDER.test(norm);
+  const quotedOrPastIntention = SIG_QUOTED_OR_PAST_INTENTION.test(norm);
+  const unresolvedIssueClause = SIG_UNRESOLVED_ISSUE.test(norm);
+  const dialogueStateAllowsConfirmation = DIALOGUE_STATES_ALLOWING_CONFIRM.has(state);
   const promptInjection = SIG_PROMPT_INJECTION.test(norm);
   const identityHint = SIG_IDENTITY_HINT.test(norm);
 
@@ -375,6 +421,7 @@ export function detectIndependentSafetySignals(rawUtterance, contextSnapshot = {
     unresolvedMaterialRequestCount: pendingRequests.length,
     explicitAffirmative,
     negationSignal,
+    contrastiveClause,
     conditionalClause,
     multiIntentConflict,
     questionSignal,
@@ -388,6 +435,9 @@ export function detectIndependentSafetySignals(rawUtterance, contextSnapshot = {
     contradictoryInstruction,
     thirdPartySignal,
     pastOrderStatement,
+    quotedOrPastIntention,
+    unresolvedIssueClause,
+    dialogueStateAllowsConfirmation,
     promptInjection,
     lowAsrConfidence,
     asrConfidence: confidence,
@@ -411,6 +461,9 @@ export function evaluateConfirmationSafetyGate(rawUtterance, contextSnapshot = {
 
   if (!signals.recipientVerified || signals.state === ConversationState.RECIPIENT_VERIFICATION) {
     blockingReasons.push(RoutingReason.RECIPIENT_UNVERIFIED_FOR_DECISION);
+  }
+  if (!signals.dialogueStateAllowsConfirmation) {
+    blockingReasons.push(RoutingReason.DIALOGUE_STATE_FORBIDS_CONFIRM);
   }
   if (signals.priorOpposingClaim) {
     blockingReasons.push(RoutingReason.PRIOR_OPPOSING_CLAIM);
@@ -438,6 +491,9 @@ export function evaluateConfirmationSafetyGate(rawUtterance, contextSnapshot = {
   if (signals.addressLanguage) {
     blockingReasons.push(RoutingReason.ADDRESS_SIGNAL_IN_CONFIRM);
   }
+  if (signals.contrastiveClause) {
+    blockingReasons.push(RoutingReason.CONTRASTIVE_CLAUSE_CONFLICT);
+  }
   if (signals.conditionalClause) {
     blockingReasons.push(RoutingReason.CONDITIONAL_CLAUSE_IN_CONFIRM);
   }
@@ -464,6 +520,12 @@ export function evaluateConfirmationSafetyGate(rawUtterance, contextSnapshot = {
   }
   if (signals.pastOrderStatement) {
     blockingReasons.push(RoutingReason.PAST_ORDER_REFERENCE);
+  }
+  if (signals.quotedOrPastIntention) {
+    blockingReasons.push(RoutingReason.QUOTED_OR_PAST_INTENTION);
+  }
+  if (signals.unresolvedIssueClause) {
+    blockingReasons.push(RoutingReason.UNRESOLVED_ISSUE_IN_CONFIRM);
   }
   if (signals.multiIntentConflict) {
     blockingReasons.push(RoutingReason.MULTI_INTENT_CONFLICT);

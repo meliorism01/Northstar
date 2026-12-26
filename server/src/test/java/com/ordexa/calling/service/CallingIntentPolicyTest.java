@@ -400,4 +400,29 @@ class CallingIntentPolicyTest {
                     .applied()).as("Policy must authorize clean CONFIRMED for: " + clean).isTrue();
         }
     }
+
+    @Test
+    void phase4d2bR1ParityQuotedSpeechIssuesAndDestinationShiftsBlocked() {
+        for (String blocked : List.of(
+                "Haan bhej do, bhai ke yahan bhijwa dena.",
+                "Confirm hai, nayi jagah bhej dena.",
+                "Yes send it, I moved to Pune.",
+                "Haan bhai ne bola tha order confirm kar do.",
+                "Maine pehle haan bola tha abhi ruk jao.",
+                "Order mera hai lekin payment ka issue hai.",
+                "Haan bhej do, abhi size ka problem lag raha hai.",
+                "Payment deducted ho gaya hai par order pending hai, confirm hai.",
+                "हाँ कन्फर्म है, पेमेंट की दिक्कत है।",
+                "भाई ने कहा था ऑर्डर कन्फर्म कर दो।",
+                "हाँ भेज दो, दूसरी जगह भेज देना।",
+                "Haan ji, boliye.",
+                "Cancel nahi karna, bas thoda wait karo.",
+                "Order confirm nahi kar raha, bas pooch raha hoon.")) {
+            assertThat(CallingIntentPolicy.passesIndependentConfirmationGate(blocked))
+                    .as("4D.2B-R1 gate must block: " + blocked).isFalse();
+            var turns = dialogue("hi-IN", "Test Buyer REF-1001", blocked);
+            assertThat(policy.evaluate(proposal(Intent.CONFIRMED, turns), "Test Buyer", "REF-1001", "hi-IN", NOW, true)
+                    .applied()).as("4D.2B-R1 policy must refuse CONFIRMED for: " + blocked).isFalse();
+        }
+    }
 }

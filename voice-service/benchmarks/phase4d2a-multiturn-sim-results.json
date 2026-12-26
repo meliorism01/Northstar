@@ -10,12 +10,12 @@
   "antiRepetitionChecked": 32,
   "antiRepetitionPassed": 32,
   "intentAndTurnLatencyMs": {
-    "p50": 0.541,
-    "p95": 1.643,
-    "p99": 2.906
+    "p50": 2.492,
+    "p95": 7.438,
+    "p99": 21.331
   },
   "simulatedBackchannelProcessingMs": {
-    "p95": 0.117
+    "p95": 0.585
   },
   "phraseCacheStats": {
     "entries": 24,
