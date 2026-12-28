@@ -451,6 +451,7 @@ export function VoiceLabPage() {
       statsTimerRef.current = null;
     }
     if (localTrackRef.current) {
+      try { localTrackRef.current.mediaStreamTrack?.stop?.(); } catch { /* ignore */ }
       try { localTrackRef.current.stop(); } catch { /* ignore */ }
       localTrackRef.current = null;
     }
@@ -640,6 +641,17 @@ export function VoiceLabPage() {
       }
       const roundedPeak = Number(peak.toFixed(4));
       const trackLabel = stream.getAudioTracks()[0]?.label || 'Default Mic';
+      if (roundedPeak < 0.0005) {
+        const msg = `MUTED OR SILENT (${trackLabel} · peak RMS ${roundedPeak}) — Check Windows Sound Settings, headset mute switch, or Fn+Mic-Mute key.`;
+        setMicDiag({ status: 'FAILED', detail: msg });
+        setErrorBanner(`Microphone Test Failed: ${msg}`);
+        return { ok: false, peakRms: roundedPeak, label: trackLabel, reason: 'MUTED_OR_SILENT' };
+      }
+      if (roundedPeak < 0.003) {
+        const msg = `LOW LEVEL (${trackLabel} · peak RMS ${roundedPeak}) — Speak louder or increase mic gain.`;
+        setMicDiag({ status: 'WARNING', detail: msg });
+        return { ok: true, peakRms: roundedPeak, label: trackLabel, warning: 'LOW_MIC_LEVEL' };
+      }
       setMicDiag({
         status: 'PASSED',
         detail: `PASSED (${trackLabel} · peak RMS ${roundedPeak})`,
@@ -944,7 +956,7 @@ export function VoiceLabPage() {
         } catch { /* optional */ }
       }
 
-      const lkAudioTrack = new LocalAudioTrack(outboundMediaTrack, undefined, false, audioCtx || undefined);
+      const lkAudioTrack = new LocalAudioTrack(outboundMediaTrack, undefined, true, audioCtx || undefined);
       localTrackRef.current = lkAudioTrack;
       await room.localParticipant.publishTrack(lkAudioTrack, {
         name: 'voice-lab-caller-mic',
@@ -1031,8 +1043,9 @@ export function VoiceLabPage() {
             const epoch = roomRef.current ? (workerState?.telemetry?.turnCount || 0) : 0;
             const elNow = remoteAudioElRef.current;
             const elSec = Number((elNow?.currentTime || next.audioElementCurrentTimeSec || 0).toFixed(2));
-            if (packetsReceived > 0 && (elSec > 0 || next.peakOutputEnergy > 0.005) && !reportedSpeechEpochsRef.current.has(epoch)) {
-              reportedSpeechEpochsRef.current.add(epoch);
+            const reportKey = next.peakOutputEnergy > 0.005 ? `${epoch}:audible` : `${epoch}:start`;
+            if (packetsReceived > 0 && (elSec > 0 || next.peakOutputEnergy > 0.005) && !reportedSpeechEpochsRef.current.has(reportKey)) {
+              reportedSpeechEpochsRef.current.add(reportKey);
               const metricCue = JSON.stringify({
                 type: 'BROWSER_AUDIO_METRIC',
                 turnEpoch: epoch,
@@ -1354,6 +1367,16 @@ export function VoiceLabPage() {
 
   const displayedTurns = workerState?.transcriptTurns || backendSessionDto?.transcriptTurns || [];
   const currentDialogueState = workerState?.dialogueState || backendSessionDto?.status || 'IDLE';
+  const workerInputEnergy = workerState?.workerInputEnergy || workerState?.providerStatus?.sttStats || null;
+  const workerFramesReceived = workerInputEnergy?.framesReceived ?? workerInputEnergy?.framesConsumed ?? 0;
+  const workerFramesForwarded = workerInputEnergy?.framesForwarded ?? workerInputEnergy?.voicedFrames ?? 0;
+  const workerPeakRms = Number(workerInputEnergy?.peakRms ?? 0);
+  const workerRecentRms = Number(workerInputEnergy?.recentRms ?? 0);
+  const vadSpeechDetected = Boolean(workerState?.vadSpeechDetected ?? workerState?.providerStatus?.vadSpeechDetected ?? false);
+  const sttConnStatus = workerState?.sttConnectionStatus || workerState?.providerStatus?.sttConnectionStatus || (activeSession ? 'CONNECTING' : 'IDLE');
+  const lastRecognizedTranscript = workerState?.lastRecognizedTranscript || workerState?.latestSttTranscript || null;
+  const lastSanitizedProviderError = workerState?.lastProviderError || workerState?.providerStatus?.lastProviderError || null;
+  const noMicAudioDetected = Boolean(workerState?.noMicAudioDetected) || (workerFramesReceived >= 40 && workerPeakRms < 0.0003);
   const currentLangDisplay = workerState?.language || backendSessionDto?.language || selectedLang;
   const recognizedIntent = workerState?.recognizedIntent || 'NONE';
   const routingSource = workerState?.routingSource || (selectedMode === 'OFFLINE_DETERMINISTIC' ? 'SPRING_INTENT_POLICY' : 'IDLE');
@@ -1544,7 +1567,7 @@ export function VoiceLabPage() {
                     <span className="text-[10px] font-mono text-slate-600" data-testid="mic-permission-status">{micPermission}</span>
                   </div>
                   {micDiag.detail && (
-                    <div className={`text-[10px] font-mono mt-1 truncate ${micDiag.status === 'PASSED' ? 'text-emerald-700' : micDiag.status === 'FAILED' ? 'text-rose-700' : 'text-slate-500'}`} data-testid="mic-diag-result">
+                    <div className={`text-[10px] font-mono mt-1 break-words ${micDiag.status === 'PASSED' ? 'text-emerald-700' : micDiag.status === 'WARNING' ? 'text-amber-700' : micDiag.status === 'FAILED' ? 'text-rose-700' : 'text-slate-500'}`} data-testid="mic-diag-result">
                       {micDiag.detail}
                     </div>
                   )}
@@ -1770,6 +1793,70 @@ export function VoiceLabPage() {
                   <div className="w-full h-2 bg-slate-100 rounded overflow-hidden mt-1">
                     <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100, outputEnergy * 240)}%` }} />
                   </div>
+                </div>
+              </div>
+
+              {/* Phase 4D.4-R1 Live Inbound Audio Diagnostics (Always Visible) */}
+              <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50 space-y-2 text-[11px]" data-testid="live-inbound-diagnostics">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold uppercase tracking-wider text-slate-700 text-[10px]">
+                    Live Inbound Audio Diagnostics
+                  </span>
+                  <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                    sttConnStatus === 'CONNECTED' || sttConnStatus === 'SIMULATED'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : sttConnStatus === 'ERROR'
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-slate-200 text-slate-700'
+                  }`} data-testid="diag-stt-status">
+                    STT: {sttConnStatus}
+                  </span>
+                </div>
+
+                {noMicAudioDetected && (
+                  <div className="bg-rose-50 border border-rose-300 text-rose-900 rounded px-2.5 py-1.5 text-[11px]" data-testid="no-mic-audio-warning">
+                    <strong>NO MICROPHONE AUDIO REACHING WORKER</strong> (peak RMS {workerPeakRms} across {workerFramesReceived} frames).
+                    Check Windows Sound Settings, headset mute switch, or laptop Fn+Mic-Mute key.
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 font-mono text-[10px]">
+                  <div className="bg-white border border-slate-200 rounded px-2 py-1">
+                    <span className="block font-sans text-slate-500">Microphone Energy</span>
+                    <strong data-testid="diag-mic-energy">{inputEnergy} (pk {webrtcStats.peakInputEnergy ?? 0})</strong>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded px-2 py-1">
+                    <span className="block font-sans text-slate-500">Worker Input Energy</span>
+                    <strong data-testid="diag-worker-energy">{workerRecentRms} (pk {workerPeakRms} · {workerFramesForwarded}/{workerFramesReceived} fwd)</strong>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded px-2 py-1">
+                    <span className="block font-sans text-slate-500">VAD Speech Detected</span>
+                    <strong data-testid="diag-vad-detected" className={vadSpeechDetected ? 'text-emerald-700' : 'text-slate-700'}>
+                      {vadSpeechDetected ? 'YES (SPEAKING)' : 'NO'}
+                    </strong>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded px-2 py-1">
+                    <span className="block font-sans text-slate-500">STT Connection</span>
+                    <strong data-testid="diag-stt-connection">{sttConnStatus}</strong>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded px-2 py-1">
+                    <span className="block font-sans text-slate-500">Dialogue State</span>
+                    <strong data-testid="diag-dialogue-state">{currentDialogueState}</strong>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded px-2 py-1">
+                    <span className="block font-sans text-slate-500">Last Provider Error</span>
+                    <strong data-testid="diag-provider-error" className={lastSanitizedProviderError ? 'text-rose-700 break-words' : 'text-emerald-700'}>
+                      {lastSanitizedProviderError ? `${lastSanitizedProviderError.stage}: ${lastSanitizedProviderError.message}` : 'None'}
+                    </strong>
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded px-2 py-1 font-mono text-[10px]">
+                  <span className="font-sans text-slate-500 mr-1.5">Last Recognized Transcript:</span>
+                  <strong data-testid="diag-last-transcript">
+                    {lastRecognizedTranscript?.text
+                      ? `${lastRecognizedTranscript.text} (${lastRecognizedTranscript.isFinal === false ? 'interim' : 'final'})`
+                      : '—'}
+                  </strong>
                 </div>
               </div>
             </div>

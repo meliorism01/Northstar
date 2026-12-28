@@ -65,6 +65,9 @@ const PROMPTS = Object.freeze({
     shortFollowupConfirm: 'Would you like to confirm this order now?',
     silenceCheck1: 'Hello, can you hear me clearly? Just let me know when you are ready.',
     silenceCheck2: 'Hello, are you still on the line? Should we proceed or call back later?',
+    micSilentCheck1: 'I am not receiving any audio from your microphone yet. Please check if your microphone is muted.',
+    unintelligiblePrompt: 'I heard you speaking, but could not catch the words clearly. Could you please repeat that?',
+    sttUnavailableClose: 'Sorry, speech recognition is temporarily unavailable, so I am ending this call safely.',
   }),
   'hi-IN': Object.freeze({
     greeting: 'नमस्ते, मैं नॉर्थस्टार की स्वचालित सहायक हूँ। यह कॉल रिकॉर्ड हो सकती है। कृपया अपना पूरा नाम और ऑर्डर नंबर बताइए। ओटीपी न बताएँ।',
@@ -90,6 +93,9 @@ const PROMPTS = Object.freeze({
     shortFollowupConfirm: 'क्या आप यह ऑर्डर कन्फर्म करना चाहते हैं?',
     silenceCheck1: 'हैलो, क्या आपको मेरी आवाज़ आ रही है? तैयार हों तो कृपया बताइए।',
     silenceCheck2: 'हैलो, क्या आप अभी लाइन पर हैं? क्या हम आगे बढ़ें या बाद में कॉल करें?',
+    micSilentCheck1: 'मुझे आपके माइक्रोफ़ोन से कोई आवाज़ नहीं मिल रही है। कृपया देखें कि माइक्रोफ़ोन म्यूट तो नहीं है।',
+    unintelligiblePrompt: 'मुझे आपकी आवाज़ आई, पर शब्द साफ़ समझ नहीं आए। कृपया एक बार दोबारा बोलिए।',
+    sttUnavailableClose: 'माफ़ कीजिए, अभी आवाज़ पहचान सेवा उपलब्ध नहीं है। मैं यह कॉल सुरक्षित रूप से समाप्त कर रही हूँ।',
   }),
 });
 
@@ -404,6 +410,7 @@ export const STATIC_ALLOWED_PROMPT_TEXTS = Object.freeze((() => {
       'holdPatiently', 'languageSwitchPreVerify', 'languageSwitchPostVerify',
       'audioIssueRepeatPreVerify', 'audioIssueRepeatPostVerify', 'postVerifyCallerInfo',
       'shortFollowupConfirm', 'silenceCheck1', 'silenceCheck2',
+      'micSilentCheck1', 'unintelligiblePrompt', 'sttUnavailableClose',
     ]) {
       set.add(p[key]);
     }
@@ -551,6 +558,9 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
         return isVerified ? p.audioIssueRepeatPostVerify : p.audioIssueRepeatPreVerify;
       case 'SILENCE_CHECK_1': return p.silenceCheck1;
       case 'SILENCE_CHECK_2': return p.silenceCheck2;
+      case 'MIC_SILENT_CHECK_1': return p.micSilentCheck1;
+      case 'UNINTELLIGIBLE_REPEAT': return p.unintelligiblePrompt;
+      case 'STT_UNAVAILABLE_CLOSE': return p.sttUnavailableClose;
       case 'CLARIFY_NEGATED_CANCEL': return p.clarifyNegatedCancel;
       case 'CLARIFY_CONDITIONAL': return p.clarifyConditional;
       case 'CLARIFY_INTENT':
@@ -1286,14 +1296,16 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
       return stopMs;
     },
 
-    async handleSilenceTimeout(speakFn = null) {
+    async handleSilenceTimeout(speakFn = null, { noMicAudio = false } = {}) {
       if (!listening || isTerminalState(sessionCtx.state) || sessionCtx.state === ConversationState.CLOSING) {
         return { action: 'IGNORED', silenceChecksIssued: sessionCtx.sessionMemory.silenceChecksIssued };
       }
       sessionCtx.sessionMemory.silenceChecksIssued++;
       const count = sessionCtx.sessionMemory.silenceChecksIssued;
       if (count <= 2) {
-        const checkKind = count === 1 ? 'SILENCE_CHECK_1' : 'SILENCE_CHECK_2';
+        const checkKind = count === 1
+          ? (noMicAudio ? 'MIC_SILENT_CHECK_1' : 'SILENCE_CHECK_1')
+          : 'SILENCE_CHECK_2';
         const lang = activePromptLang();
         const checkText = resolvePromptText(checkKind, lang);
         // Keep transcript pair alignment valid by not injecting duplicate un-paired AGENT turns;
@@ -1313,10 +1325,44 @@ export function createDialogue(ctx, deliver, finish, options = {}) {
             turnEpoch,
           });
         }
-        return { action: checkKind, text: checkText, lang, silenceChecksIssued: count };
+        return { action: checkKind, text: checkText, lang, silenceChecksIssued: count, noMicAudio: Boolean(noMicAudio) };
       }
-      await propose('NO_ANSWER', {}, { recognitionSource: 'WATCHDOG', failureReason: 'SILENCE_TIMEOUT' });
-      return { action: 'PROPOSE_NO_ANSWER', silenceChecksIssued: count };
+      await propose('NO_ANSWER', {}, { recognitionSource: 'WATCHDOG', failureReason: noMicAudio ? 'NO_MICROPHONE_AUDIO' : 'SILENCE_TIMEOUT' });
+      return { action: 'PROPOSE_NO_ANSWER', silenceChecksIssued: count, noMicAudio: Boolean(noMicAudio) };
+    },
+
+    async handleSpeechWithoutTranscript(speakFn = null) {
+      if (!listening || isTerminalState(sessionCtx.state) || sessionCtx.state === ConversationState.CLOSING) {
+        return { action: 'IGNORED', emptyTranscriptRecoveries: sessionCtx.sessionMemory.emptyTranscriptRecoveries || 0 };
+      }
+      const nextCount = (sessionCtx.sessionMemory.emptyTranscriptRecoveries || 0) + 1;
+      sessionCtx.sessionMemory.emptyTranscriptRecoveries = nextCount;
+      if (nextCount <= 2) {
+        const lang = activePromptLang();
+        const checkText = resolvePromptText('UNINTELLIGIBLE_REPEAT', lang);
+        sessionCtx.previousAgentQuestion = {
+          kind: 'UNINTELLIGIBLE_REPEAT',
+          text: checkText,
+          language: lang,
+          turnIndex: turns.length - 1,
+        };
+        if (typeof speakFn === 'function') {
+          await speakFn(checkText, {
+            kind: 'UNINTELLIGIBLE_REPEAT',
+            cacheKind: 'UNINTELLIGIBLE_REPEAT',
+            lang,
+            interruptible: true,
+            turnEpoch,
+          });
+        }
+        return { action: 'UNINTELLIGIBLE_REPEAT', text: checkText, lang, emptyTranscriptRecoveries: nextCount };
+      }
+      await propose('UNCERTAIN', {}, { recognitionSource: 'WATCHDOG', failureReason: 'EMPTY_TRANSCRIPT_RECOVERY' });
+      return { action: 'PROPOSE_UNCERTAIN', emptyTranscriptRecoveries: nextCount };
+    },
+
+    resolveStaticPrompt(kind, lang = activePromptLang()) {
+      return resolvePromptText(kind, lang);
     },
 
     notifyDisconnected() {

@@ -511,11 +511,56 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   let audioFramesGenerated = false;
   let conversationEstablishedRecorded = false;
   let lastProviderError = null;
+  let vadSpeechDetected = false;
+  let transcriptReceivedThisSpeech = false;
+  let lastRecognizedTranscript = null;
+  let lastDiagnosticWarning = null;
+  let sttFailureHandled = false;
+  let speechEndedAwaitingTranscriptTimer = null;
+  let labTelemetryTimer = null;
   let clientAudioReadyAtIso = null;
   let resolveClientAudioReady = null;
   const clientAudioReadyPromise = new Promise(resolve => { resolveClientAudioReady = resolve; });
   const browserAudioSnapshots = [];
   const workerSessionStartedIso = new Date().toISOString();
+
+  function computeInboundAudioDiagnostics() {
+    const sttStats = typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null;
+    const framesReceived = sttStats?.framesReceived ?? sttStats?.framesConsumed ?? 0;
+    const peakRms = sttStats?.peakRms ?? 0;
+    const recentRms = sttStats?.recentRms ?? 0;
+    const noMicAudioDetected = Boolean(sttStats && typeof sttStats.framesReceived === 'number' && framesReceived >= 40 && peakRms < 0.0003);
+    let sttConnectionStatus = 'UNKNOWN';
+    if (readiness.simulatedProviders) {
+      sttConnectionStatus = 'SIMULATED';
+    } else if (lastProviderError?.stage?.includes('STT')) {
+      sttConnectionStatus = 'ERROR';
+    } else if (sttStats?.wsConnected === true) {
+      sttConnectionStatus = 'CONNECTED';
+    } else if ((sttStats?.wsOpenCount ?? 0) > 0 && sttStats?.wsConnected === false) {
+      sttConnectionStatus = 'CLOSED';
+    } else if ((sttStats?.wsConnectAttempts ?? 0) > 0) {
+      sttConnectionStatus = 'OPENING';
+    }
+    const warning = noMicAudioDetected
+      ? 'NO_MICROPHONE_AUDIO_DETECTED'
+      : (lastDiagnosticWarning || null);
+    return {
+      sttStats,
+      noMicAudioDetected,
+      sttConnectionStatus,
+      lastDiagnosticWarning: warning,
+      vadSpeechDetected: Boolean(vadSpeechDetected || sttStats?.vadSpeechDetected),
+      workerInputEnergy: {
+        recentRms,
+        peakRms,
+        framesReceived,
+        framesForwarded: sttStats?.framesForwarded ?? sttStats?.voicedFrames ?? 0,
+        framesSuppressedByEchoGate: sttStats?.framesSuppressedByEchoGate ?? 0,
+        silentFramesSkipped: sttStats?.silentFramesSkipped ?? 0,
+      },
+    };
+  }
 
   const persistSessionForensics = (stageLabel) => {
     if (!isLabSession && !readiness.liveBillable) return;
@@ -548,7 +593,17 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         dialogueState: snap?.state || 'INITIALIZING',
         cleanupStatus: cleanedUp ? 'CLEANED_UP' : 'ACTIVE',
         ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
-        sttStats: typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null,
+        ...(() => {
+          const diag = computeInboundAudioDiagnostics();
+          return {
+            sttStats: diag.sttStats,
+            sttConnectionStatus: diag.sttConnectionStatus,
+            vadSpeechDetected: diag.vadSpeechDetected,
+            noMicAudioDetected: diag.noMicAudioDetected,
+            lastDiagnosticWarning: diag.lastDiagnosticWarning,
+            lastRecognizedTranscript,
+          };
+        })(),
         browserAudioSnapshots: browserAudioSnapshots.slice(-6),
         usage: usageSnap,
         estimatedPreGstInr: preGstInr,
@@ -596,6 +651,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     };
   };
 
+  let handleSttUnavailable = async () => {};
+
   // Acoustic self-echo & pre-answer SIP early-media guard:
   // 1. On SIP/PSTN calls prior to `sip.callStatus === 'active'`, suppresses 100% of carrier ringback / caller-tunes.
   // 2. Outside active TTS (after answer), returns `false` unconditionally so quiet customer speech is never discarded.
@@ -629,7 +686,13 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         sarvamSttDeps: deps.sarvamSttDeps,
         shouldSuppressAudioFrame,
         onProviderRequest: markProviderRequestInitiated,
-        onProviderError: e => recordProviderError(e?.stage || 'STT', e?.message),
+        onProviderError: e => {
+          recordProviderError(e?.stage || 'STT', e?.message);
+          void publishLabState('PROVIDER_ERROR');
+          if ((e?.stage || '').includes('STT') && !readiness.simulatedProviders && (isLabSession || maxProviderRetries === 0)) {
+            void handleSttUnavailable(e?.message || 'STT WebSocket error');
+          }
+        },
       });
       llmInstance = buildLLM(plugins, effectiveEnv, {
         fakeLlmOptions: deps.fakeLlmOptions,
@@ -670,16 +733,25 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
 
   let speechSeq = 0;
   let lastSpeechEndedAtMs = null;
+  let lastSeenExplicitConfEvents = 0;
   let participantConnected = true;
   let cleanedUp = false;
   let sessionDeadline = null;
   let classifyDeadline = null;
   let silenceTimer = null;
-  const silenceCheckMs = Number(deps.silenceCheckMs ?? env.CALLING_SILENCE_CHECK_MS ?? 0);
+  const defaultSilenceCheckMs = (isLabSession && !deps.createSession) ? 10_000 : 0;
+  const silenceCheckMs = Number(deps.silenceCheckMs ?? env.CALLING_SILENCE_CHECK_MS ?? defaultSilenceCheckMs);
+  const emptyTranscriptTimeoutMs = Number(deps.emptyTranscriptTimeoutMs ?? env.CALLING_EMPTY_TRANSCRIPT_TIMEOUT_MS ?? 6000);
   function disarmSilenceTimer() {
     if (silenceTimer) {
       clearTimeout(silenceTimer);
       silenceTimer = null;
+    }
+  }
+  function clearEmptyTranscriptTimer() {
+    if (speechEndedAwaitingTranscriptTimer) {
+      clearTimeout(speechEndedAwaitingTranscriptTimer);
+      speechEndedAwaitingTranscriptTimer = null;
     }
   }
   function armSilenceTimer() {
@@ -688,8 +760,14 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     silenceTimer = setTimeout(async () => {
       silenceTimer = null;
       if (cleanedUp || !participantConnected) return;
-      const outcome = await dialogue.handleSilenceTimeout?.(speak);
-      if (outcome?.action === 'SILENCE_CHECK_1' || outcome?.action === 'SILENCE_CHECK_2') {
+      const diag = computeInboundAudioDiagnostics();
+      if (diag.noMicAudioDetected) {
+        lastDiagnosticWarning = 'NO_MICROPHONE_AUDIO_DETECTED';
+      }
+      const outcome = await dialogue.handleSilenceTimeout?.(speak, { noMicAudio: diag.noMicAudioDetected });
+      persistSessionForensics(diag.noMicAudioDetected ? 'NO_MIC_AUDIO_CHECK' : 'SILENCE_CHECK');
+      void publishLabState(diag.noMicAudioDetected ? 'NO_MIC_AUDIO_WARNING' : 'SILENCE_CHECK');
+      if (outcome?.action === 'SILENCE_CHECK_1' || outcome?.action === 'MIC_SILENT_CHECK_1' || outcome?.action === 'SILENCE_CHECK_2') {
         armSilenceTimer();
       }
     }, silenceCheckMs);
@@ -706,6 +784,15 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       const labTurns = dialogue.labTranscriptTurns() || [];
       const lastCustTurn = [...labTurns].reverse().find(t => t.role === 'CUSTOMER') || null;
       const intCount = snap.interruptionState?.interruptionCount || 0;
+      const diag = computeInboundAudioDiagnostics();
+      const fallbackTranscript = lastCustTurn ? {
+        text: lastCustTurn.text,
+        isFinal: true,
+        language: lastCustTurn.language,
+        turnIndex: lastCustTurn.turnIndex,
+        confidence: typeof lastCustTurn.confidence === 'number' ? lastCustTurn.confidence : null,
+        asrConfidenceProvided: typeof lastCustTurn.confidence === 'number',
+      } : null;
       const payload = JSON.stringify({
         type: 'VOICE_LAB_STATE',
         eventKind,
@@ -714,6 +801,11 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         providerProfile: readiness.providerProfile,
         selectedModels: readiness.selectedModels,
         simulatedProviders: readiness.simulatedProviders,
+        vadSpeechDetected: diag.vadSpeechDetected,
+        sttConnectionStatus: diag.sttConnectionStatus,
+        workerInputEnergy: diag.workerInputEnergy,
+        noMicAudioDetected: diag.noMicAudioDetected,
+        lastDiagnosticWarning: diag.lastDiagnosticWarning,
         providerStatus: {
           stt: readiness.sttModelKey,
           llm: readiness.llmModelKey,
@@ -722,7 +814,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
           providerRequestInitiated,
           audioFramesGenerated,
           lastProviderError,
-          sttStats: typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null,
+          sttConnectionStatus: diag.sttConnectionStatus,
+          vadSpeechDetected: diag.vadSpeechDetected,
+          sttStats: diag.sttStats,
           ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
         },
         lastProviderError,
@@ -731,13 +825,8 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         language: snap.languagePreference,
         recognizedIntent: snap.latestCustomerIntent?.label || null,
         routingSource: snap.latestCustomerIntent?.source || null,
-        latestSttTranscript: lastCustTurn ? {
-          text: lastCustTurn.text,
-          language: lastCustTurn.language,
-          turnIndex: lastCustTurn.turnIndex,
-          confidence: typeof lastCustTurn.confidence === 'number' ? lastCustTurn.confidence : null,
-          asrConfidenceProvided: typeof lastCustTurn.confidence === 'number',
-        } : null,
+        latestSttTranscript: fallbackTranscript,
+        lastRecognizedTranscript: lastRecognizedTranscript || fallbackTranscript,
         interruptionCount: intCount,
         interruptionRecovery: {
           interruptionCount: intCount,
@@ -934,6 +1023,11 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     clearTimeout(sessionDeadline);
     clearTimeout(classifyDeadline);
     disarmSilenceTimer();
+    clearEmptyTranscriptTimer();
+    if (labTelemetryTimer) {
+      clearInterval(labTelemetryTimer);
+      labTelemetryTimer = null;
+    }
     if (isSipSession && sipAnsweredAtMs !== null) {
       usageTracker.addTelephonySeconds(Math.max(0, (nowMs() - sipAnsweredAtMs) / 1000));
       sipAnsweredAtMs = null;
@@ -1065,6 +1159,32 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
   );
   dialogueRef = dialogue;
 
+  handleSttUnavailable = async (rawReason) => {
+    if (sttFailureHandled || cleanedUp || !participantConnected) return;
+    const snapNow = dialogue.snapshot();
+    if (snapNow.state === 'CLOSING' || snapNow.state === 'COMPLETED' || snapNow.state === 'TERMINATED') return;
+    sttFailureHandled = true;
+    lastDiagnosticWarning = 'STT_PROVIDER_UNAVAILABLE';
+    terminationReason = 'STT_PROVIDER_UNAVAILABLE';
+    disarmSilenceTimer();
+    clearEmptyTranscriptTimer();
+    persistSessionForensics('STT_PROVIDER_UNAVAILABLE');
+    void publishLabState('PROVIDER_ERROR');
+    try {
+      const msg = dialogue.resolveStaticPrompt?.('STT_UNAVAILABLE_CLOSE', dialogue.activeLanguage()) ||
+        'Sorry, speech recognition is temporarily unavailable, so I am ending this call safely.';
+      await Promise.race([
+        speak(msg, { kind: 'STT_UNAVAILABLE_CLOSE', cacheKind: 'STT_UNAVAILABLE_CLOSE', lang: dialogue.activeLanguage(), interruptible: false }),
+        new Promise(r => setTimeout(r, Math.min(closingTimeoutMs, 5000))),
+      ]);
+    } catch {
+      // Proceed to graceful session termination even if TTS fails too
+    }
+    if (!cleanedUp) {
+      await dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'SYSTEM', failureReason: 'STT_PROVIDER_UNAVAILABLE' });
+    }
+  };
+
   if (typeof jobCtx.room?.on === 'function') {
     if (isSipSession) {
       jobCtx.room.on('participantAttributesChanged', (_changed, participant) => {
@@ -1185,15 +1305,50 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     // Real `@livekit/agents` 1.2.6 event names:
     session.on('user_state_changed', evt => {
       if (evt?.newState === 'speaking') {
+        vadSpeechDetected = true;
+        transcriptReceivedThisSpeech = false;
+        clearEmptyTranscriptTimer();
         disarmSilenceTimer();
         void interruptActiveSpeech(nowMs());
+        void publishLabState('VAD_SPEECH_START');
       } else if (evt?.oldState === 'speaking' && evt?.newState !== 'speaking') {
+        vadSpeechDetected = false;
         lastSpeechEndedAtMs = nowMs();
+        void publishLabState('VAD_SPEECH_END');
+        const lastTrRecent = lastRecognizedTranscript && (Date.now() - lastRecognizedTranscript.atMs) < 2500;
+        if (!transcriptReceivedThisSpeech && !lastTrRecent && !cleanedUp && participantConnected && emptyTranscriptTimeoutMs > 0) {
+          clearEmptyTranscriptTimer();
+          speechEndedAwaitingTranscriptTimer = setTimeout(async () => {
+            speechEndedAwaitingTranscriptTimer = null;
+            if (cleanedUp || !participantConnected || transcriptReceivedThisSpeech || sttFailureHandled) return;
+            const diag = computeInboundAudioDiagnostics();
+            if (diag.workerInputEnergy.framesForwarded > 0 || readiness.simulatedProviders) {
+              lastDiagnosticWarning = 'SPEECH_DETECTED_NO_TRANSCRIPT';
+              await dialogue.handleSpeechWithoutTranscript?.(speak);
+              persistSessionForensics('EMPTY_TRANSCRIPT_RECOVERY');
+              void publishLabState('EMPTY_TRANSCRIPT_RECOVERY');
+            }
+          }, emptyTranscriptTimeoutMs);
+          speechEndedAwaitingTranscriptTimer.unref?.();
+        }
       }
     });
     session.on('user_input_transcribed', evt => {
       const tr = evt?.transcript ? String(evt.transcript).trim() : '';
-      if (tr.length >= 1) disarmSilenceTimer();
+      if (tr.length >= 1) {
+        transcriptReceivedThisSpeech = true;
+        lastDiagnosticWarning = null;
+        clearEmptyTranscriptTimer();
+        disarmSilenceTimer();
+        lastRecognizedTranscript = {
+          text: tr.slice(0, 200),
+          isFinal: Boolean(evt?.isFinal),
+          language: evt?.language || dialogue.activeLanguage(),
+          confidence: typeof evt?.confidence === 'number' ? evt.confidence : null,
+          atMs: Date.now(),
+        };
+        void publishLabState('TRANSCRIPT_RECEIVED');
+      }
       const activePromptText = activeSpeech?.text || dialogue.snapshot().previousAgentQuestion?.text || '';
       if (tr.length >= 2 && !isLikelyAgentEcho(tr, activePromptText) && !isBackchannelAcknowledgement(tr)) {
         void interruptActiveSpeech(nowMs());
@@ -1228,6 +1383,9 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       if (errType.includes('stt')) {
         usageTracker.recordRetry('stt');
         recordProviderError('STT', rawMsg);
+        if (!readiness.simulatedProviders && (isLabSession || evt?.error?.recoverable === false)) {
+          void handleSttUnavailable(rawMsg);
+        }
       } else if (errType.includes('llm')) {
         usageTracker.recordRetry('llm');
         recordProviderError('LLM', rawMsg);
@@ -1269,8 +1427,22 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       message.speechEndedAtMs = lastSpeechEndedAtMs;
       lastSpeechEndedAtMs = null;
     }
+    // `@livekit/agents` 1.2.6 `audio_recognition.js` averages an empty `finalTranscriptConfidence`
+    // array as `0` instead of `undefined`. Distinguish missing provider confidence (e.g. Sarvam
+    // `saaras:v4` codemix) from a genuine `0.0` confidence score so valid speech is never vetoed!
+    const sttStatsNow = typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null;
+    if (sttStatsNow && typeof sttStatsNow.explicitConfidenceEvents === 'number') {
+      const hasGenuineConf = sttStatsNow.explicitConfidenceEvents > lastSeenExplicitConfEvents;
+      lastSeenExplicitConfEvents = sttStatsNow.explicitConfidenceEvents;
+      if (!hasGenuineConf && message && message.transcriptConfidence === 0) {
+        message.transcriptConfidence = undefined;
+      }
+    }
     if (message?.textContent && String(message.textContent).trim().length > 0) {
       hadPostAnswerCustomerSpeech = true;
+      transcriptReceivedThisSpeech = true;
+      clearEmptyTranscriptTimer();
+      disarmSilenceTimer();
       markConversationEstablished('CUSTOMER_TURN_RECEIVED');
     }
     try {
@@ -1311,6 +1483,22 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
     terminationReason = 'SESSION_DEADLINE_EXCEEDED';
     void dialogue.propose('UNCERTAIN', {}, { recognitionSource: 'WATCHDOG' });
   }, sessionDeadlineMs);
+
+  if (isLabSession && !labTelemetryTimer) {
+    labTelemetryTimer = setInterval(() => {
+      if (cleanedUp || !participantConnected) {
+        clearInterval(labTelemetryTimer);
+        labTelemetryTimer = null;
+        return;
+      }
+      const diag = computeInboundAudioDiagnostics();
+      if (diag.noMicAudioDetected) {
+        lastDiagnosticWarning = 'NO_MICROPHONE_AUDIO_DETECTED';
+      }
+      void publishLabState('AUDIO_TELEMETRY');
+    }, 1000);
+    labTelemetryTimer.unref?.();
+  }
 
   // Transport-aware session readiness (Phase 4B.1 Section 5):
   // - Browser Voice Lab (`BROWSER_VOICE_LAB`): waits for `CLIENT_AUDIO_READY` data-channel signal.

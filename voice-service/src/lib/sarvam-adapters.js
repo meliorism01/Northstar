@@ -438,6 +438,7 @@ class SarvamSpeechStream extends stt.SpeechStream {
         const ws = this.#wsFactory(wsUrl, {
           headers: { 'api-subscription-key': this.#opts.apiKey },
         });
+        this.#sttParentRef?.recordWsAttempt();
 
         let speaking = false;
         let streamClosing = false;
@@ -453,12 +454,18 @@ class SarvamSpeechStream extends stt.SpeechStream {
 
         try {
       await new Promise((resolve, reject) => {
-        const onOpen = () => { cleanup(); resolve(); };
+        const onOpen = () => {
+          this.#sttParentRef?.recordWsOpen();
+          cleanup();
+          resolve();
+        };
         const onError = err => {
+          this.#sttParentRef?.recordWsError(err?.message || String(err));
           cleanup();
           reject(new APIError(`Sarvam STT WS connect failed: ${err?.message || err}`, { retryable: true }));
         };
         const onClose = code => {
+          this.#sttParentRef?.recordWsClose(code, 'handshake_closed');
           cleanup();
           reject(new APIError(`Sarvam STT WS closed during handshake (${code})`, { retryable: code >= 1006 }));
         };
@@ -503,9 +510,11 @@ class SarvamSpeechStream extends stt.SpeechStream {
             const sig = msg.data?.signal_type;
             if (sig === 'START_SPEECH' && !speaking) {
               speaking = true;
+              this.#sttParentRef?.recordVadState(true);
               putSafe({ type: stt.SpeechEventType.START_OF_SPEECH });
             } else if (sig === 'END_SPEECH' && speaking) {
               speaking = false;
+              this.#sttParentRef?.recordVadState(false);
               putSafe({ type: stt.SpeechEventType.END_OF_SPEECH });
             }
             return;
@@ -532,9 +541,11 @@ class SarvamSpeechStream extends stt.SpeechStream {
             if (transcript) {
               if (!speaking) {
                 speaking = true;
+                this.#sttParentRef?.recordVadState(true);
                 putSafe({ type: stt.SpeechEventType.START_OF_SPEECH });
               }
               const isInterim = td.is_final === false || td.partial === true;
+              this.#sttParentRef?.recordTranscript(transcript, !isInterim, explicitAsrConfidence);
               putSafe({
                 type: isInterim ? stt.SpeechEventType.INTERIM_TRANSCRIPT : stt.SpeechEventType.FINAL_TRANSCRIPT,
                 requestId,
@@ -552,11 +563,14 @@ class SarvamSpeechStream extends stt.SpeechStream {
           if (msg.type === 'error') {
             const errMsg = msg.data?.message || msg.data?.error || msg.message || 'Sarvam STT error';
             const errCode = msg.data?.code || msg.code || '';
+            this.#sttParentRef?.recordWsError(`[${errCode}] ${errMsg}`);
             rejectOnce(new APIError(`Sarvam STT error [${errCode}]: ${errMsg}`, { retryable: false }));
           }
         };
 
-        const handleClose = code => {
+        const handleClose = (code, reasonBuf) => {
+          const reasonStr = reasonBuf ? Buffer.from(reasonBuf).toString('utf8').slice(0, 120) : '';
+          this.#sttParentRef?.recordWsClose(code, reasonStr);
           if (!streamClosing && !this.closed && !this.abortSignal.aborted &&
               (code === 1002 || code === 1003 || code === 1007 || code === 1008 || code === 1011)) {
             rejectOnce(new APIError(`Sarvam STT WS closed unexpectedly (${code})`, { retryable: false }));
@@ -574,6 +588,7 @@ class SarvamSpeechStream extends stt.SpeechStream {
         ws.on('message', handleMessage);
         ws.once('close', handleClose);
         ws.once('error', err => {
+          this.#sttParentRef?.recordWsError(err?.message || String(err));
           rejectOnce(new APIError(`Sarvam STT WS error: ${err?.message || err}`, { retryable: true }));
         });
 
@@ -727,6 +742,19 @@ export class SarvamStreamingSTT extends stt.STT {
     framesSuppressedByEchoGate: 0,
     silentFramesSkipped: 0,
     peakRms: 0,
+    recentRms: 0,
+    wsConnected: false,
+    wsOpenCount: 0,
+    wsConnectAttempts: 0,
+    wsCloseCode: null,
+    wsCloseReason: null,
+    vadSpeechDetected: false,
+    lastSpeechStartAtMs: null,
+    lastSpeechEndAtMs: null,
+    lastInterimTranscript: null,
+    lastFinalTranscript: null,
+    explicitConfidenceEvents: 0,
+    lastError: null,
   };
 
   constructor(rawOpts = {}, { wsFactory = null } = {}) {
@@ -741,12 +769,42 @@ export class SarvamStreamingSTT extends stt.STT {
   }
 
   recordFrameMetric(rms) {
+    const rounded = Number(rms.toFixed(5));
     this.#stats.framesReceived++;
-    if (rms > this.#stats.peakRms) this.#stats.peakRms = Number(rms.toFixed(5));
+    this.#stats.recentRms = rounded;
+    if (rounded > this.#stats.peakRms) this.#stats.peakRms = rounded;
   }
   recordEchoSuppressed() { this.#stats.framesSuppressedByEchoGate++; }
   recordSilentSkipped() { this.#stats.silentFramesSkipped++; }
   recordForwarded() { this.#stats.framesForwarded++; }
+  recordWsAttempt() { this.#stats.wsConnectAttempts++; }
+  recordWsOpen() {
+    this.#stats.wsConnected = true;
+    this.#stats.wsOpenCount++;
+    this.#stats.lastError = null;
+  }
+  recordWsClose(code, reason = '') {
+    this.#stats.wsConnected = false;
+    this.#stats.vadSpeechDetected = false;
+    this.#stats.wsCloseCode = code ?? null;
+    this.#stats.wsCloseReason = reason ? String(reason).slice(0, 120) : null;
+  }
+  recordWsError(msg) {
+    this.#stats.lastError = String(msg || 'STT WS error').slice(0, 160);
+  }
+  recordVadState(speaking) {
+    this.#stats.vadSpeechDetected = Boolean(speaking);
+    if (speaking) this.#stats.lastSpeechStartAtMs = Date.now();
+    else this.#stats.lastSpeechEndAtMs = Date.now();
+  }
+  recordTranscript(text, isFinal, explicitConfidence = undefined) {
+    const clipped = String(text || '').slice(0, 200);
+    if (isFinal) this.#stats.lastFinalTranscript = clipped;
+    else this.#stats.lastInterimTranscript = clipped;
+    if (typeof explicitConfidence === 'number' && Number.isFinite(explicitConfidence)) {
+      this.#stats.explicitConfidenceEvents++;
+    }
+  }
   stats() { return { ...this.#stats }; }
 
   get model() { return this.#opts.model; }
