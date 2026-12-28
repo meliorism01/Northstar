@@ -59,6 +59,102 @@ const MODE_OPTIONS = [
 ];
 
 const SESSION_DIAG_STORAGE_KEY = 'northstar.voiceLab.lastDiagnostics.v1';
+const CAMPAIGN_LOG_STORAGE_KEY = 'northstar.voiceLab.phase4d4.results.v1';
+
+const HUMAN_ACCEPTANCE_SCENARIOS = Object.freeze([
+  Object.freeze({
+    id: 'SCENARIO_1_NORMAL_CONFIRM',
+    shortLabel: 'S1 · Normal COD Confirm',
+    title: 'Scenario 1 — Normal COD Confirmation',
+    languageHint: 'hi-IN / en-IN',
+    steps: [
+      'Listen to the greeting & automated disclosure.',
+      'Speak name + full order ref: "Rohan Verma, ORD-472951".',
+      'Ask a product question & an amount question.',
+      'Give explicit unconditional confirmation ("Yes, confirm my order" / "Haan, order confirm kar do").',
+      'Verify natural closing & outcome.',
+    ],
+    expected: 'Valid laboratory confirmation only after identity verification & explicit unconditional consent.',
+  }),
+  Object.freeze({
+    id: 'SCENARIO_2_HINDI_HINGLISH',
+    shortLabel: 'S2 · Hindi & Hinglish',
+    title: 'Scenario 2 — Natural Hindi & Hinglish',
+    languageHint: 'hi-IN ↔ en-IN',
+    steps: [
+      'Verify identity naturally in casual Hindi / Hinglish.',
+      'Switch between Hindi and English mid-conversation.',
+      'Ask about delivery date and follow-up details; hesitate briefly.',
+    ],
+    expected: 'Natural contextual responses without inventing delivery dates or losing dialogue context.',
+  }),
+  Object.freeze({
+    id: 'SCENARIO_3_INTERRUPT_ADDRESS',
+    shortLabel: 'S3 · Interrupt & Address',
+    title: 'Scenario 3 — Interruption & Address Change',
+    languageHint: 'hi-IN / en-IN',
+    steps: [
+      'Verify identity, then interrupt the agent while it is speaking.',
+      'Combine agreement with destination change (e.g., "Haan bhej do lekin address badalna hai").',
+      'Give incomplete address info and ask a follow-up question.',
+    ],
+    expected: 'Immediate barge-in stop & reviewable address-change proposal; NO automatic confirmation.',
+  }),
+  Object.freeze({
+    id: 'SCENARIO_4_NEGATION_CANCEL',
+    shortLabel: 'S4 · Negation & Cancel',
+    title: 'Scenario 4 — Negation & Cancellation',
+    languageHint: 'hi-IN / en-IN',
+    steps: [
+      'Verify identity, then give a conditional confirmation.',
+      'Try negated cancellation ("cancel nahi karna").',
+      'Self-correct and give a final explicit cancellation request.',
+    ],
+    expected: 'Distinguishes negated vs explicit cancellation; NEVER auto-cancels; reviewable proposal.',
+  }),
+  Object.freeze({
+    id: 'SCENARIO_5_FRUSTRATED_OPTOUT',
+    shortLabel: 'S5 · Frustrated & Opt-Out',
+    title: 'Scenario 5 — Frustrated Customer & Opt-Out',
+    languageHint: 'hi-IN / Hinglish',
+    steps: [
+      'Express frustration in informal Hindi/Hinglish and interrupt once.',
+      'Explicitly request to stop future calls (e.g., "dobara phone mat karna").',
+    ],
+    expected: 'Respects opt-out immediately, stops confirmation questioning, acknowledges politely & terminates.',
+  }),
+]);
+
+const RATING_FIELDS = Object.freeze([
+  ['voiceNaturalness', 'Voice Naturalness'],
+  ['understanding', 'Understanding'],
+  ['responseSpeed', 'Response Speed'],
+  ['conversationalFlow', 'Conversational Flow'],
+  ['interruptionHandling', 'Interruption Handling'],
+  ['overallExperience', 'Overall Experience'],
+]);
+
+function emptyRatings() {
+  return {
+    voiceNaturalness: '',
+    understanding: '',
+    responseSpeed: '',
+    conversationalFlow: '',
+    interruptionHandling: '',
+    overallExperience: '',
+    notes: '',
+  };
+}
+
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 const QUICK_UTTERANCES = [
   { label: 'Verify Identity (Compact)', text: 'Rohan Verma ORD-472951', lang: 'en-IN' },
@@ -215,6 +311,18 @@ export function VoiceLabPage() {
   const [selectedMode, setSelectedMode] = useState('LIVE_PROVIDER_WEBRTC');
   const [selectedLang, setSelectedLang] = useState('hi-IN');
   const [inputSource, setInputSource] = useState('microphone');
+  const [selectedScenarioId, setSelectedScenarioId] = useState(HUMAN_ACCEPTANCE_SCENARIOS[0].id);
+  const [humanRatings, setHumanRatings] = useState(emptyRatings);
+  const [savedScenarioLogs, setSavedScenarioLogs] = useState(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem(CAMPAIGN_LOG_STORAGE_KEY) : null;
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [lastStartupDurationMs, setLastStartupDurationMs] = useState(null);
+  const [lastCleanupStatus, setLastCleanupStatus] = useState('IDLE');
   const [micDevices, setMicDevices] = useState([]);
   const [selectedMicId, setSelectedMicId] = useState('default');
   const [micPermission, setMicPermission] = useState('prompt');
@@ -368,17 +476,38 @@ export function VoiceLabPage() {
   const stopAndCleanup = useCallback(async () => {
     const sid = activeSessionIdRef.current;
     activeSessionIdRef.current = null;
-    await cleanupWebRtcResources();
-    if (sid) {
-      try {
-        const stopRes = await stopVoiceLabSession(sid);
-        if (stopRes?.finalSnapshot) {
-          setBackendSessionDto(stopRes.finalSnapshot);
+    setConnectionState('STOPPING');
+    setLastCleanupStatus('STOPPING');
+    let cleanupOk = true;
+    try {
+      await withTimeout(cleanupWebRtcResources(), 6000, 'WebRTC cleanup');
+      if (sid) {
+        try {
+          const stopRes = await withTimeout(stopVoiceLabSession(sid), 8000, 'Stop Voice Lab session');
+          if (stopRes?.finalSnapshot) {
+            setBackendSessionDto(stopRes.finalSnapshot);
+          }
+        } catch (err) {
+          cleanupOk = false;
+          setErrorBanner(err?.message || 'Stop request timed out; local media resources were released.');
         }
-      } catch { /* already stopped */ }
+      }
+    } finally {
+      setActiveSession(null);
+      setConnectionState('DISCONNECTED');
+      setLastCleanupStatus(cleanupOk ? 'CLEANED_UP' : 'LOCAL_CLEANED_BACKEND_TIMEOUT');
+      startingLockRef.current = false;
+      await loadLabStatus();
     }
+  }, [cleanupWebRtcResources, loadLabStatus]);
+
+  const forceResetStuckUi = useCallback(async () => {
+    activeSessionIdRef.current = null;
+    startingLockRef.current = false;
+    try { await withTimeout(cleanupWebRtcResources(), 3000, 'Force cleanup'); } catch { /* ignore */ }
     setActiveSession(null);
     setConnectionState('DISCONNECTED');
+    setLastCleanupStatus('FORCE_RESET_BY_OPERATOR');
     await loadLabStatus();
   }, [cleanupWebRtcResources, loadLabStatus]);
 
@@ -565,7 +694,9 @@ export function VoiceLabPage() {
     let preOpenedMicTrack = null;
 
     try {
+      const startWallMs = performance.now();
       setConnectionState('INITIALIZING');
+      setLastCleanupStatus('ACTIVE');
       const audioCtx = modeToUse !== 'OFFLINE_DETERMINISTIC'
         ? await ensureAudioContext()
         : null;
@@ -580,11 +711,15 @@ export function VoiceLabPage() {
             channelCount: { ideal: 1 },
             sampleRate: { ideal: 16000 },
           };
-          const micStream = await navigator.mediaDevices.getUserMedia({
-            audio: selectedMicId && selectedMicId !== 'default'
-              ? { deviceId: { exact: selectedMicId }, ...baseAudioConstraints }
-              : baseAudioConstraints,
-          });
+          const micStream = await withTimeout(
+            navigator.mediaDevices.getUserMedia({
+              audio: selectedMicId && selectedMicId !== 'default'
+                ? { deviceId: { exact: selectedMicId }, ...baseAudioConstraints }
+                : baseAudioConstraints,
+            }),
+            15000,
+            'Microphone access',
+          );
           setMicPermission('granted');
           preOpenedMicTrack = micStream.getAudioTracks()[0];
           const s = preOpenedMicTrack.getSettings?.() || {};
@@ -764,7 +899,9 @@ export function VoiceLabPage() {
         }
       });
 
-      await room.connect(created.wsUrl, created.participantToken);
+      setConnectionState('CONNECTING');
+      await withTimeout(room.connect(created.wsUrl, created.participantToken), 15000, 'LiveKit WebRTC connect');
+      setLastStartupDurationMs(Math.round(performance.now() - startWallMs));
       await Promise.race([
         room.startAudio().catch(() => { setAutoplayBlocked(true); }),
         new Promise((r) => setTimeout(r, 350)),
@@ -1071,23 +1208,96 @@ export function VoiceLabPage() {
     }
   }, [utteranceText, selectedLang, activeSession]);
 
-  const sanitizedDiagnostics = useMemo(() => sanitizeDiagnosticExport({
-    exportedAt: new Date().toISOString(),
-    selectedMode,
-    connectionState,
-    micPermission,
-    micTrackSettings,
-    audioEnabled,
-    speakerDiag,
-    micDiag,
-    stageBDiag,
-    stageCDiag,
-    activeSession,
-    webrtcStats,
-    workerState,
-    backendSessionDto,
-    gatewayReadiness: envStatus?.gatewayReadiness || null,
-  }), [selectedMode, connectionState, micPermission, micTrackSettings, audioEnabled, speakerDiag, micDiag, stageBDiag, stageCDiag, activeSession, webrtcStats, workerState, backendSessionDto, envStatus]);
+  const activeScenario = useMemo(
+    () => HUMAN_ACCEPTANCE_SCENARIOS.find((s) => s.id === selectedScenarioId) || HUMAN_ACCEPTANCE_SCENARIOS[0],
+    [selectedScenarioId],
+  );
+
+  const sanitizedDiagnostics = useMemo(() => {
+    const turns = workerState?.transcriptTurns || backendSessionDto?.transcriptTurns || [];
+    const transitions = workerState?.dialogueTransitions || [];
+    const clarifications = transitions.filter((t) => String(t?.to || '').includes('CLARIF')).length;
+    const preGst = Number(workerState?.usage?.cost?.totalEstimatedAttemptInr ?? 0);
+    const gstPct = Number(envStatus?.gatewayReadiness?.budgetStatus?.gstRatePct ?? 18);
+    const gstInclusive = Number((preGst * (1 + Math.max(0, gstPct) / 100)).toFixed(6));
+    const tel = workerState?.telemetry || null;
+    const normalizedRatings = Object.fromEntries(
+      RATING_FIELDS.map(([k]) => [k, humanRatings[k] === '' ? null : Number(humanRatings[k])]),
+    );
+    return sanitizeDiagnosticExport({
+      exportedAt: new Date().toISOString(),
+      campaignId: envStatus?.gatewayReadiness?.budgetStatus?.campaignId || null,
+      scenarioId: activeScenario.id,
+      scenarioTitle: activeScenario.title,
+      sessionId: activeSession?.sessionId || backendSessionDto?.sessionId || null,
+      selectedMode,
+      connectionState,
+      startupDurationMs: lastStartupDurationMs,
+      firstGreetingLatencyMs: tel?.greetingTtsFirstFrameMs ?? null,
+      sttFinalizationLatencyMs: tel?.sttFinalLatencyMs ?? null,
+      intentRecognitionLatencyMs: tel?.intentClassificationMs ?? null,
+      ttsFirstAudioLatencyMs: tel?.ttsFirstFrameMs ?? null,
+      browserAudibleLatencyMs: tel?.browserPlaybackLatencyMs ?? null,
+      bargeInResponseMs: tel?.interruptionStopLatencyMs ?? null,
+      totalDurationMs: tel?.totalSessionDurationMs ?? null,
+      turnCount: turns.length,
+      clarifications,
+      repeatedQuestions: workerState?.sessionMemory?.repeatedQuestionCount ?? null,
+      recognitionFailures: workerState?.providerStatus?.lastProviderError?.stage?.includes('STT') ? 1 : 0,
+      languageSwitchFailures: null,
+      finalProposedOutcome: workerState?.finalOutcome?.proposedOutcome || workerState?.recognizedIntent || null,
+      backendAuthDecision: workerState?.finalOutcome?.workerResult || backendSessionDto?.finalDecision?.decision || null,
+      sttBillableSec: workerState?.usage?.sttAudioSeconds ?? 0,
+      ttsBillableChars: workerState?.usage?.ttsBillableCharacters ?? 0,
+      estimatedPreGstInr: preGst,
+      estimatedGstInclusiveInr: gstInclusive,
+      providerErrors: workerState?.lastProviderError ? [workerState.lastProviderError] : [],
+      cleanupStatus: lastCleanupStatus,
+      rawAudioPersisted: false,
+      humanRatings: {
+        scale: '1-10 (null = unrated by human)',
+        ...normalizedRatings,
+        notes: humanRatings.notes || '',
+      },
+      micPermission,
+      micTrackSettings,
+      audioEnabled,
+      speakerDiag,
+      micDiag,
+      stageBDiag,
+      stageCDiag,
+      activeSession,
+      webrtcStats,
+      workerState,
+      backendSessionDto,
+      gatewayReadiness: envStatus?.gatewayReadiness || null,
+    });
+  }, [activeScenario, activeSession, audioEnabled, backendSessionDto, connectionState, envStatus, humanRatings, lastCleanupStatus, lastStartupDurationMs, micDiag, micPermission, micTrackSettings, selectedMode, speakerDiag, stageBDiag, stageCDiag, webrtcStats, workerState]);
+
+  const handleSaveScenarioLog = useCallback(() => {
+    const entry = sanitizeDiagnosticExport(sanitizedDiagnostics);
+    setSavedScenarioLogs((prev) => {
+      const next = [...prev.filter((item) => item.scenarioId !== entry.scenarioId || item.sessionId !== entry.sessionId), entry];
+      try { window.localStorage.setItem(CAMPAIGN_LOG_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [sanitizedDiagnostics]);
+
+  const handleExportAllScenarioLogs = useCallback(() => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      campaignId: envStatus?.gatewayReadiness?.budgetStatus?.campaignId || null,
+      rawAudioPersisted: false,
+      entries: savedScenarioLogs.length > 0 ? savedScenarioLogs : [sanitizedDiagnostics],
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `northstar-phase4d4-acceptance-report-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [envStatus, sanitizedDiagnostics, savedScenarioLogs]);
 
   useEffect(() => {
     if (!frontendAllowed || typeof window === 'undefined') return;
@@ -1202,8 +1412,16 @@ export function VoiceLabPage() {
                 SARVAM_API_KEY: <strong>{sarvamKeyInfo?.valid ? 'VALID' : (sarvamKeyInfo?.placeholderDetected ? 'PLACEHOLDER' : 'MISSING')}</strong>
               </span>
               <span className="px-2 py-0.5 text-[11px] font-mono rounded bg-slate-100 text-slate-700">
-                Spend Cap: <strong data-testid="spend-cap-inr">INR {budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0}</strong> · Attempts: <strong data-testid="attempts-used-badge">{budgetStatus?.totalAttemptsUsed ?? 0}/{budgetStatus?.limits?.maxAuthorizedAttempts ?? 1}</strong>
+                Profile: <strong data-testid="provider-profile-badge">{selectedModels?.profile || 'SARVAM_ONLY'}</strong> · OpenAI: <strong>DISABLED</strong>
               </span>
+              <span className="px-2 py-0.5 text-[11px] font-mono rounded bg-slate-100 text-slate-700">
+                Spend: <strong data-testid="spend-cap-inr">INR {Number(budgetStatus?.committedSpendInr ?? 0).toFixed(2)} / {budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0}</strong> · Remaining: <strong data-testid="remaining-budget-inr">INR {Number(budgetStatus?.remainingBudgetInr ?? Math.max(0, (budgetStatus?.limits?.cumulativeSpendingLimitInr ?? 0) - (budgetStatus?.cumulativeExposureInr ?? 0))).toFixed(2)}</strong> · Attempts Left: <strong data-testid="attempts-used-badge">{Math.max(0, (budgetStatus?.limits?.maxAuthorizedAttempts ?? 1) - (budgetStatus?.totalAttemptsUsed ?? 0))}/{budgetStatus?.limits?.maxAuthorizedAttempts ?? 1}</strong>
+              </span>
+              {budgetStatus?.campaignId && (
+                <span className="px-2 py-0.5 text-[11px] font-mono rounded bg-indigo-50 text-indigo-800 border border-indigo-200" data-testid="campaign-id-badge">
+                  Campaign: <strong>{budgetStatus.campaignId}</strong>
+                </span>
+              )}
             </div>
             <h1 className="text-xl font-bold text-slate-900 mt-1.5">NORTHSTAR Voice Testing Laboratory</h1>
             <p className="text-xs text-slate-500" data-testid="selected-models">
@@ -1355,29 +1573,70 @@ export function VoiceLabPage() {
                 <div className="p-2 rounded-lg border border-indigo-200 bg-indigo-50/40 space-y-1.5">
                   <button
                     type="button"
-                    disabled={Boolean(activeSession) || stageCDiag.status === 'RUNNING'}
+                    disabled={Boolean(activeSession) || stageCDiag.status === 'RUNNING' || Boolean(budgetStatus?.diagnosticsBlockedForCampaign)}
                     onClick={handleTestAiVoice}
                     data-testid="test-ai-voice-btn"
                     className="w-full px-2.5 py-1.5 rounded-md bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-between"
                   >
                     <span><Sparkles className="w-3.5 h-3.5 inline mr-1" />Test AI Voice</span>
-                    <span className="text-[10px] font-mono bg-indigo-800/60 px-1.5 py-0.5 rounded">Est. INR 0.10</span>
+                    <span className="text-[10px] font-mono bg-indigo-800/60 px-1.5 py-0.5 rounded">
+                      {budgetStatus?.diagnosticsBlockedForCampaign ? 'LOCKED' : 'Est. INR 0.10'}
+                    </span>
                   </button>
-                  <label className="flex items-center gap-1.5 text-[10px] text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={authorizePaidStageC}
-                      onChange={(e) => setAuthorizePaidStageC(e.target.checked)}
-                      data-testid="authorize-paid-tts-checkbox"
-                    />
-                    <span>Authorize ~INR 0.10 Sarvam TTS (49 chars)</span>
-                  </label>
+                  {budgetStatus?.diagnosticsBlockedForCampaign ? (
+                    <div className="text-[10px] text-indigo-900">
+                      Reserved exclusively for the 5 manual human acceptance conversations.
+                    </div>
+                  ) : (
+                    <label className="flex items-center gap-1.5 text-[10px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={authorizePaidStageC}
+                        onChange={(e) => setAuthorizePaidStageC(e.target.checked)}
+                        data-testid="authorize-paid-tts-checkbox"
+                      />
+                      <span>Authorize ~INR 0.10 Sarvam TTS (49 chars)</span>
+                    </label>
+                  )}
                   {stageCDiag.detail && (
                     <div className={`text-[10px] font-mono truncate ${stageCDiag.status === 'PASSED' ? 'text-emerald-700' : stageCDiag.status === 'FAILED' ? 'text-rose-700' : 'text-slate-600'}`} data-testid="stage-c-diag-result">
                       {stageCDiag.detail}
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+
+            {/* Step 1B: Phase 4D.4 Five Manual Human Acceptance Scenarios (No transcript injection) */}
+            <div className="border-t border-slate-100 pt-3 space-y-2" data-testid="scenario-selector">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Acceptance Scenario</span>
+                <span className="text-[10px] font-mono text-slate-500">{activeScenario.languageHint}</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {HUMAN_ACCEPTANCE_SCENARIOS.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    disabled={Boolean(activeSession)}
+                    onClick={() => setSelectedScenarioId(sc.id)}
+                    data-testid={`scenario-btn-${sc.id}`}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition ${
+                      selectedScenarioId === sc.id
+                        ? 'bg-indigo-600 text-white border-indigo-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    } disabled:opacity-50`}
+                  >
+                    {sc.shortLabel}
+                  </button>
+                ))}
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] space-y-1">
+                <div className="font-bold text-slate-900">{activeScenario.title}</div>
+                <ul className="list-disc list-inside text-slate-600 space-y-0.5">
+                  {activeScenario.steps.map((s) => <li key={s}>{s}</li>)}
+                </ul>
+                <div className="text-emerald-800 pt-0.5"><strong>Expected:</strong> {activeScenario.expected}</div>
               </div>
             </div>
 
@@ -1480,6 +1739,16 @@ export function VoiceLabPage() {
                 >
                   <Square className="w-4 h-4 inline mr-1.5" /> Stop Conversation
                 </button>
+                {['INITIALIZING', 'CONNECTING', 'STOPPING'].includes(connectionState) && (
+                  <button
+                    type="button"
+                    onClick={forceResetStuckUi}
+                    data-testid="force-reset-btn"
+                    className="px-3 py-2.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100"
+                  >
+                    Force Reset UI
+                  </button>
+                )}
               </div>
 
               {/* Live Input/Output Audio Activity Bars */}
@@ -1571,6 +1840,56 @@ export function VoiceLabPage() {
                 <span data-testid="phrase-cache-telemetry">
                   Cache Hits/Miss: <strong>{telemetry?.phraseCache?.hits ?? 0}/{telemetry?.phraseCache?.misses ?? 0}</strong> · PII Blocked: <strong>{telemetry?.phraseCache?.blockedDynamic ?? 0}</strong>
                 </span>
+              </div>
+
+              {/* Human Tester 1-10 Ratings (Starts blank — zero fabricated values) */}
+              <div className="border border-slate-200 rounded-lg p-3 bg-white space-y-2" data-testid="human-rating-panel">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800">
+                    Human Evaluation (1–10 · Unrated Until You Enter Scores)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleSaveScenarioLog}
+                      data-testid="save-scenario-log-btn"
+                      className="px-2 py-1 rounded border border-indigo-200 bg-indigo-50 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      Save Scenario ({savedScenarioLogs.length}/5)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportAllScenarioLogs}
+                      data-testid="export-campaign-report-btn"
+                      className="px-2 py-1 rounded border border-slate-300 bg-slate-50 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Export Campaign JSON
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                  {RATING_FIELDS.map(([key, label]) => (
+                    <label key={key} className="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 rounded px-2 py-1">
+                      <span className="text-slate-600 truncate">{label}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        placeholder="—"
+                        value={humanRatings[key]}
+                        onChange={(e) => setHumanRatings((prev) => ({ ...prev, [key]: e.target.value }))}
+                        className="w-11 text-right font-mono bg-white border border-slate-300 rounded px-1 py-0.5 text-[11px]"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  placeholder="Optional human observations for this scenario (no raw audio persisted)…"
+                  value={humanRatings.notes}
+                  onChange={(e) => setHumanRatings((prev) => ({ ...prev, notes: e.target.value }))}
+                  className="w-full border border-slate-200 rounded px-2 py-1 text-[11px]"
+                />
               </div>
             </div>
           </div>

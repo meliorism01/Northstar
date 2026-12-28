@@ -915,6 +915,7 @@ test('Gateway pre-dial remote trunk verification, emergency room teardown, SIP 4
       assert.equal(stopRes.body.pilotBudgetStatus.activeCalls, 0);
       assert.deepEqual(stopRes.body.terminatedRooms, [validOriginate.body.roomName]);
     } finally {
+      gw.closeAllConnections?.();
       await new Promise(resolveClose => gw.close(resolveClose));
     }
 

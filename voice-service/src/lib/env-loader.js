@@ -379,9 +379,30 @@ export function loadVoiceServiceEnvFile(
     ...CLOUD_TELEPHONY_ISOLATED_KEYS,
   ]);
 
+  const campaignLocked = targetEnv?.VOICE_CAMPAIGN_LOCK_LIMITS === 'true';
+  const lockedCampaignKeys = new Set([
+    'VOICE_PROVIDER_PROFILE',
+    'CALLING_LLM_ENABLED',
+    'OPENAI_API_KEY',
+    'OPENAI_MODEL',
+    'LIVE_BUDGET_LIMIT_INR',
+    'LIVE_BUDGET_MAX_ATTEMPTS',
+    'LIVE_BUDGET_MAX_CONCURRENT',
+    'LIVE_BUDGET_MAX_DURATION_SEC',
+    'LIVE_BUDGET_MAX_AUDIO_SEC',
+    'LIVE_BUDGET_MAX_TTS_CHARS',
+    'LIVE_BUDGET_MAX_RETRIES',
+    'LIVE_BUDGET_MAX_LLM_REQUESTS',
+    'LIVE_BUDGET_SESSION_RESERVATION_INR',
+    'LIVE_BUDGET_GST_RATE_PCT',
+    'VOICE_CAMPAIGN_ID',
+    'VOICE_CAMPAIGN_BLOCK_DIAGNOSTICS',
+    'VOICE_BUDGET_LEDGER_PATH',
+  ]);
   const loadedKeys = [];
   for (const [key, value] of entries.entries()) {
     if (protectLocalLab && blockedInLab.has(key)) continue;
+    if (campaignLocked && lockedCampaignKeys.has(key)) continue;
     if (targetEnv[key] === undefined || targetEnv[key] === '' || (overrideSet && overrideSet.has(key) && value !== '')) {
       targetEnv[key] = value;
       loadedKeys.push(key);

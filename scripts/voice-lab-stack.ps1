@@ -23,8 +23,31 @@ function New-RandomHexSecret([int]$bytes = 24) {
     return 'nslocal_' + ([System.BitConverter]::ToString($buf).Replace('-', '').ToLowerInvariant())
 }
 
+function Resolve-AuthorizedEnvFile([string]$explicitEnvVar, [string]$relativePath) {
+    $explicit = [Environment]::GetEnvironmentVariable($explicitEnvVar)
+    if ($explicit -and (Test-Path -LiteralPath $explicit)) {
+        return $explicit
+    }
+    $localPath = Join-Path $root $relativePath
+    if (Test-Path -LiteralPath $localPath) {
+        return $localPath
+    }
+    try {
+        $commonDir = (& git -C $root rev-parse --git-common-dir 2>$null | Select-Object -First 1)
+        if ($commonDir) {
+            $resolvedCommon = if ([System.IO.Path]::IsPathRooted($commonDir)) { $commonDir } else { Join-Path $root $commonDir }
+            $primaryRoot = Split-Path -Parent (Resolve-Path -LiteralPath $resolvedCommon).Path
+            $candidate = Join-Path $primaryRoot $relativePath
+            if (Test-Path -LiteralPath $candidate) {
+                return $candidate
+            }
+        }
+    } catch {}
+    return $localPath
+}
+
 function Ensure-VoiceLabSecrets {
-    $serverEnvPath = Join-Path $root 'server/.env'
+    $serverEnvPath = Resolve-AuthorizedEnvFile 'NORTHSTAR_SERVER_ENV_PATH' 'server/.env'
     $serverSecrets = @{}
     if (Test-Path $serverEnvPath) {
         Get-Content -LiteralPath $serverEnvPath | ForEach-Object {
@@ -33,7 +56,7 @@ function Ensure-VoiceLabSecrets {
             }
         }
     }
-    $voiceEnvPath = Join-Path $root 'voice-service/.env'
+    $voiceEnvPath = Resolve-AuthorizedEnvFile 'NORTHSTAR_VOICE_ENV_PATH' 'voice-service/.env'
     $voiceSecrets = @{}
     if (Test-Path $voiceEnvPath) {
         Get-Content -LiteralPath $voiceEnvPath | ForEach-Object {
@@ -64,23 +87,39 @@ function Ensure-VoiceLabSecrets {
             $map[$Matches[1]] = $Matches[2]
         }
     }
-    $allowedVoiceLabKeys = @(
-        'VOICE_PROVIDER_PROFILE',
-        'SARVAM_API_KEY',
-        'SARVAM_STT_MODEL',
-        'SARVAM_STT_MODE',
-        'SARVAM_TTS_MODEL',
-        'SARVAM_SPEAKER',
-        'OPENAI_API_KEY',
-        'OPENAI_MODEL',
-        'CALLING_LLM_ENABLED',
-        'LIVE_BUDGET_LIMIT_INR',
-        'LIVE_BUDGET_MAX_ATTEMPTS'
-    )
+    $campaignLocked = $env:VOICE_CAMPAIGN_LOCK_LIMITS -eq 'true'
+    $allowedVoiceLabKeys = if ($campaignLocked) {
+        @(
+            'SARVAM_API_KEY',
+            'SARVAM_STT_MODEL',
+            'SARVAM_STT_MODE',
+            'SARVAM_TTS_MODEL',
+            'SARVAM_SPEAKER'
+        )
+    } else {
+        @(
+            'VOICE_PROVIDER_PROFILE',
+            'SARVAM_API_KEY',
+            'SARVAM_STT_MODEL',
+            'SARVAM_STT_MODE',
+            'SARVAM_TTS_MODEL',
+            'SARVAM_SPEAKER',
+            'OPENAI_API_KEY',
+            'OPENAI_MODEL',
+            'CALLING_LLM_ENABLED',
+            'LIVE_BUDGET_LIMIT_INR',
+            'LIVE_BUDGET_MAX_ATTEMPTS'
+        )
+    }
     foreach ($k in $allowedVoiceLabKeys) {
         if ($voiceSecrets.ContainsKey($k) -and $voiceSecrets[$k] -ne '') {
             $map[$k] = $voiceSecrets[$k]
         }
+    }
+    if ($campaignLocked) {
+        $map['VOICE_PROVIDER_PROFILE'] = 'SARVAM_ONLY'
+        $map['CALLING_LLM_ENABLED'] = 'false'
+        $map['OPENAI_API_KEY'] = ''
     }
     # Hard-isolate local browser Voice Lab from any cloud pilot / PSTN telephony overrides
     $map['LIVEKIT_URL'] = 'ws://127.0.0.1:7880'

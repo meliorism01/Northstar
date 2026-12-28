@@ -62,6 +62,10 @@ export function createVoiceLabGatewayHandler({
     resolve(process.cwd(), '.data/live-budget-guard.sqlite');
 
   const budgetGuard = openLiveBudgetGuard(resolvedBudgetPath, {
+    campaignId: env.VOICE_CAMPAIGN_ID || null,
+    lockLimits: env.VOICE_CAMPAIGN_LOCK_LIMITS === 'true',
+    blockDiagnostics: env.VOICE_CAMPAIGN_BLOCK_DIAGNOSTICS === 'true',
+    gstRatePct: Number(env.LIVE_BUDGET_GST_RATE_PCT ?? 0),
     maxConcurrentSessions: Number(env.LIVE_BUDGET_MAX_CONCURRENT ?? INITIAL_CONTROLLED_TEST_LIMITS.maxConcurrentSessions),
     maxAuthorizedAttempts: Number(env.LIVE_BUDGET_MAX_ATTEMPTS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxAuthorizedAttempts),
     maxSessionDurationSeconds: Number(env.LIVE_BUDGET_MAX_DURATION_SEC ?? INITIAL_CONTROLLED_TEST_LIMITS.maxSessionDurationSeconds),
@@ -115,7 +119,7 @@ export function createVoiceLabGatewayHandler({
     },
 
     async handle(method, pathname, bodyObj = null) {
-      if (env === process.env) {
+      if (env === process.env && process.env.VOICE_CAMPAIGN_LOCK_LIMITS !== 'true') {
         loadVoiceServiceEnvFile(undefined, process.env, {
           overrideKeys: VOICE_DOTENV_AUTHORITATIVE_KEYS,
         });
@@ -352,6 +356,12 @@ export function createVoiceLabGatewayHandler({
         const callsCount = sarvamMode === 'compare' ? 2 : 1;
         const estCostInr = Number(((text.length * ratePer1k * callsCount) / 1000).toFixed(6));
 
+        if (budgetGuard.limits.blockDiagnostics) {
+          return [403, {
+            error: 'DIAGNOSTICS_BLOCKED_IN_CAMPAIGN',
+            message: 'Paid Stage C TTS diagnostics are disabled during this campaign so all 5 attempts and INR 20.00 remain reserved exclusively for manual human conversations.',
+          }];
+        }
         if (bodyObj?.authorizePaidTts !== true) {
           return [403, {
             error: 'LIVE_TTS_DIAGNOSTIC_NOT_AUTHORIZED',

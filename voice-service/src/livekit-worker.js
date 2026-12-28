@@ -86,6 +86,10 @@ const SHARED_LLM_CIRCUIT_BREAKER = createLlmCircuitBreaker();
 function openWorkerBudgetGuard(env) {
   const ledgerPath = env.VOICE_BUDGET_LEDGER_PATH || resolve(WORKER_MODULE_DIR, '../.data/live-budget-guard.sqlite');
   return openLiveBudgetGuard(ledgerPath, {
+    campaignId: env.VOICE_CAMPAIGN_ID || null,
+    lockLimits: env.VOICE_CAMPAIGN_LOCK_LIMITS === 'true',
+    blockDiagnostics: env.VOICE_CAMPAIGN_BLOCK_DIAGNOSTICS === 'true',
+    gstRatePct: Number(env.LIVE_BUDGET_GST_RATE_PCT ?? 0),
     maxConcurrentSessions: Number(env.LIVE_BUDGET_MAX_CONCURRENT ?? INITIAL_CONTROLLED_TEST_LIMITS.maxConcurrentSessions),
     maxAuthorizedAttempts: Number(env.LIVE_BUDGET_MAX_ATTEMPTS ?? INITIAL_CONTROLLED_TEST_LIMITS.maxAuthorizedAttempts),
     maxSessionDurationSeconds: Number(env.LIVE_BUDGET_MAX_DURATION_SEC ?? INITIAL_CONTROLLED_TEST_LIMITS.maxSessionDurationSeconds),
@@ -520,9 +524,14 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
       const diagDir = resolve(dirname(ledgerBase), 'diagnostics');
       mkdirSync(diagDir, { recursive: true });
       const snap = typeof dialogue !== 'undefined' ? dialogue.snapshot() : null;
+      const gstPct = Number(effectiveEnv.LIVE_BUDGET_GST_RATE_PCT ?? 0);
+      const usageSnap = usageTracker.snapshot();
+      const preGstInr = usageSnap?.cost?.totalEstimatedAttemptInr ?? 0;
+      const gstInclusiveInr = Number((preGstInr * (1 + Math.max(0, gstPct) / 100)).toFixed(6));
       const doc = {
         updatedAt: new Date().toISOString(),
         stage: stageLabel,
+        campaignId: effectiveEnv.VOICE_CAMPAIGN_ID || null,
         callSessionId: ctx.callSessionId,
         callAttemptId: ctx.callAttemptId,
         roomName,
@@ -537,10 +546,14 @@ export async function runWorkerEntry(jobCtx, deps = {}) {
         terminationReason,
         lastProviderError,
         dialogueState: snap?.state || 'INITIALIZING',
+        cleanupStatus: cleanedUp ? 'CLEANED_UP' : 'ACTIVE',
         ttsStats: typeof ttsInstance?.stats === 'function' ? ttsInstance.stats() : null,
         sttStats: typeof sttInstance?.stats === 'function' ? sttInstance.stats() : null,
         browserAudioSnapshots: browserAudioSnapshots.slice(-6),
-        usage: usageTracker.snapshot(),
+        usage: usageSnap,
+        estimatedPreGstInr: preGstInr,
+        estimatedGstInclusiveInr: gstInclusiveInr,
+        telemetry: typeof dialogue !== 'undefined' ? dialogue.telemetryReport() : null,
       };
       const jsonStr = JSON.stringify(doc, null, 2);
       writeFileSync(resolve(diagDir, `session-${ctx.callSessionId}.json`), jsonStr, 'utf8');

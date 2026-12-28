@@ -504,9 +504,49 @@ export function createSessionUsageTracker({
   };
 }
 
+export const DEFAULT_GST_RATE_PCT = 18.0;
+
+export function computeCampaignExposureWithGst(limits = {}, {
+  sttModelKey = 'sarvam:saaras:v4',
+  ttsModelKey = 'sarvam:bulbul:v4-flash',
+  gstRatePct = DEFAULT_GST_RATE_PCT,
+  pricing = DEFAULT_PRICING_CONFIG,
+} = {}) {
+  const worstCaseSttSec = Math.max(limits.maxAudioSeconds || 75, limits.maxSessionDurationSeconds || 90);
+  const worstCaseTtsChars = limits.maxTtsCharacters || 1200;
+  const est = computeUsageCostEstimate({
+    sttModelKey,
+    llmModelKey: 'none:disabled',
+    ttsModelKey,
+    livekitTransportKey: 'local:livekit-sfu',
+    telephonyTransportKey: null,
+    sttAudioSeconds: worstCaseSttSec,
+    ttsBillableCharacters: worstCaseTtsChars,
+    livekitParticipantSeconds: limits.maxSessionDurationSeconds || 90,
+    telephonySeconds: 0,
+  }, pricing);
+  const multiplier = 1 + Math.max(0, Number(gstRatePct || 0)) / 100;
+  const preGstInr = est.totalEstimatedAttemptInr;
+  const gstInclusiveInr = round6(preGstInr * multiplier);
+  const roundedReserveInr = round6(Math.ceil(gstInclusiveInr * 20) / 20);
+  return Object.freeze({
+    sttModelKey,
+    ttsModelKey,
+    gstRatePct: Number(gstRatePct || 0),
+    worstCaseSttSeconds: worstCaseSttSec,
+    worstCaseTtsCharacters: worstCaseTtsChars,
+    preGstInr,
+    gstInr: round6(gstInclusiveInr - preGstInr),
+    gstInclusiveInr,
+    roundedReserveInr,
+    breakdownPreGstInr: est.breakdownInr,
+  });
+}
+
 /**
  * Persistent bounded live-test reservation ledger & emergency kill-switch.
  * By default `cumulativeSpendingLimitInr` is 0.00 INR (no live spend authorized).
+ * Supports isolated campaign ledgers via `campaignId` (refuses to reuse historical ledgers).
  */
 export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
   if (typeof ledgerPath !== 'string' || !ledgerPath || ledgerPath === ':memory:') {
@@ -522,6 +562,7 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       emergency_shutdown INTEGER NOT NULL DEFAULT 0,
       shutdown_reason TEXT,
+      campaign_id TEXT,
       updated_at INTEGER NOT NULL
     );
     INSERT INTO budget_control (id, emergency_shutdown, shutdown_reason, updated_at)
@@ -560,6 +601,11 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     );
   `);
 
+  const ctrlCols = new Set(db.prepare('PRAGMA table_info(budget_control)').all().map(c => c.name));
+  if (!ctrlCols.has('campaign_id')) {
+    db.exec('ALTER TABLE budget_control ADD COLUMN campaign_id TEXT');
+  }
+
   const existingCols = new Set(
     db.prepare('PRAGMA table_info(budget_reservations)').all().map(c => c.name),
   );
@@ -571,6 +617,7 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     ["audio_generated", "INTEGER NOT NULL DEFAULT 0"],
     ["conversation_established", "INTEGER NOT NULL DEFAULT 0"],
     ["failure_reason", "TEXT"],
+    ["estimated_gst_inclusive_inr", "REAL NOT NULL DEFAULT 0"],
   ];
   for (const [colName, colDef] of additiveColumns) {
     if (!existingCols.has(colName)) {
@@ -578,8 +625,35 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     }
   }
 
+  const requestedCampaignId = typeof rawLimits.campaignId === 'string' && rawLimits.campaignId.trim()
+    ? rawLimits.campaignId.trim().slice(0, 80)
+    : null;
+  if (requestedCampaignId) {
+    const ctrlRow = db.prepare('SELECT campaign_id FROM budget_control WHERE id = 1').get();
+    const existingResCount = Number(db.prepare('SELECT COUNT(*) AS cnt FROM budget_reservations').get()?.cnt || 0);
+    if (ctrlRow?.campaign_id && ctrlRow.campaign_id !== requestedCampaignId) {
+      db.close();
+      throw new Error(`Budget ledger campaign mismatch: ledger belongs to "${ctrlRow.campaign_id}", refusing "${requestedCampaignId}"`);
+    }
+    if (!ctrlRow?.campaign_id && existingResCount > 0) {
+      db.close();
+      throw new Error(`Refusing to repurpose historical ledger with ${existingResCount} existing row(s) for campaign "${requestedCampaignId}"`);
+    }
+    if (!ctrlRow?.campaign_id) {
+      db.prepare('UPDATE budget_control SET campaign_id = ?, updated_at = ? WHERE id = 1')
+        .run(requestedCampaignId, Math.floor(Date.now() / 1000));
+    }
+  }
+
   let currentSpendingLimitInr = Math.max(0, Number(rawLimits.cumulativeSpendingLimitInr ?? 0));
+  const gstRatePct = Math.max(0, Math.min(50, Number(rawLimits.gstRatePct ?? 0)));
+  const blockDiagnostics = Boolean(rawLimits.blockDiagnostics ?? false);
+  const lockLimits = Boolean(rawLimits.lockLimits ?? false);
   const limits = Object.freeze({
+    campaignId: requestedCampaignId,
+    lockLimits,
+    blockDiagnostics,
+    gstRatePct,
     maxConcurrentSessions: Math.max(1, Number(rawLimits.maxConcurrentSessions ?? 1)),
     maxAuthorizedAttempts: Math.max(0, Number(rawLimits.maxAuthorizedAttempts ?? 0)),
     maxSessionDurationSeconds: Math.max(15, Number(rawLimits.maxSessionDurationSeconds ?? 90)),
@@ -620,7 +694,7 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       "SELECT COUNT(*) AS settled_cnt FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED') AND session_kind = 'CONVERSATION'"
     ).get();
     const spentRow = db.prepare(
-      "SELECT COUNT(*) AS settled_cnt, COALESCE(SUM(actual_inr), 0) AS spent FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
+      "SELECT COUNT(*) AS settled_cnt, COALESCE(SUM(actual_inr), 0) AS spent, COALESCE(SUM(estimated_gst_inclusive_inr), 0) AS spent_gst FROM budget_reservations WHERE status IN ('COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
     ).get();
     const releasedRow = db.prepare(
       "SELECT COUNT(*) AS released_cnt FROM budget_reservations WHERE status = 'RELEASED_UNUSED'"
@@ -629,18 +703,36 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       "SELECT COUNT(*) AS diag_cnt FROM budget_reservations WHERE session_kind = 'TTS_DIAGNOSTIC' AND status IN ('ACTIVE', 'COMMITTED', 'EXPIRED_SETTLED', 'ABORTED')"
     ).get();
     const totalAttempts = Number(activeConvRow?.cnt || 0) + Number(settledConvRow?.settled_cnt || 0);
+    const reservedInr = round6(activeRow?.reserved || 0);
+    const committedInr = round6(spentRow?.spent || 0);
+    const gstCommittedInr = round6(spentRow?.spent_gst || 0);
+    const exposureInr = round6(Number(activeRow?.reserved || 0) + Number(spentRow?.spent || 0));
+    const remainingAttempts = limits.maxAuthorizedAttempts > 0
+      ? Math.max(0, limits.maxAuthorizedAttempts - totalAttempts)
+      : 0;
+    const remainingBudgetInr = round6(Math.max(0, limits.cumulativeSpendingLimitInr - exposureInr));
+    const exposureCheck = gstRatePct > 0
+      ? computeCampaignExposureWithGst(limits, { gstRatePct })
+      : null;
     return {
+      campaignId: requestedCampaignId,
+      diagnosticsBlockedForCampaign: blockDiagnostics,
+      gstRatePct,
       emergencyShutdown: Boolean(ctl?.emergency_shutdown),
       shutdownReason: ctl?.shutdown_reason || null,
       activeSessions: Number(activeRow?.cnt || 0),
       totalAttemptsUsed: totalAttempts,
+      remainingAttempts,
       releasedUnusedAttempts: Number(releasedRow?.released_cnt || 0),
       diagnosticAttemptsUsed: Number(diagRow?.diag_cnt || 0),
-      reservedAllowanceInr: round6(activeRow?.reserved || 0),
-      reservedInr: round6(activeRow?.reserved || 0),
-      estimatedConsumedInr: round6(spentRow?.spent || 0),
-      committedSpendInr: round6(spentRow?.spent || 0),
-      cumulativeExposureInr: round6(Number(activeRow?.reserved || 0) + Number(spentRow?.spent || 0)),
+      reservedAllowanceInr: reservedInr,
+      reservedInr,
+      estimatedConsumedInr: committedInr,
+      committedSpendInr: committedInr,
+      estimatedGstInclusiveSpendInr: gstCommittedInr > 0 ? gstCommittedInr : committedInr,
+      cumulativeExposureInr: exposureInr,
+      remainingBudgetInr,
+      campaignMaxExposureCheck: exposureCheck,
       actualProviderBillingStatus: 'UNRECONCILED_CHECK_PROVIDER_CONSOLE',
       billingCapDisclaimer: 'Application-level accounting tracks reserved and estimated usage only; it does not enforce an absolute provider-side invoice cap.',
       limits,
@@ -651,6 +743,7 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
     limits,
     status: totals,
     updateSpendingLimit(nextLimitInr) {
+      if (lockLimits) return currentSpendingLimitInr;
       currentSpendingLimitInr = Math.max(0, Number(nextLimitInr ?? 0));
       return currentSpendingLimitInr;
     },
@@ -669,6 +762,23 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
         return { allowed: false, code: 'INVALID_SESSION_ID' };
       }
       const sessionKind = options?.sessionKind === 'TTS_DIAGNOSTIC' ? 'TTS_DIAGNOSTIC' : 'CONVERSATION';
+      if (sessionKind === 'TTS_DIAGNOSTIC' && blockDiagnostics) {
+        return { allowed: false, code: 'DIAGNOSTICS_BLOCKED_IN_CAMPAIGN', status: totals(nowSec) };
+      }
+      if (sessionKind === 'CONVERSATION' && gstRatePct > 0) {
+        const expCheck = computeCampaignExposureWithGst(limits, { gstRatePct });
+        if (expCheck.gstInclusiveInr > limits.defaultSessionReservationInr + 1e-9) {
+          return {
+            allowed: false,
+            code: 'EXPOSURE_EXCEEDS_RESERVATION_CAP',
+            status: totals(nowSec),
+            exposureCheck: expCheck,
+          };
+        }
+      }
+      if ((lockLimits || Boolean(requestedCampaignId)) && requestedReservationInr > limits.defaultSessionReservationInr + 1e-9) {
+        return { allowed: false, code: 'RESERVATION_CAP_EXCEEDED', status: totals(nowSec) };
+      }
       db.exec('BEGIN IMMEDIATE');
       try {
         const snap = totals(nowSec);
@@ -905,9 +1015,14 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
       return { ok: true };
     },
 
-    settleSession(sessionId, actualInr = 0, terminalStatus = 'COMMITTED', nowSec = Math.floor(Date.now() / 1000)) {
+    settleSession(sessionId, actualInr = 0, terminalStatus = 'COMMITTED', nowSec = Math.floor(Date.now() / 1000), options = {}) {
       const finalStatus = ['COMMITTED', 'ABORTED'].includes(terminalStatus) ? terminalStatus : 'COMMITTED';
-      const settledAmount = Math.max(0, Number(actualInr || 0));
+      const settledPreGst = Math.max(0, Number(actualInr || 0));
+      const explicitGst = options?.gstInclusiveInr !== undefined ? Number(options.gstInclusiveInr) : null;
+      const settledGstInclusive = explicitGst !== null && Number.isFinite(explicitGst)
+        ? Math.max(settledPreGst, explicitGst)
+        : (gstRatePct > 0 ? round6(settledPreGst * (1 + gstRatePct / 100)) : settledPreGst);
+      const ledgerCharge = gstRatePct > 0 ? settledGstInclusive : settledPreGst;
       db.prepare(`
         UPDATE budget_reservations
            SET status = ?,
@@ -923,10 +1038,25 @@ export function openLiveBudgetGuard(ledgerPath, rawLimits = {}) {
                  WHEN ? > actual_inr THEN ?
                  ELSE actual_inr
                END,
+               estimated_gst_inclusive_inr = CASE
+                 WHEN ? > estimated_gst_inclusive_inr THEN ?
+                 ELSE estimated_gst_inclusive_inr
+               END,
                updated_at = ?
          WHERE session_id = ?
            AND status != 'RELEASED_UNUSED'
-      `).run(finalStatus, finalStatus, finalStatus, settledAmount, settledAmount, settledAmount, nowSec, sessionId);
+      `).run(
+        finalStatus,
+        finalStatus,
+        finalStatus,
+        ledgerCharge,
+        ledgerCharge,
+        ledgerCharge,
+        settledGstInclusive,
+        settledGstInclusive,
+        nowSec,
+        sessionId,
+      );
       return totals(nowSec);
     },
 
