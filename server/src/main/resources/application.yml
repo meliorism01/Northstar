@@ -86,6 +86,7 @@ ordexa:
     provider: ${CALLING_PROVIDER:SANDBOX}
     provider-account: ${CALLING_PROVIDER_ACCOUNT:default}
     dispatch-mode: ${CALLING_DISPATCH_MODE:DRY_RUN}
+    review-only-mode: ${CALLING_REVIEW_ONLY_MODE:false}
     evidence-secret: ${CALLING_EVIDENCE_SECRET:}
     simulator-enabled: ${CALLING_SIMULATOR_ENABLED:false}
     voice-lab:

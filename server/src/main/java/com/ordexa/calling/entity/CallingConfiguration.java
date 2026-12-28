@@ -58,7 +58,7 @@ public class CallingConfiguration {
     private String merchantTimezone = "Asia/Kolkata";
 
     @Column(name = "auto_confirm_order_on_yes", nullable = false)
-    private boolean autoConfirmOrderOnYes = true;
+    private boolean autoConfirmOrderOnYes = false;
 
     @Column(name = "auto_cancel_order_on_request", nullable = false)
     private boolean autoCancelOrderOnRequest = false;

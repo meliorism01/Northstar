@@ -15,13 +15,21 @@ dist/
 server/.env
 voice-service/.env
 
-# Local PostgreSQL cluster data directory & database dumps
+# Local PostgreSQL cluster data directory, worktree artifacts & database dumps
 .pgdata/
+.pgdata-r2/
+maven-repo/
 .intake-private-storage/
 server/.intake-private-storage/
 *.dump
 *.bak
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.wav
 backups/
+northstar-voice-lab-diagnostics-*.json
+northstar-phase4d4-acceptance-report-*.json
 
 # Logs & OS metadata
 *.log

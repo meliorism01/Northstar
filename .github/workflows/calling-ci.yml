@@ -1,0 +1,102 @@
+name: NORTHSTAR Calling CI (Offline, Zero Paid Providers)
+
+on:
+  push:
+    branches: ["main", "feat/calling-*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+env:
+  CALLING_PROVIDER: SANDBOX
+  CALLING_DISPATCH_MODE: DRY_RUN
+  CALLING_TELEPHONY_ENABLED: "false"
+  CALLING_PSTN_PILOT_MODE: "false"
+  CALLING_PILOT_BUDGET_LIMIT_INR: "0"
+  VOICE_PROVIDER_PROFILE: SARVAM_ONLY
+  CALLING_LLM_ENABLED: "false"
+
+jobs:
+  voice-service-tests:
+    name: Voice Service Tests & Coverage (Offline)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: voice-service/package-lock.json
+      - run: npm ci
+      - name: Run cross-platform voice-service tests with coverage (zero paid providers)
+        run: |
+          TESTS=$(find test -maxdepth 1 -name '*.test.js' \
+            ! -name 'real-webrtc-livekit.test.js' \
+            ! -name 'phase3c2-r1-live-audio-pipeline.test.js' \
+            ! -name 'phase4d4-r1-inbound-audio-recovery.test.js' | sort)
+          node --test --test-concurrency=1 --experimental-test-coverage $TESTS
+        env:
+          SARVAM_API_KEY: ""
+          OPENAI_API_KEY: ""
+      - name: Run offline telephony config preflight
+        run: node scripts/livekit-vobiz-preflight.mjs --offline || true
+
+  backend-java-postgres:
+    name: Spring Boot Tests & Flyway Migrations (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ordexa_test_db
+          POSTGRES_USER: ordexa_app
+          POSTGRES_PASSWORD: ci-disposable-pg-password
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U ordexa_app -d ordexa_test_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: chmod +x mvnw && ./mvnw -B -Pjava21 package
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5433/ordexa_test_db
+          SPRING_DATASOURCE_USERNAME: ordexa_app
+          SPRING_DATASOURCE_PASSWORD: ci-disposable-pg-password
+          CALLING_PROVIDER: SANDBOX
+          CALLING_DISPATCH_MODE: DRY_RUN
+
+  frontend-build-and-secrets:
+    name: Frontend Production Build & Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Scan source and dist for leaked secret patterns
+        run: |
+          if grep -rnE 'sk_live_|BEGIN (RSA |EC )?PRIVATE KEY|AIza[0-9A-Za-z_-]{20,}' src/ dist/ server/src/main/ voice-service/src/; then
+            echo "Potential secret detected!"
+            exit 1
+          fi
+          echo "Secret scan clean."

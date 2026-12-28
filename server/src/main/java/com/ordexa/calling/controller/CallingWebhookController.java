@@ -18,6 +18,7 @@ import com.ordexa.calling.service.CallingWorkflowService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
 import com.ordexa.common.response.ApiResponse;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.ConstraintViolation;
@@ -57,6 +58,7 @@ public class CallingWebhookController {
     private final String evidenceSecret;
     private final VoiceLabService voiceLabService;
     private final PstnPilotService pstnPilotService;
+    private final MeterRegistry meterRegistry;
 
     public CallingWebhookController(
             WebhookSignatureVerifier signatureVerifier,
@@ -67,7 +69,7 @@ public class CallingWebhookController {
             CallingProperties settings,
             String evidenceSecret) {
         this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret,
-                Optional.empty(), Optional.empty());
+                Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     public CallingWebhookController(
@@ -80,7 +82,21 @@ public class CallingWebhookController {
             String evidenceSecret,
             Optional<VoiceLabService> voiceLabService) {
         this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret,
-                voiceLabService, Optional.empty());
+                voiceLabService, Optional.empty(), Optional.empty());
+    }
+
+    public CallingWebhookController(
+            WebhookSignatureVerifier signatureVerifier,
+            CallingWorkflowService callingService,
+            ObjectMapper objectMapper,
+            Validator validator,
+            Clock clock,
+            CallingProperties settings,
+            String evidenceSecret,
+            Optional<VoiceLabService> voiceLabService,
+            Optional<PstnPilotService> pstnPilotService) {
+        this(signatureVerifier, callingService, objectMapper, validator, clock, settings, evidenceSecret,
+                voiceLabService, pstnPilotService, Optional.empty());
     }
 
     @Autowired
@@ -93,9 +109,11 @@ public class CallingWebhookController {
             CallingProperties settings,
             @Value("${ordexa.calling.evidence-secret:}") String evidenceSecret,
             Optional<VoiceLabService> voiceLabService,
-            Optional<PstnPilotService> pstnPilotService) {
+            Optional<PstnPilotService> pstnPilotService,
+            Optional<MeterRegistry> meterRegistry) {
         this.voiceLabService = voiceLabService.orElse(null);
         this.pstnPilotService = pstnPilotService.orElse(null);
+        this.meterRegistry = meterRegistry.orElse(null);
         String webhookSecret = settings.webhookSecret();
         this.evidenceSecret = evidenceSecret != null && !evidenceSecret.isBlank()
                 && evidenceSecret.length() >= 32 && !evidenceSecret.startsWith("northstar-dev-")
@@ -130,6 +148,7 @@ public class CallingWebhookController {
             @RequestBody(required = false) String rawBody) {
 
         if (!signatureVerifier.verify(timestampHeader, signatureHeader, rawBody)) {
+            countMetric("calling.webhooks.signature_invalid", "endpoint", "provider");
             throw new OrdexaException(
                     "Invalid or expired webhook signature",
                     ErrorCode.WEBHOOK_SIGNATURE_INVALID,
@@ -169,10 +188,24 @@ public class CallingWebhookController {
         } else {
             result = callingService.processProviderWebhook(payload, attested, fingerprint);
         }
+        if (result != null) {
+            countMetric("calling.webhooks.outcomes",
+                    "decision", result.decision() != null ? result.decision().name() : "UNKNOWN",
+                    "reason", result.reason() != null ? result.reason().name() : "UNKNOWN");
+            if (Boolean.TRUE.equals(payload.customerOptOut())) {
+                countMetric("calling.outcomes.opt_out", "scope", "REQUESTED");
+            }
+        }
         if (result != null && result.decision() == OutcomeDecision.Category.PENDING_DISPATCH) {
             return ResponseEntity.accepted().body(ApiResponse.success("Retry identical event", result, clock));
         }
         return ResponseEntity.ok(ApiResponse.success("Webhook processed", result, clock));
+    }
+
+    private void countMetric(String name, String... tags) {
+        if (meterRegistry != null) {
+            meterRegistry.counter(name, tags).increment();
+        }
     }
 
     @PostMapping("/context")
@@ -184,6 +217,7 @@ public class CallingWebhookController {
             @RequestBody(required = false) String rawBody) {
 
         if (!signatureVerifier.verify(timestampHeader, signatureHeader, rawBody)) {
+            countMetric("calling.webhooks.signature_invalid", "endpoint", "provider");
             throw new OrdexaException(
                     "Invalid or expired webhook signature",
                     ErrorCode.WEBHOOK_SIGNATURE_INVALID,

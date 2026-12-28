@@ -13,6 +13,7 @@ import jakarta.validation.Valid;
 import java.time.Clock;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Profile("!prod")
 @RequestMapping("/api/v1/dev/pstn-pilot")
 @ConditionalOnProperty(prefix = "ordexa.calling.pstn-pilot", name = "enabled", havingValue = "true")
 @Tag(name = "Controlled PSTN Pilot", description = "Developer-only single-destination controlled PSTN pilot coordinator")

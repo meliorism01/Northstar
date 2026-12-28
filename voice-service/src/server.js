@@ -40,30 +40,94 @@ const DISPATCH_MODE = (process.env.CALLING_DISPATCH_MODE || 'DRY_RUN').toUpperCa
 const WEBHOOK_SECRET =
   process.env.CALLING_WEBHOOK_SECRET || 'northstar-dev-calling-webhook-signing-secret-min-32b';
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, extraHeaders = {}) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
 }
 
+class PayloadTooLargeError extends Error {
+  constructor() { super('Payload too large'); this.code = 'PAYLOAD_TOO_LARGE'; }
+}
+
+class BadJsonError extends Error {
+  constructor(msg = 'Malformed JSON payload') { super(msg); this.code = 'BAD_JSON'; }
+}
+
+function parseJsonBody(raw) {
+  try {
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    throw new BadJsonError();
+  }
+}
+
+function createBoundedRateLimiter({ maxPerWindow = 1200, windowMs = 60_000, maxKeys = 10_000 } = {}) {
+  const buckets = new Map();
+  return {
+    allow(key, nowMs = Date.now()) {
+      if (buckets.size >= maxKeys) {
+        for (const [k, v] of buckets) {
+          if (nowMs - v.startMs >= windowMs) buckets.delete(k);
+        }
+        if (buckets.size >= maxKeys) {
+          const oldestKey = buckets.keys().next().value;
+          if (oldestKey !== undefined) buckets.delete(oldestKey);
+        }
+      }
+      const cur = buckets.get(key);
+      if (!cur || nowMs - cur.startMs >= windowMs) {
+        buckets.set(key, { startMs: nowMs, count: 1 });
+        return true;
+      }
+      cur.count += 1;
+      return cur.count <= maxPerWindow;
+    },
+    size() { return buckets.size; },
+  };
+}
+
 function readBody(req) {
   return new Promise((resolveBody, rejectBody) => {
+    const contentLength = Number(req.headers?.['content-length'] || 0);
+    if (Number.isFinite(contentLength) && contentLength > 1_048_576) {
+      req.resume();
+      rejectBody(new PayloadTooLargeError());
+      return;
+    }
     const chunks = [];
     let size = 0;
+    let settled = false;
     req.on('data', (c) => {
+      if (settled) return;
       size += c.length;
       if (size > 1_048_576) {
-        rejectBody(new Error('Payload too large'));
-        req.destroy();
+        settled = true;
+        chunks.length = 0;
+        req.resume();
+        rejectBody(new PayloadTooLargeError());
         return;
       }
       chunks.push(c);
     });
-    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', rejectBody);
+    req.on('end', () => {
+      if (!settled) {
+        settled = true;
+        resolveBody(Buffer.concat(chunks).toString('utf8'));
+      }
+    });
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        rejectBody(err);
+      }
+    });
   });
 }
 
@@ -277,12 +341,34 @@ export function createGateway({
   pilotLedgerPath = null,
 }) {
   const effectiveProvider = provider || liveKitProvider(secret, env, undefined, { strictTelephonyPolicy });
+  const isProd = String(env.NODE_ENV || '').toLowerCase() === 'production';
+  const expectedReplicas = Number(env.VOICE_SERVICE_REPLICAS || 1);
+  if (expectedReplicas > 1 && env.VOICE_ALLOW_UNSAFE_MULTI_REPLICA !== 'true') {
+    throw new Error('SQLite WAL gateway ledger is single-host only; VOICE_SERVICE_REPLICAS > 1 is unsafe without a shared durable store');
+  }
   if (!['DRY_RUN', 'LIVE'].includes(mode) || typeof account !== 'string' ||
       !/^[a-z0-9][a-z0-9_-]{1,31}$/.test(account) ||
       typeof ledgerPath !== 'string' || !ledgerPath || ledgerPath === ':memory:' || !secret ||
-      (mode === 'LIVE' && (secret.length < 32 || secret.startsWith('northstar-dev-')))) {
+      ((mode === 'LIVE' || isProd) && (secret.length < 32 || secret.startsWith('northstar-dev-')))) {
     throw new Error('Invalid gateway configuration');
   }
+  if (isProd && (env.VOICE_LAB_ENABLED === 'true' || env.CALLING_PSTN_PILOT_MODE === 'true')) {
+    throw new Error('Dev Voice Lab and PSTN pilot modes are prohibited when NODE_ENV=production');
+  }
+  const rateLimiter = createBoundedRateLimiter({
+    maxPerWindow: Math.max(10, Number(env.VOICE_RATE_LIMIT_PER_MIN || 1200)),
+  });
+  const metrics = {
+    requestsTotal: 0,
+    rateLimitedTotal: 0,
+    dispatchRequestsTotal: 0,
+    statusLookupsTotal: 0,
+    authFailuresTotal: 0,
+    errorsTotal: 0,
+    badRequestsTotal: 0,
+    payloadTooLargeTotal: 0,
+  };
+  let closed = false;
   const ledger = openLedger(ledgerPath, account, mode, secret);
   const concurrency = createTelephonyConcurrencyTracker({
     maxConcurrentCalls: env.CALLING_PSTN_PILOT_MODE === 'true' ? 1 : Number(env.CALLING_MAX_CONCURRENT_CALLS || 5),
@@ -308,6 +394,7 @@ export function createGateway({
     ...(voiceLabPreflightDeps ? { preflightDeps: voiceLabPreflightDeps } : {}),
   });
   const server = http.createServer(async (req, res) => {
+    metrics.requestsTotal++;
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
@@ -327,6 +414,48 @@ export function createGateway({
           profile: PROFILE.id,
           supportedLanguages: PROFILE.languages,
         });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/ready') {
+        const telReadiness = inspectTelephonyReadiness(env);
+        const ready = !closed && !telReadiness.emergencyShutdown;
+        return sendJson(res, ready ? 200 : 503, {
+          status: ready ? 'READY' : 'NOT_READY',
+          ledgerStorage: 'sqlite-wal-single-host',
+          singleHostOnly: true,
+          emergencyShutdown: Boolean(telReadiness.emergencyShutdown),
+          dispatchMode: mode,
+        });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/metrics') {
+        // Bounded-cardinality sanitized Prometheus text format (zero PII, session IDs, or secrets)
+        const lines = [
+          '# HELP northstar_voice_gateway_requests_total Total HTTP requests handled.',
+          '# TYPE northstar_voice_gateway_requests_total counter',
+          `northstar_voice_gateway_requests_total{mode="${mode}"} ${metrics.requestsTotal}`,
+          `northstar_voice_gateway_dispatch_total{mode="${mode}"} ${metrics.dispatchRequestsTotal}`,
+          `northstar_voice_gateway_status_lookups_total{mode="${mode}"} ${metrics.statusLookupsTotal}`,
+          `northstar_voice_gateway_auth_failures_total{mode="${mode}"} ${metrics.authFailuresTotal}`,
+          `northstar_voice_gateway_rate_limited_total{mode="${mode}"} ${metrics.rateLimitedTotal}`,
+          `northstar_voice_gateway_bad_requests_total{mode="${mode}"} ${metrics.badRequestsTotal}`,
+          `northstar_voice_gateway_payload_too_large_total{mode="${mode}"} ${metrics.payloadTooLargeTotal}`,
+          `northstar_voice_gateway_errors_total{mode="${mode}"} ${metrics.errorsTotal}`,
+          '',
+        ].join('\n');
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+          'Content-Length': Buffer.byteLength(lines),
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(lines);
+      }
+
+      const clientIp = req.socket?.remoteAddress || 'unknown';
+      if (!rateLimiter.allow(`${clientIp}:${url.pathname}`)) {
+        metrics.rateLimitedTotal++;
+        return sendJson(res, 429, { error: 'RATE_LIMIT_EXCEEDED' });
       }
 
       if (req.method === 'GET' && url.pathname === '/v1/profiles') {
@@ -368,7 +497,7 @@ export function createGateway({
           });
         }
         if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/terminate') {
-          const parsed = raw ? JSON.parse(raw) : {};
+          const parsed = parseJsonBody(raw) || {};
           const targetSessionId = typeof parsed?.sessionId === 'string' ? parsed.sessionId.trim() : '';
           const reason = typeof parsed?.reason === 'string' && parsed.reason.trim()
             ? parsed.reason.trim()
@@ -412,7 +541,7 @@ export function createGateway({
           });
         }
         if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/emergency-stop') {
-          const parsed = raw ? JSON.parse(raw) : {};
+          const parsed = parseJsonBody(raw) || {};
           const activeBeforeStop = typeof pilotGuard.getActiveSessions === 'function'
             ? pilotGuard.getActiveSessions()
             : [];
@@ -438,7 +567,7 @@ export function createGateway({
           return sendJson(res, 200, { ok: true, pilotBudgetStatus: st, terminatedRooms });
         }
         if (req.method === 'POST' && url.pathname === '/v1/dev/pstn-pilot/originate') {
-          const parsed = raw ? JSON.parse(raw) : {};
+          const parsed = parseJsonBody(raw) || {};
           let plan;
           try {
             plan = resolveOutboundTelephonyPlan({
@@ -531,7 +660,7 @@ export function createGateway({
         if (!verifySignature(secret, ts, signature, signedInput)) {
           return sendJson(res, 401, { error: 'UNAUTHORIZED' });
         }
-        const parsed = raw ? JSON.parse(raw) : null;
+        const parsed = parseJsonBody(raw);
         const handled = await voiceLab.handle(req.method, url.pathname, parsed);
         if (!handled) {
           return sendJson(res, 404, { ok: false, error: 'Not found' });
@@ -545,7 +674,12 @@ export function createGateway({
         const raw = await readBody(req);
         const ts = req.headers['x-northstar-timestamp'];
         const signature = req.headers['x-northstar-signature'];
-        if (!verifySignature(secret, ts, signature, raw)) return sendJson(res, 401, { error: 'UNAUTHORIZED' });
+        if (!verifySignature(secret, ts, signature, raw)) {
+          metrics.authFailuresTotal++;
+          return sendJson(res, 401, { error: 'UNAUTHORIZED' });
+        }
+        if (lookup) metrics.statusLookupsTotal++;
+        else metrics.dispatchRequestsTotal++;
 
         function reply(status, result) {
           res.setHeader('X-Northstar-Signature', signPayload(secret, ts,
@@ -553,7 +687,10 @@ export function createGateway({
           return sendJson(res, status, result);
         }
 
-        const body = JSON.parse(raw);
+        const body = parseJsonBody(raw);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return reply(400, { error: 'INVALID_REQUEST' });
+        }
         const key = body.idempotencyKey;
         const header = req.headers['x-idempotency-key'];
         if (typeof key !== 'string' || !key || key.length > 128 || (header && header !== key) ||
@@ -614,11 +751,24 @@ export function createGateway({
 
       return sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
+      if (err?.code === 'PAYLOAD_TOO_LARGE') {
+        metrics.payloadTooLargeTotal++;
+        return sendJson(res, 413, { ok: false, error: 'PAYLOAD_TOO_LARGE' }, { Connection: 'close' });
+      }
+      if (err?.code === 'BAD_JSON') {
+        metrics.badRequestsTotal++;
+        return sendJson(res, 400, { ok: false, error: 'MALFORMED_JSON' });
+      }
+      metrics.errorsTotal++;
       console.error('[northstar-voice] Request failed: %s', redactSensitiveText(err?.message || 'Internal error', env));
       return sendJson(res, 500, { ok: false, error: 'Request failed' });
     }
   });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
   server.once('close', () => {
+    closed = true;
     ledger.close();
     voiceLab.close();
     pilotGuard?.close();
@@ -627,13 +777,21 @@ export function createGateway({
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const isProdMain = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
   const server = createGateway({
     mode: DISPATCH_MODE,
-    secret: WEBHOOK_SECRET,
-    account: process.env.CALLING_PROVIDER_ACCOUNT || (DISPATCH_MODE === 'DRY_RUN' ? 'default' : ''),
+    secret: isProdMain ? (process.env.CALLING_WEBHOOK_SECRET || '') : WEBHOOK_SECRET,
+    account: process.env.CALLING_PROVIDER_ACCOUNT || (DISPATCH_MODE === 'DRY_RUN' && !isProdMain ? 'default' : ''),
     ledgerPath: process.env.VOICE_LEDGER_PATH ||
-      (DISPATCH_MODE === 'DRY_RUN' && resolve(homedir(), '.northstar/preview.sqlite')),
+      (DISPATCH_MODE === 'DRY_RUN' && !isProdMain && resolve(homedir(), '.northstar/preview.sqlite')),
   });
   server.listen(PORT, HOST, () => console.log('[northstar-voice] Listening on ' + HOST + ':' + PORT + ' mode=' + DISPATCH_MODE));
-  process.once('SIGTERM', () => server.close());
+  const gracefulExit = (sig) => {
+    console.log('[northstar-voice] Shutting down on %s', sig);
+    const killer = setTimeout(() => process.exit(0), 5000);
+    killer.unref?.();
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', () => gracefulExit('SIGTERM'));
+  process.once('SIGINT', () => gracefulExit('SIGINT'));
 }

@@ -158,7 +158,9 @@ test('preview and malformed HTTP never call provider, status is read-only on a m
       return fetch(host + '/v1/calls/dispatch', { method: 'POST', body,
         headers: { 'X-Northstar-Timestamp': String(ts), 'X-Northstar-Signature': signPayload(secret, ts, body) } });
     }
-    assert.equal((await send('{')).status, 500);
+    const malformedRes = await send('{');
+    assert.equal(malformedRes.status, 400);
+    assert.equal((await malformedRes.json()).error, 'MALFORMED_JSON');
     for (const values of [{}, { idempotencyKey: '' }, { idempotencyKey: 'x'.repeat(129) },
       { idempotencyKey: randomUUID(), injected: {} }]) {
       assert.equal((await send(JSON.stringify(values))).status, 400);

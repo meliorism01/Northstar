@@ -1,0 +1,11 @@
+target/
+.env
+.env.*
+!.env.example
+!.env.telephony.example
+.intake-private-storage/
+*.log
+*.dump
+*.bak
+*.sqlite
+src/test/

@@ -23,6 +23,8 @@ import com.ordexa.order.entity.PaymentStatus;
 import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /** Evaluated only against the locked dispatch and current tenant policy. */
@@ -30,10 +32,20 @@ import org.springframework.stereotype.Component;
 public class CallingOutcomeAuthorization {
     private final CallingProperties settings;
     private final CallingIntentPolicy intent;
+    private final boolean reviewOnlyMode;
 
     public CallingOutcomeAuthorization(CallingProperties settings, CallingIntentPolicy intent) {
+        this(settings, intent, false);
+    }
+
+    @Autowired
+    public CallingOutcomeAuthorization(
+            CallingProperties settings,
+            CallingIntentPolicy intent,
+            @Value("${ordexa.calling.review-only-mode:false}") boolean reviewOnlyMode) {
         this.settings = settings;
         this.intent = intent;
+        this.reviewOnlyMode = reviewOnlyMode;
     }
 
     public boolean matches(OutcomeProposal p, CallSession s, CallAttempt a) {
@@ -105,8 +117,9 @@ public class CallingOutcomeAuthorization {
             return of(p, REJECTED, INVALID_EVENT);
         }
         if (isLegacy) return of(p, REQUIRES_HUMAN_REVIEW, LEGACY_EVIDENCE);
+        boolean autoConfirmAllowed = !reviewOnlyMode && cfg.isAutoConfirmOrderOnYes();
         return intent.evaluate(p, s.getCustomer().getFullName(), s.getOrder().getOrderNumber(),
-                a.getLanguage(), a.getStartedAt(), cfg.isAutoConfirmOrderOnYes());
+                a.getLanguage(), a.getStartedAt(), autoConfirmAllowed);
     }
 
     private OutcomeDecision checkLiveEligibility(

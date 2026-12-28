@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Profile("!prod")
 @RequestMapping("/api/v1/dev/voice-lab")
 @ConditionalOnProperty(prefix = "ordexa.calling.voice-lab", name = "enabled", havingValue = "true")
 @Tag(name = "Developer Voice Lab", description = "Isolated development-only WebRTC & conversational laboratory")
