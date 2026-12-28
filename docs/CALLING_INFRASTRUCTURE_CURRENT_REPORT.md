@@ -317,22 +317,22 @@ See `docs/AI_CALLING_DEPLOYMENT_RUNBOOK.md` and `docker-compose.yml` (non-root c
 
 ## 38. Known Defects
 
-See `docs/AI_CALLING_PRODUCTION_HARDENING_REPORT.md` Section 2 (`F-01`–`F-14`, including `AuthRateLimitFilter` unbounded map `F-10`, post-call idle worker orphan warning `F-11`, cold live TTS cache `F-12`, 70 ms speech timestamp inversion `F-13`, single-host SQLite `F-14`, and npm advisories `F-09`).
+See `docs/AI_CALLING_PRODUCTION_HARDENING_REPORT.md` Section 2 (`F-01`–`F-14`). **Resolved in Phase 4F:** `AuthRateLimitFilter` bounded-key eviction (`F-10`), `livekit-worker.js` graceful `SIGINT`/`SIGTERM` drain & bounded `shutdownProcessTimeout` (`F-11`; idle pre-warmed child PID `13832` orphan warning root-caused to Windows timer throttling / `@livekit/agents` `ORPHANED_TIMEOUT`), and `sarvam-adapters.js` late `FINAL_TRANSCRIPT` / final-only timestamp ordering (`F-13`). **Remaining open:** cold live TTS cache (`F-12`), single-host SQLite scaling limit (`F-14`), and `13` high-severity SemVer-major npm advisories audited individually in `docs/AI_CALLING_SECURITY_AUDIT.md` (`F-09`).
 
 ## 39. Remaining Production Requirements
 
 1. Confirm Vobiz outbound trial eligibility, `TLS+SRTP` handshake, tariff, and billing pulse.
 2. Complete TRAI/DLT Principal Entity & CLI registration.
 3. Improve Hinglish accuracy beyond Blind V5 `76.43%` (e.g., evaluate authorized `SARVAM_OPENAI_HYBRID` `gpt-6-luna` on Blind V4/V5).
-4. Resolve `react-router` and `@livekit/agents` transitive npm advisories.
+4. Execute SemVer-major upgrade PRs for `react-router-dom@7.x`, `zod@4.x`, and `@livekit/agents@1.12.x` (see `AI_CALLING_SECURITY_AUDIT.md` Section 5).
 5. Verify Docker builds in a Docker-enabled CI runner and deploy live monitoring/alerting + secrets vault.
 6. Replace single-host SQLite ledgers with shared PostgreSQL before multi-replica gateway scaling.
 
 ## 40. Future Development Roadmap
 
-- **Phase 4D.4 (remaining 3 live mic tests):** Scenarios 3–5 (barge-in/address change, negation/cancellation, frustrated opt-out).
-- **Phase 4F:** Offline static TTS cache pre-warming (`-17% to -31%` Sarvam spend), shorter prompts, timestamp fix (`F-13`), `AuthRateLimitFilter` eviction (`F-10`).
-- **Phase 5:** Authorized `gpt-6-luna` hybrid evaluation on Blind V4/V5, controlled single-call Vobiz mobile pilot (`INR 8.00` cap), shared PostgreSQL ledger for horizontal gateway scaling, live Prometheus/Grafana alerts.
+- **Phase 4D.4 (remaining 3 live mic tests):** Scenarios 3–5 (barge-in/address change, negation/cancellation, frustrated opt-out; `3/5` attempts and `INR 17.885019` remain untouched in `phase4d4-human-acceptance.sqlite`).
+- **Completed in Phase 4F:** All `13` high npm advisories investigated individually, `AuthRateLimitFilter` bounded eviction (`10,000` keys), `livekit-worker.js` graceful drain + bounded `shutdownProcessTimeout`, `sarvam-adapters.js` monotonic speech timestamps, clean single-run verification (`109/109` Node, `421/421` executed Java / `V1–V16`, `7/7` backend-attached Playwright E2E), remote audit against `Kanav-prog/Northstar`, and local integration branch `feat/northstar-ai-calling-agent`.
+- **Phase 5:** Offline static TTS cache pre-warming (`-17% to -31%` Sarvam spend), authorized `gpt-6-luna` hybrid evaluation on Blind V4/V5, controlled single-call Vobiz mobile pilot (`INR 8.00` cap), SemVer-major dependency upgrade PRs, shared PostgreSQL ledger for horizontal gateway scaling, live Prometheus/Grafana alerts.
 
 ## 41. Team Onboarding
 
@@ -340,11 +340,12 @@ Start with `docs/AI_CALLING_TEAM_INTEGRATION.md`, then run `npm ci && npm --pref
 
 ## 42. Release Readiness Checklist
 
-- [x] `V1`–`V16` migrations validated & review-only default enforced
-- [x] Dual-HMAC attestation, `@Profile("!prod")`, `CallingProdSecurityGuard`, rate limits, strict JSON limits
+- [x] `V1`–`V16` migrations validated (additive `V12`–`V16`, `V1`–`V11` unchanged vs `origin/main`) & review-only default enforced
+- [x] Dual-HMAC attestation, `@Profile("!prod")`, `CallingProdSecurityGuard`, bounded rate limits (`CallingWebhookRateLimitFilter` + `AuthRateLimitFilter`), strict JSON limits
+- [x] Worker graceful `SIGINT`/`SIGTERM` drain & monotonic speech telemetry timestamps (`phase4f-hardening.test.js`)
 - [x] Hardened Dockerfiles, `.dockerignore`, `docker-compose.yml`, offline `.github/workflows/calling-ci.yml`
-- [x] Zero plaintext test logins or provider secrets in tracked files or `dist/`
+- [x] Complete clean verification: `109/109` Node (`96.05%` line / `88.07%` branch), `421/421` executed Java (`422` total, `1` Docker skip), Vite build, `7/7` backend-attached Playwright E2E, `0` leaked real keys/credentials across outgoing history
 - [ ] Vobiz eligibility, TLS/SRTP, tariff & pulse verified
 - [ ] Remaining 3 live human mic scenarios + authorized hybrid LLM benchmark
-- [ ] `npm audit` upgrades & Docker build verification
+- [ ] SemVer-major `npm audit` upgrade PRs & Docker build verification
 - [ ] Live monitoring/alerting, secret vault & TRAI/DLT compliance

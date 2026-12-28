@@ -584,6 +584,7 @@ test('Phase 4D.4-R1: real local LiveKit SFU + production AgentServer worker + ON
 
   let lkProc = null;
   let agentServer = null;
+  let serverRunPromise = null;
   let callerRoom = null;
   let backendServer = null;
   const contextCalls = [];
@@ -738,7 +739,7 @@ test('Phase 4D.4-R1: real local LiveKit SFU + production AgentServer worker + ON
       initializeProcessTimeout: 30_000,
       logLevel: 'warn',
     }));
-    const serverRunPromise = agentServer.run().catch(() => {});
+    serverRunPromise = agentServer.run().catch(() => {});
     await new Promise(r => setTimeout(r, 2200));
 
     const roomName = `voice-lab-${callSessionId}`;
@@ -860,8 +861,13 @@ test('Phase 4D.4-R1: real local LiveKit SFU + production AgentServer worker + ON
     if (lkProc) {
       try { lkProc.kill(); } catch { /* ignore */ }
     }
-    try { await new Promise(r => backendServer?.close(r)); } catch { /* ignore */ }
+    try {
+      backendServer?.closeAllConnections?.();
+      await new Promise(r => backendServer ? backendServer.close(r) : r());
+    } catch { /* ignore */ }
     await sarvam.close();
+    // Wait briefly for AgentServer.run() teardown to settle
+    try { await Promise.race([serverRunPromise, new Promise(r => setTimeout(r, 1500))]); } catch { /* ignore */ }
     for (const [k, v] of Object.entries(prevEnv)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;

@@ -64,18 +64,28 @@
 
 ## 5. Dependency Vulnerability Audit (`npm audit --omit=dev`)
 
-Run read-only on 28 December 2026 (`0` critical vulnerabilities across both lockfiles):
+Investigated individually on 28 December 2026 (`0` critical vulnerabilities across both lockfiles). `npm audit fix --omit=dev --dry-run` confirmed **zero** non-breaking semver-compatible patches exist for any of the `13` high-severity advisories (`1` root + `12` `voice-service`). No `--force` upgrades were applied.
 
-| Package Lock | Moderate | High | Critical | Total | Key Affected Packages | Remediation Guidance |
-| :--- | ---: | ---: | ---: | ---: | :--- | :--- |
-| Root frontend (`package-lock.json`) | 1 | 1 | 0 | **2** | `react-router` (high, fix available), `react-router-dom` (moderate, fix available) | Upgrade `react-router-dom` within compatible range in a dedicated UI PR with full route E2E regression. |
-| `voice-service/package-lock.json` | 13 | 12 | 0 | **25** | Transitive deps under `@livekit/agents@1.2.6`, `@livekit/agents-plugin-*`, `@huggingface/transformers`, `sharp`, `tar`, `zod`, `@opentelemetry/*`, `glob`, `minimatch` | **Do not** run `npm audit fix --force` blindly (major upgrades break `@livekit/agents` APIs). Plan a dedicated `@livekit/agents` upgrade + full real-WebRTC regression pass prior to public production exposure. |
+| # | Lockfile / Package | Version | Sev | Direct | Advisory Summary | Runtime Exposure in NORTHSTAR | Why Deferred (No `--force`) / Upgrade Path |
+| ---: | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
+| 1 | root: `react-router` | `6.28.0` (via `react-router-dom`) | High | No | Open redirects (CVE-2025-68470 / CVE-2026-53669 / CVE-2026-40181 bypasses), SSR `deserializeErrors()` constructor injection, `matchPath` ReDoS | Low–Moderate: Vite SPA (no SSR hydration); routes are static app paths | Latest `6.x` (`6.30.6`) remains vulnerable; fix requires `react-router-dom@7.18.8` (**SemVer major**). Upgrade in dedicated UI migration PR. |
+| 2 | voice: `zod` | `3.25.76` | High | Yes | Memory exhaustion on oversized constrained collections | Low: gateway enforces `1 MB` payload cap & Spring caps webhooks at `64 KB` | Fix requires `zod@4.6.7` (**SemVer major**). Migrate schemas in dedicated PR. |
+| 3 | voice: `tar` | `7.5.24` (via `onnxruntime-node@1.21.0`) | High | No | `node-tar` symlink/PAX/DoS advisories (`<8.0.0` / `<8.0.2`) | Very low: not invoked on untrusted archives at runtime; install-time dep only | `onnxruntime-node@1.21.0` requires `^7.0.1`; fix needs `tar@8.x` (**SemVer major**). Wait for `onnxruntime-node` bump. |
+| 4 | voice: `sharp` | `0.34.5` | High | No | Inherited `libvips`/`libheif`/`librsvg` CVEs (`<0.35.5`) | None: voice service processes PCM audio only, never untrusted images | Transitive under `@livekit/agents@1.2.6` and `@huggingface/transformers@3.7.2` (`0.35.5` only via major agent stack bump). |
+| 5 | voice: `@huggingface/transformers` | `3.7.2` | High | No | Pulls vulnerable `sharp@0.34.5` | None (not invoked in `SARVAM_ONLY` audio path) | `fixAvailable: false` upstream for `@livekit/agents-plugin-livekit`. |
+| 6 | voice: `@opentelemetry/propagator-jaeger` | `1.30.1` | High | No | Malformed header DoS (`<2.9.0`) + `@opentelemetry/core` | Very low: OTLP/Jaeger export not exposed to untrusted public ingress | Requires `1.x -> 2.x` major jump bundled with `@livekit/agents@1.12.1`. |
+| 7 | voice: `@opentelemetry/sdk-trace-node` | `1.30.1` | High | No | Transitive `@opentelemetry/core` / `propagator-*` | Very low (same as #6) | Requires `1.x -> 2.x` major jump bundled with `@livekit/agents@1.12.1`. |
+| 8–13 | voice: `@livekit/agents` + 5 plugins (`elevenlabs`, `livekit`, `openai`, `sarvam`, `silero`) | `1.2.6` | High | Yes | Transitive `@opentelemetry/*` (`1.x`/`0.218`) and `sharp@0.34.5` | Low–Moderate (no untrusted image/Jaeger ingress; `1.12.1` changes `livekit-server-sdk`, `@livekit/av`, `audio_recognition.js`) | `1.2.6 -> 1.12.1` pulls `livekit-server-sdk@^2.20.0`, `@livekit/av@^10.0.0`, `@opentelemetry/core@^2.8.0`, `sharp@0.35.5`; requires dedicated upgrade + full live WebRTC & Silero VAD regression. (`@livekit/agents-plugin-livekit` also shows `fixAvailable: false`.) |
+
+**Moderate summary:** `1` root (`react-router-dom` via `react-router`) + `13` `voice-service` (transitive `@opentelemetry/core <2.8.0` W3C Baggage DoS & related OTEL packages).
+
+**Phase 4F mitigations verified:** Bounded-key eviction added to `AuthRateLimitFilter.java` (`10,000` keys) matching `CallingWebhookRateLimitFilter.java`; `voice-service` enforces `1 MB` payload caps, rate limits, and non-root container defaults.
 
 ---
 
 ## 6. Remaining Security Risks Before Unattended Production
 
-1. Resolve `react-router` and `@livekit/agents` / `zod` / `tar` / `sharp` advisories prior to external production traffic.
-2. Add bounded-map eviction to `AuthRateLimitFilter.java` (`P2`) and place reverse-proxy / WAF rate limiting in front of Spring Boot and LiveKit Cloud.
+1. Plan dedicated SemVer-major upgrade PRs for `react-router-dom@7.x`, `zod@4.x`, and `@livekit/agents@1.12.x` (removing unused plugins if confirmed unnecessary) with full WebRTC + E2E regressions prior to external internet exposure.
+2. Place reverse-proxy / WAF rate limiting in front of Spring Boot and LiveKit Cloud.
 3. Rotate any locally used development secrets before creating staging/production environments; store production secrets exclusively in a managed secrets vault (e.g., AWS Secrets Manager / GCP Secret Manager / Vault).
 4. Complete external VAST/penetration testing and TRAI/DLT Principal Entity + CLI legal sign-off before unattended merchant outreach.

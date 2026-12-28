@@ -1651,9 +1651,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const lockPath = process.env.VOICE_WORKER_PID_LOCK || resolve(__dirname, '../.data/livekit-worker.pid');
   const releaseLock = acquireWorkerProcessLock(lockPath);
   const cleanupLock = () => releaseLock();
+  // Defer SIGINT/SIGTERM to `@livekit/agents` cli.runApp() so active sessions and
+  // child JobProcExecutor processes drain gracefully instead of being orphaned by
+  // an immediate process.exit(0). The PID lock is always released on 'exit'.
   process.once('exit', cleanupLock);
-  process.once('SIGINT', () => { cleanupLock(); process.exit(0); });
-  process.once('SIGTERM', () => { cleanupLock(); process.exit(0); });
 
   const { cli, ServerOptions } = await createLiveKitAgentDefinition();
   cli.runApp(
@@ -1663,6 +1664,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       host: process.env.LIVEKIT_AGENT_HTTP_HOST || '127.0.0.1',
       numIdleProcesses: Number(process.env.LIVEKIT_WORKER_IDLE_PROCS ?? 1),
       initializeProcessTimeout: 30_000,
+      shutdownProcessTimeout: Number(process.env.LIVEKIT_WORKER_SHUTDOWN_TIMEOUT_MS ?? 10_000),
     }),
   );
 }

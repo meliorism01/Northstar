@@ -441,6 +441,7 @@ class SarvamSpeechStream extends stt.SpeechStream {
         this.#sttParentRef?.recordWsAttempt();
 
         let speaking = false;
+        let sawEndSpeechForUtterance = false;
         let streamClosing = false;
         let trailingHangoverFrames = 0;
         const samples50Ms = Math.floor(this.#opts.sampleRate / 20); // 800 @ 16kHz, 400 @ 8kHz
@@ -510,10 +511,12 @@ class SarvamSpeechStream extends stt.SpeechStream {
             const sig = msg.data?.signal_type;
             if (sig === 'START_SPEECH' && !speaking) {
               speaking = true;
+              sawEndSpeechForUtterance = false;
               this.#sttParentRef?.recordVadState(true);
               putSafe({ type: stt.SpeechEventType.START_OF_SPEECH });
             } else if (sig === 'END_SPEECH' && speaking) {
               speaking = false;
+              sawEndSpeechForUtterance = true;
               this.#sttParentRef?.recordVadState(false);
               putSafe({ type: stt.SpeechEventType.END_OF_SPEECH });
             }
@@ -539,12 +542,20 @@ class SarvamSpeechStream extends stt.SpeechStream {
             }
 
             if (transcript) {
-              if (!speaking) {
+              const isInterim = td.is_final === false || td.partial === true;
+              // Do not reopen speech after END_SPEECH when a late FINAL_TRANSCRIPT arrives,
+              // so `vadSpeechDetected` clears cleanly and `lastSpeechStartAtMs <= lastSpeechEndAtMs`.
+              let openedForFinalOnly = false;
+              if (!speaking && isInterim) {
                 speaking = true;
+                sawEndSpeechForUtterance = false;
+                this.#sttParentRef?.recordVadState(true);
+                putSafe({ type: stt.SpeechEventType.START_OF_SPEECH });
+              } else if (!speaking && !isInterim && !sawEndSpeechForUtterance) {
+                openedForFinalOnly = true;
                 this.#sttParentRef?.recordVadState(true);
                 putSafe({ type: stt.SpeechEventType.START_OF_SPEECH });
               }
-              const isInterim = td.is_final === false || td.partial === true;
               this.#sttParentRef?.recordTranscript(transcript, !isInterim, explicitAsrConfidence);
               putSafe({
                 type: isInterim ? stt.SpeechEventType.INTERIM_TRANSCRIPT : stt.SpeechEventType.FINAL_TRANSCRIPT,
@@ -557,6 +568,12 @@ class SarvamSpeechStream extends stt.SpeechStream {
                   ...(explicitAsrConfidence !== undefined ? { confidence: explicitAsrConfidence } : {}),
                 }],
               });
+              if (openedForFinalOnly) {
+                this.#sttParentRef?.recordVadState(false);
+                putSafe({ type: stt.SpeechEventType.END_OF_SPEECH });
+              } else if (!isInterim) {
+                sawEndSpeechForUtterance = false;
+              }
             }
             return;
           }
@@ -793,9 +810,14 @@ export class SarvamStreamingSTT extends stt.STT {
     this.#stats.lastError = String(msg || 'STT WS error').slice(0, 160);
   }
   recordVadState(speaking) {
+    const now = Date.now();
     this.#stats.vadSpeechDetected = Boolean(speaking);
-    if (speaking) this.#stats.lastSpeechStartAtMs = Date.now();
-    else this.#stats.lastSpeechEndAtMs = Date.now();
+    if (speaking) {
+      this.#stats.lastSpeechStartAtMs = now;
+    } else {
+      const start = this.#stats.lastSpeechStartAtMs;
+      this.#stats.lastSpeechEndAtMs = start !== null && now < start ? start : now;
+    }
   }
   recordTranscript(text, isFinal, explicitConfidence = undefined) {
     const clipped = String(text || '').slice(0, 200);
