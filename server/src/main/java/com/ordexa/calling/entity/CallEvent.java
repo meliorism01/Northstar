@@ -29,17 +29,23 @@ public class CallEvent {
     @Column(name = "webhook_event_id", updatable = false, unique = true, length = 128)
     private String webhookEventId;
 
-    @Column(name = "event_type", nullable = false, updatable = false, length = 48)
+    @Column(name = "event_type", nullable = false, length = 48)
     private String eventType;
 
     @Column(name = "actor", nullable = false, updatable = false, length = 120)
     private String actor;
 
-    @Column(name = "details", updatable = false, length = 1024)
+    @Column(name = "details", length = 1024)
     private String details;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
+
+    public void resolvePending(String type, String decision) {
+        if (!"PENDING_DISPATCH".equals(eventType)) throw new IllegalStateException("Already decided");
+        eventType = type;
+        details = decision;
+    }
 
     protected CallEvent() {
     }

@@ -210,6 +210,8 @@ public class Order {
         this.statusHistory.add(entry);
     }
 
+    public long getVersion() { return version; }
+
     public UUID getId() {
         return id;
     }

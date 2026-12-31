@@ -2,6 +2,7 @@ package com.ordexa.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ordexa.auth.security.AuthRateLimitFilter;
+import com.ordexa.calling.config.CallingWebhookRateLimitFilter;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.response.ApiResponse;
 import com.ordexa.tenant.filter.JwtAuthenticationFilter;
@@ -33,6 +34,7 @@ public class SecurityConfig {
     private final CorsConfigurationSource corsConfigurationSource;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final AuthRateLimitFilter authRateLimitFilter;
+    private final CallingWebhookRateLimitFilter callingWebhookRateLimitFilter;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
@@ -40,11 +42,13 @@ public class SecurityConfig {
             CorsConfigurationSource corsConfigurationSource,
             JwtAuthenticationFilter jwtAuthenticationFilter,
             AuthRateLimitFilter authRateLimitFilter,
+            CallingWebhookRateLimitFilter callingWebhookRateLimitFilter,
             ObjectMapper objectMapper,
             Clock clock) {
         this.corsConfigurationSource = corsConfigurationSource;
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.authRateLimitFilter = authRateLimitFilter;
+        this.callingWebhookRateLimitFilter = callingWebhookRateLimitFilter;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -100,6 +104,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout",
                                 "/api/v1/calling/webhooks/provider",
+                                "/api/v1/calling/webhooks/context",
                                 "/api/v1/integrations/shopify/webhooks/**",
                                 "/api/v1/integrations/woocommerce/webhooks/**"
                         ).permitAll()
@@ -107,6 +112,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(authRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(callingWebhookRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

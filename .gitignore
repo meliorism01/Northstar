@@ -1,21 +1,35 @@
 # Frontend & voice-service dependencies & build artifacts
 node_modules/
 voice-service/node_modules/
+voice-service/.data/
 dist/
 
 # Environment & secrets (never commit real credentials)
 .env
 .env.local
 .env.*.local
+*.pilot.env
+*voice-pilot*.env
+*.openai.env
+*openai-hybrid*.env
 server/.env
+voice-service/.env
 
-# Local PostgreSQL cluster data directory & database dumps
+# Local PostgreSQL cluster data directory, worktree artifacts & database dumps
 .pgdata/
+.pgdata-r2/
+maven-repo/
 .intake-private-storage/
 server/.intake-private-storage/
 *.dump
 *.bak
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.wav
 backups/
+northstar-voice-lab-diagnostics-*.json
+northstar-phase4d4-acceptance-report-*.json
 
 # Logs & OS metadata
 *.log

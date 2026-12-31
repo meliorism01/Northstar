@@ -42,11 +42,13 @@ public class WooCommerceOrderAdapter implements OrderSourceAdapter<JsonNode> {
         String wcStatus = text(node, "status");
         String paymentMethodId = text(node, "payment_method");
         String paymentMethodTitle = text(node, "payment_method_title");
-        boolean setPaid = node.path("set_paid").asBoolean(false) || text(node, "date_paid") != null;
+        boolean setPaid = node.path("set_paid").asBoolean(false)
+                || firstNonBlank(text(node, "date_paid_gmt"), text(node, "date_paid")) != null;
 
         String rawPaymentMode = resolveWooPaymentMode(paymentMethodId, paymentMethodTitle, setPaid);
         String rawPaymentStatus = resolveWooPaymentStatus(wcStatus, setPaid);
         String rawFulfillmentStatus = "completed".equalsIgnoreCase(wcStatus) ? "FULFILLED" : "UNFULFILLED";
+        String rawLifecycleStatus = resolveWooLifecycleStatus(wcStatus, rawPaymentMode, setPaid);
 
         JsonNode billNode = node.path("billing");
         JsonNode shipNode = node.path("shipping");
@@ -106,7 +108,7 @@ public class WooCommerceOrderAdapter implements OrderSourceAdapter<JsonNode> {
                 rawPaymentMode,
                 rawPaymentStatus,
                 rawFulfillmentStatus,
-                wcStatus,
+                rawLifecycleStatus,
                 null,
                 text(node, "discount_total"),
                 text(node, "shipping_total"),
@@ -158,6 +160,22 @@ public class WooCommerceOrderAdapter implements OrderSourceAdapter<JsonNode> {
             return "PREPAID";
         }
         return !combined.isEmpty() ? combined : null;
+    }
+
+    private String resolveWooLifecycleStatus(String wcStatus, String rawPaymentMode, boolean isPaid) {
+        if (wcStatus == null || wcStatus.isBlank()) {
+            return "CREATED";
+        }
+        String s = wcStatus.trim().toLowerCase(Locale.ROOT).replaceAll("[\\s-]+", "_");
+        // WooCommerce WC_Gateway_COD places newly submitted unpaid COD orders in "processing" or "on-hold".
+        if ("COD".equals(rawPaymentMode) && !isPaid
+                && ("pending".equals(s) || "processing".equals(s) || "on_hold".equals(s))) {
+            return "CREATED";
+        }
+        if ("failed".equals(s)) {
+            return "CANCELLED";
+        }
+        return wcStatus;
     }
 
     private String resolveWooPaymentStatus(String wcStatus, boolean isPaid) {

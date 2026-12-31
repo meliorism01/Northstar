@@ -97,6 +97,7 @@ public record InterventionInputContext(
 ) {
 
     public record RtoAssessmentSnapshot(
+            UUID assessmentId,
             int score,
             String band,
             int behaviouralPoints,
@@ -107,6 +108,19 @@ public record InterventionInputContext(
             OffsetDateTime assessedAt,
             boolean stale
     ) {
+        public RtoAssessmentSnapshot(
+                int score,
+                String band,
+                int behaviouralPoints,
+                int orderPoints,
+                int callingOutcomePoints,
+                int historicalConfirmationPoints,
+                List<String> reasonCodes,
+                OffsetDateTime assessedAt,
+                boolean stale) {
+            this(null, score, band, behaviouralPoints, orderPoints, callingOutcomePoints,
+                    historicalConfirmationPoints, reasonCodes, assessedAt, stale);
+        }
     }
 
     public record MerchantPolicySnapshot(

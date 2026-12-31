@@ -1,0 +1,108 @@
+package com.ordexa.calling.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ordexa.common.exception.ErrorCode;
+import com.ordexa.common.response.ApiResponse;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.time.Clock;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * Bounded-memory per-IP fixed-window rate limiter protecting permitAll HMAC-verified
+ * calling webhook endpoints from signature-verification floods.
+ */
+@Component
+public class CallingWebhookRateLimitFilter extends OncePerRequestFilter {
+
+    private static final int MAX_REQUESTS_PER_MINUTE = 600;
+    private static final long WINDOW_MILLIS = 60_000L;
+    private static final int MAX_TRACKED_KEYS = 10_000;
+
+    private final Clock clock;
+    private final ObjectMapper objectMapper;
+    private final Map<String, WindowCounter> counters = new ConcurrentHashMap<>();
+
+    public CallingWebhookRateLimitFilter(Clock clock, ObjectMapper objectMapper) {
+        this.clock = clock;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        return path == null || !path.startsWith("/api/v1/calling/webhooks/");
+    }
+
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain) throws ServletException, IOException {
+
+        long now = clock.millis();
+        evictIfNeeded(now);
+
+        String remoteAddr = request.getRemoteAddr();
+        String key = ((remoteAddr != null && !remoteAddr.isBlank()) ? remoteAddr : "unknown")
+                + ":" + request.getRequestURI();
+
+        WindowCounter counter = counters.compute(key, (k, existing) -> {
+            if (existing == null || now - existing.windowStartMillis >= WINDOW_MILLIS) {
+                return new WindowCounter(now, new AtomicInteger(1));
+            }
+            existing.count.incrementAndGet();
+            return existing;
+        });
+
+        if (counter.count.get() > MAX_REQUESTS_PER_MINUTE) {
+            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            ApiResponse<Void> body = ApiResponse.error(
+                    "Too many webhook requests. Please retry after a short delay.",
+                    ErrorCode.RATE_LIMIT_EXCEEDED.name(),
+                    clock);
+            objectMapper.writeValue(response.getWriter(), body);
+            return;
+        }
+
+        filterChain.doFilter(request, response);
+    }
+
+    private void evictIfNeeded(long now) {
+        if (counters.size() < MAX_TRACKED_KEYS) {
+            return;
+        }
+        Iterator<Map.Entry<String, WindowCounter>> it = counters.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, WindowCounter> entry = it.next();
+            if (now - entry.getValue().windowStartMillis >= WINDOW_MILLIS) {
+                it.remove();
+            }
+        }
+        if (counters.size() >= MAX_TRACKED_KEYS) {
+            Iterator<String> keyIt = counters.keySet().iterator();
+            if (keyIt.hasNext()) {
+                keyIt.next();
+                keyIt.remove();
+            }
+        }
+    }
+
+    public void resetCounters() {
+        counters.clear();
+    }
+
+    private record WindowCounter(long windowStartMillis, AtomicInteger count) {
+    }
+}

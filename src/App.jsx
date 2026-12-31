@@ -33,6 +33,7 @@ const IntegrationsPage = lazy(() =>
   import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage }))
 );
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const VoiceLabPage = lazy(() => import('./pages/dev/VoiceLabPage').then((m) => ({ default: m.VoiceLabPage })));
 
 function RouteLoadingFallback() {
   return (
@@ -84,6 +85,14 @@ export default function App() {
             <Route path="integrations" element={<IntegrationsPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
+          <Route
+            path="/dev/voice-lab"
+            element={
+              <ProtectedRoute requireWorkspace={true} minimumRole="ADMIN">
+                <VoiceLabPage />
+              </ProtectedRoute>
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

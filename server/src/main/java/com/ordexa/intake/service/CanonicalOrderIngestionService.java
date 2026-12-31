@@ -2,6 +2,8 @@ package com.ordexa.intake.service;
 
 import com.ordexa.auth.entity.AuditLog;
 import com.ordexa.auth.token.AuditLogRepository;
+import com.ordexa.calling.events.OrderCreatedForCallingEvent;
+import com.ordexa.calling.service.CallingEnrollmentService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
 import com.ordexa.common.exception.ResourceNotFoundException;
@@ -58,8 +60,9 @@ import org.springframework.transaction.annotation.Transactional;
  *      connected stores, never across different merchants, never merged by fuzzy name).
  *   4. Persists canonical {@link Order}, {@link OrderItem}s, {@link OrderAddress}es,
  *      {@link OrderStatusHistory}, and {@link CustomerBehaviouralEvent}s.
- *   5. Evaluates {@link RtoRiskScoringService} safely (observable, non-corrupting) WITHOUT
- *      triggering automatic phone calls or NBIE execution during ingestion.
+ *   5. Evaluates {@link RtoRiskScoringService} safely (observable, non-corrupting) and enrolls
+ *      eligible COD orders atomically into the durable calling outbox without making external
+ *      provider calls during ingestion.
  */
 @Service
 public class CanonicalOrderIngestionService {
@@ -76,6 +79,8 @@ public class CanonicalOrderIngestionService {
     private final AuditLogRepository auditLogRepository;
     private final OrderService orderService;
     private final RtoRiskScoringService rtoRiskScoringService;
+    private final CallingEnrollmentService callingEnrollmentService;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     @Autowired(required = false)
@@ -92,6 +97,8 @@ public class CanonicalOrderIngestionService {
             AuditLogRepository auditLogRepository,
             OrderService orderService,
             RtoRiskScoringService rtoRiskScoringService,
+            CallingEnrollmentService callingEnrollmentService,
+            org.springframework.context.ApplicationEventPublisher eventPublisher,
             Clock clock) {
         this.validationEngine = validationEngine;
         this.deduplicationService = deduplicationService;
@@ -103,6 +110,8 @@ public class CanonicalOrderIngestionService {
         this.auditLogRepository = auditLogRepository;
         this.orderService = orderService;
         this.rtoRiskScoringService = rtoRiskScoringService;
+        this.callingEnrollmentService = java.util.Objects.requireNonNull(callingEnrollmentService);
+        this.eventPublisher = java.util.Objects.requireNonNull(eventPublisher);
         this.clock = clock;
     }
 
@@ -280,8 +289,10 @@ public class CanonicalOrderIngestionService {
                 "Ingested canonical order " + saved.getOrderNumber() + " via " + saved.getSource().name(),
                 clientIp));
 
-        // Evaluate 4-pillar RTO assessment observably without triggering automated calls or corrupting ingestion
+        // Evaluate 4-pillar RTO assessment observably, then durably enroll eligible COD orders in-transaction
         RtoRiskAssessmentDto rtoAssessment = assessRtoNonBlocking(saved, customer);
+        callingEnrollmentService.enrollCanonicalOrder(expectedMerchantId, saved.getId(), true);
+        eventPublisher.publishEvent(new OrderCreatedForCallingEvent(expectedMerchantId, saved.getId()));
 
         OrderDetailDto detailDto = orderService.toDetailDto(saved, saved.getItems(), saved.getStatusHistory());
         return new IngestionOutcome(true, false, detailDto, rtoAssessment, report, dedup.computedDeduplicationKey());

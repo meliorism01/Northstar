@@ -1,6 +1,9 @@
 package com.ordexa.intervention.service;
 
+import com.ordexa.calling.entity.CallBusinessAction;
 import com.ordexa.calling.entity.CustomerCallingPreference;
+import com.ordexa.calling.entity.OptOutScope;
+import com.ordexa.calling.repository.CallBusinessActionRepository;
 import com.ordexa.calling.repository.CustomerCallingPreferenceRepository;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
@@ -71,6 +74,9 @@ public class WhatsAppRescueService {
     private final RescueAnalyticsService rescueAnalyticsService;
     private final Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CallBusinessActionRepository callBusinessActionRepository;
+
     public WhatsAppRescueService(
             WhatsAppRescueMessageRepository messageRepository,
             OrderRepository orderRepository,
@@ -118,9 +124,14 @@ public class WhatsAppRescueService {
 
         Optional<CustomerCallingPreference> prefOpt = callingPreferenceRepository
                 .findByMerchantIdAndCustomerId(merchantId, order.getCustomer().getId());
-        if (prefOpt.isPresent() && prefOpt.get().isOptedOut()) {
+        boolean provisionalAllChannel = callBusinessActionRepository != null
+                && callBusinessActionRepository
+                        .findByMerchantIdAndCustomerIdAndProvisionalOptOutActiveTrue(merchantId, order.getCustomer().getId())
+                        .stream()
+                        .anyMatch(a -> a.getOptOutScope() == OptOutScope.ALL_CHANNELS);
+        if ((prefOpt.isPresent() && prefOpt.get().blocksNonVoiceOutreach()) || provisionalAllChannel) {
             throw new OrdexaException(
-                    "WhatsApp rescue blocked: customer is marked Do-Not-Contact / DND.",
+                    "WhatsApp rescue blocked: customer opted out of all outreach channels.",
                     ErrorCode.VALIDATION_ERROR,
                     HttpStatus.CONFLICT);
         }

@@ -3,6 +3,7 @@ package com.ordexa.order.service;
 import com.ordexa.auth.entity.AuditLog;
 import com.ordexa.auth.token.AuditLogRepository;
 import com.ordexa.calling.events.OrderCreatedForCallingEvent;
+import com.ordexa.calling.service.CallingEnrollmentService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
 import com.ordexa.common.exception.ResourceNotFoundException;
@@ -73,6 +74,7 @@ public class OrderService {
     private final CustomerBehaviouralEventRepository behaviouralEventRepository;
     private final AuditLogRepository auditLogRepository;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private final CallingEnrollmentService callingEnrollmentService;
     private final Clock clock;
 
     public OrderService(
@@ -84,6 +86,7 @@ public class OrderService {
             CustomerBehaviouralEventRepository behaviouralEventRepository,
             AuditLogRepository auditLogRepository,
             org.springframework.context.ApplicationEventPublisher eventPublisher,
+            CallingEnrollmentService callingEnrollmentService,
             Clock clock) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -92,7 +95,8 @@ public class OrderService {
         this.customerService = customerService;
         this.behaviouralEventRepository = behaviouralEventRepository;
         this.auditLogRepository = auditLogRepository;
-        this.eventPublisher = eventPublisher;
+        this.eventPublisher = java.util.Objects.requireNonNull(eventPublisher);
+        this.callingEnrollmentService = java.util.Objects.requireNonNull(callingEnrollmentService);
         this.clock = clock;
     }
 
@@ -260,9 +264,8 @@ public class OrderService {
                 "Created order " + saved.getOrderNumber() + " (" + totalAmount + " " + saved.getCurrency() + ")",
                 clientIp));
 
-        if (eventPublisher != null) {
-            eventPublisher.publishEvent(new OrderCreatedForCallingEvent(merchantId, saved.getId()));
-        }
+        callingEnrollmentService.enrollCanonicalOrder(merchantId, saved.getId(), true);
+        eventPublisher.publishEvent(new OrderCreatedForCallingEvent(merchantId, saved.getId()));
 
         return toDetailDto(saved, saved.getItems(), saved.getStatusHistory());
     }
@@ -393,6 +396,8 @@ public class OrderService {
                 saved.getId().toString(),
                 "Updated metadata on order " + saved.getOrderNumber(),
                 clientIp));
+        callingEnrollmentService.reconcileOrderLifecycle(
+                saved, ctx.fullName(), "Order payment/metadata updated (" + saved.getPaymentStatus() + ")");
 
         List<OrderItem> items = orderItemRepository.findByOrderIdAndMerchantId(saved.getId(), ctx.merchantId());
         List<OrderStatusHistory> history =
@@ -452,7 +457,9 @@ public class OrderService {
                 ctx.fullName(),
                 reason);
         statusHistoryRepository.save(historyEntry);
-        orderRepository.save(order);
+        Order saved = orderRepository.save(order);
+        callingEnrollmentService.reconcileOrderLifecycle(
+                saved, ctx.fullName(), "Order status transitioned to " + targetStatus);
 
         auditLogRepository.save(new AuditLog(
                 ctx.merchantId(),
@@ -490,6 +497,7 @@ public class OrderService {
         }
 
         String orderNumber = order.getOrderNumber();
+        callingEnrollmentService.revokeBeforeDelete(ctx.merchantId(), order.getId(), ctx.fullName());
         orderRepository.delete(order);
 
         auditLogRepository.save(new AuditLog(

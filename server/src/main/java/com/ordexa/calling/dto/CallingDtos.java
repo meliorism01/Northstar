@@ -1,5 +1,6 @@
 package com.ordexa.calling.dto;
 
+import com.ordexa.calling.dto.CallBusinessActionDtos.CallBusinessActionDto;
 import com.ordexa.calling.entity.CallAttemptStatus;
 import com.ordexa.calling.entity.CallOutcome;
 import com.ordexa.calling.entity.CallSessionStatus;
@@ -11,6 +12,8 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -103,6 +106,7 @@ public final class CallingDtos {
 
     public record CallSessionDetailDto(
             CallQueueItemDto session,
+            long currentOrderVersion,
             String shippingAddress,
             List<OrderLineBriefDto> orderItems,
             String aiSummary,
@@ -112,8 +116,25 @@ public final class CallingDtos {
             RtoRiskAssessmentDto rtoAssessment,
             List<CallAttemptDto> attempts,
             List<CallTranscriptTurnDto> transcript,
-            List<CallEventDto> timeline
-    ) {}
+            List<CallEventDto> timeline,
+            List<CallBusinessActionDto> businessActions
+    ) {
+        public CallSessionDetailDto(
+                CallQueueItemDto session,
+                String shippingAddress,
+                List<OrderLineBriefDto> orderItems,
+                String aiSummary,
+                String customerIntent,
+                String lastError,
+                boolean customerOptedOut,
+                RtoRiskAssessmentDto rtoAssessment,
+                List<CallAttemptDto> attempts,
+                List<CallTranscriptTurnDto> transcript,
+                List<CallEventDto> timeline) {
+            this(session, 0L, shippingAddress, orderItems, aiSummary, customerIntent,
+                    lastError, customerOptedOut, rtoAssessment, attempts, transcript, timeline, List.of());
+        }
+    }
 
     public record OrderLineBriefDto(
             String productName,
@@ -136,9 +157,30 @@ public final class CallingDtos {
             int dndStartHourIst,
             int dndEndHourIst,
             int dndResumeMinuteIst,
+            String merchantTimezone,
             boolean autoConfirmOrderOnYes,
             boolean autoCancelOrderOnRequest
-    ) {}
+    ) {
+        public CallingConfigurationDto(
+                UUID merchantId,
+                boolean enabled,
+                String provider,
+                String defaultLanguage,
+                List<String> supportedLanguages,
+                int maxAttempts,
+                int retryBackoffMinutes1,
+                int retryBackoffMinutes2,
+                int callTimeoutSeconds,
+                int dndStartHourIst,
+                int dndEndHourIst,
+                int dndResumeMinuteIst,
+                boolean autoConfirmOrderOnYes,
+                boolean autoCancelOrderOnRequest) {
+            this(merchantId, enabled, provider, defaultLanguage, supportedLanguages, maxAttempts,
+                    retryBackoffMinutes1, retryBackoffMinutes2, callTimeoutSeconds, dndStartHourIst,
+                    dndEndHourIst, dndResumeMinuteIst, "Asia/Kolkata", autoConfirmOrderOnYes, autoCancelOrderOnRequest);
+        }
+    }
 
     public record UpdateCallingConfigurationRequest(
             @NotNull Boolean enabled,
@@ -149,11 +191,30 @@ public final class CallingDtos {
             @NotNull @Min(1) @Max(1440) Integer retryBackoffMinutes1,
             @NotNull @Min(1) @Max(2880) Integer retryBackoffMinutes2,
             @NotNull @Min(15) @Max(600) Integer callTimeoutSeconds,
-            @NotNull @Min(18) @Max(23) Integer dndStartHourIst,
-            @NotNull @Min(5) @Max(12) Integer dndEndHourIst,
+            @NotNull @Min(0) @Max(23) Integer dndStartHourIst,
+            @NotNull @Min(0) @Max(23) Integer dndEndHourIst,
             @NotNull Boolean autoConfirmOrderOnYes,
-            @NotNull Boolean autoCancelOrderOnRequest
-    ) {}
+            @NotNull Boolean autoCancelOrderOnRequest,
+            @Size(max = 64) String merchantTimezone
+    ) {
+        public UpdateCallingConfigurationRequest(
+                Boolean enabled,
+                String provider,
+                String defaultLanguage,
+                String supportedLanguages,
+                Integer maxAttempts,
+                Integer retryBackoffMinutes1,
+                Integer retryBackoffMinutes2,
+                Integer callTimeoutSeconds,
+                Integer dndStartHourIst,
+                Integer dndEndHourIst,
+                Boolean autoConfirmOrderOnYes,
+                Boolean autoCancelOrderOnRequest) {
+            this(enabled, provider, defaultLanguage, supportedLanguages, maxAttempts, retryBackoffMinutes1,
+                    retryBackoffMinutes2, callTimeoutSeconds, dndStartHourIst, dndEndHourIst,
+                    autoConfirmOrderOnYes, autoCancelOrderOnRequest, null);
+        }
+    }
 
     public record ManualCallActionRequest(
             String reason,
@@ -163,37 +224,25 @@ public final class CallingDtos {
 
     public record SimulateCallOutcomeRequest(
             @NotNull CallOutcome outcome,
-            Integer durationSeconds,
-            String language,
-            String customerUtterance,
-            String summaryOverride,
+            @Min(0) @Max(600) Integer durationSeconds,
+            @Pattern(regexp = "[A-Za-z]{2,3}(-[A-Za-z]{2})?") String language,
+            @Size(max = 500) String customerUtterance,
+            @Size(max = 500) String summaryOverride,
             Boolean customerOptOut
     ) {}
 
-    public record TranscriptTurnPayload(
-            int turnIndex,
-            String role,
-            String text,
-            String language,
-            BigDecimal confidence,
-            OffsetDateTime occurredAt
-    ) {}
+    public enum CallSimulationMode { SANDBOX_PREVIEW }
 
-    public record ProviderWebhookPayload(
-            @NotBlank String eventId,
-            @NotBlank String eventType,
-            UUID callSessionId,
-            UUID callAttemptId,
-            String providerCallId,
-            String roomName,
+    public record SimulatedTurnDto(String role, String text) {}
+
+    public record CallSimulationResultDto(
+            CallSimulationMode mode,
             CallOutcome outcome,
-            Integer durationSeconds,
-            String recordingUrl,
-            String aiSummary,
-            String customerIntent,
-            Boolean customerOptOut,
-            String failureReason,
-            List<TranscriptTurnPayload> transcriptTurns
+            String language,
+            int durationSeconds,
+            String summary,
+            boolean customerOptOutRequested,
+            List<SimulatedTurnDto> transcript
     ) {}
 
     public record SyncEligibleOrdersResponse(

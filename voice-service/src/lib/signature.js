@@ -9,9 +9,11 @@ export function signPayload(secret, timestampEpochSec, rawBody) {
 }
 
 export function verifySignature(secret, timestampHeader, signatureHeader, rawBody) {
-  if (!secret || !timestampHeader || !signatureHeader) return false;
-  const ts = Number(timestampHeader);
-  if (!Number.isFinite(ts)) return false;
+  if (!secret || timestampHeader === undefined || timestampHeader === null || !signatureHeader) return false;
+  const rawTs = String(timestampHeader).trim();
+  if (!/^\d+$/.test(rawTs)) return false;
+  const ts = Number(rawTs);
+  if (!Number.isSafeInteger(ts)) return false;
   const nowSec = Math.floor(Date.now() / 1000);
   if (Math.abs(nowSec - ts) > MAX_SKEW_SECONDS) return false;
 

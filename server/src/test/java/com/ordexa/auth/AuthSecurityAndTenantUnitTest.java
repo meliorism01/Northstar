@@ -159,4 +159,51 @@ class AuthSecurityAndTenantUnitTest {
         assertThat(memberReq.toString()).contains("[REDACTED]").doesNotContain("SuperSecret123!");
         assertThat(sessionRes.toString()).contains("[REDACTED]").doesNotContain("eyJhbGciOi");
     }
+
+    @Test
+    void authRateLimitFilterBoundsTrackedKeysAndEvictsExpiredWindows() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Instant> current =
+                new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-28T16:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return current.get(); }
+        };
+        com.ordexa.auth.security.AuthRateLimitFilter filter =
+                new com.ordexa.auth.security.AuthRateLimitFilter(
+                        mutableClock, new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
+
+        // Populate 10,000 distinct IPs inside one window
+        for (int i = 0; i < 10_000; i++) {
+            org.springframework.mock.web.MockHttpServletRequest req =
+                    new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/v1/auth/login");
+            req.setRemoteAddr("10.0." + (i / 256) + "." + (i % 256));
+            org.springframework.mock.web.MockHttpServletResponse res =
+                    new org.springframework.mock.web.MockHttpServletResponse();
+            filter.doFilter(req, res, new org.springframework.mock.web.MockFilterChain());
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+        assertThat(filter.trackedKeyCount()).isEqualTo(10_000);
+
+        // Request #10,001 inside same window must stay bounded at <= 10,000
+        org.springframework.mock.web.MockHttpServletRequest extra =
+                new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/v1/auth/login");
+        extra.setRemoteAddr("192.0.2.1");
+        org.springframework.mock.web.MockHttpServletResponse extraRes =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(extra, extraRes, new org.springframework.mock.web.MockFilterChain());
+        assertThat(extraRes.getStatus()).isEqualTo(200);
+        assertThat(filter.trackedKeyCount()).isLessThanOrEqualTo(10_000);
+
+        // Advance past 60s window: next request evicts all expired entries
+        current.set(current.get().plus(Duration.ofSeconds(61)));
+        org.springframework.mock.web.MockHttpServletRequest fresh =
+                new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/v1/auth/login");
+        fresh.setRemoteAddr("192.0.2.2");
+        org.springframework.mock.web.MockHttpServletResponse freshRes =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(fresh, freshRes, new org.springframework.mock.web.MockFilterChain());
+        assertThat(freshRes.getStatus()).isEqualTo(200);
+        assertThat(filter.trackedKeyCount()).isEqualTo(1);
+    }
 }

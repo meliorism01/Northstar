@@ -46,4 +46,13 @@ public interface InterventionRecommendationRepository
             @Param("orderId") UUID orderId);
 
     List<InterventionRecommendation> findByMerchantIdAndActiveRecordTrue(UUID merchantId);
+
+    @Query("""
+            SELECT DISTINCT r FROM InterventionRecommendation r
+            LEFT JOIN FETCH r.items i
+            WHERE r.id IN :ids AND r.merchantId = :merchantId
+            """)
+    List<InterventionRecommendation> findAllByIdInAndMerchantIdWithItems(
+            @Param("ids") java.util.Collection<UUID> ids,
+            @Param("merchantId") UUID merchantId);
 }

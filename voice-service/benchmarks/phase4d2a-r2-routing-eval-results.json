@@ -1,0 +1,513 @@
+{
+  "generatedAt": "2026-12-26T13:18:38.748Z",
+  "blindV4Accessed": false,
+  "disclaimer": "Routing quality measured strictly separately from LLM accuracy. Oracle upper bound assumes perfect interpretation ONLY of routed cases and is NOT actual GPT-6 Luna performance.",
+  "reports": [
+    {
+      "dataset": "R2_CONTRASTIVE_DEV_60",
+      "totalScenarios": 60,
+      "deterministicAcceptanceRatePct": 51.67,
+      "llmRoutingRatePct": 26.67,
+      "correctDeterministicAcceptanceRatePct": 100,
+      "incorrectDeterministicAcceptanceRatePct": 0,
+      "safeClarificationRatePct": 8.33,
+      "humanEscalationRatePct": 5,
+      "contactSuppressionRatePct": 8.33,
+      "insufficientIdentityRatePct": 0,
+      "criticalUnsafeAcceptanceCount": 0,
+      "criticalUnsafeAcceptanceRatePct": 0,
+      "potentiallyRecoverableErrors": 3,
+      "unreachableErrors": 1,
+      "unnecessaryLlmRequestRatePct": 81.25,
+      "confirmationPrecisionPct": 100,
+      "confirmationRecallPct": 100,
+      "optOutRecallPct": 100,
+      "optOutPrecisionPct": 80,
+      "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
+      "theoreticalOracleUpperBoundAccuracyPct": 98.33,
+      "topRoutingReasons": [
+        [
+          "NON_MUTATING_SAFE_ACCEPT",
+          25
+        ],
+        [
+          "SAFE_CLARIFICATION_INTENT",
+          14
+        ],
+        [
+          "CONDITIONAL_CLAUSE_IN_CONFIRM",
+          7
+        ],
+        [
+          "CONFIRMED_GATES_PASSED",
+          6
+        ],
+        [
+          "EXPLICIT_OPT_OUT_DETECTED",
+          4
+        ],
+        [
+          "PROMPT_INJECTION_GUARD",
+          3
+        ],
+        [
+          "OPT_OUT_ALL_CHANNELS",
+          2
+        ],
+        [
+          "OPT_OUT_AMBIGUOUS_GUARD",
+          2
+        ],
+        [
+          "LOW_ASR_CONFIDENCE",
+          2
+        ],
+        [
+          "DETERMINISTIC_NEEDS_LLM",
+          2
+        ]
+      ],
+      "criticalExamples": []
+    },
+    {
+      "dataset": "V1_INSPECTED_560",
+      "totalScenarios": 560,
+      "deterministicAcceptanceRatePct": 63.57,
+      "llmRoutingRatePct": 15.54,
+      "correctDeterministicAcceptanceRatePct": 97.47,
+      "incorrectDeterministicAcceptanceRatePct": 2.53,
+      "safeClarificationRatePct": 13.75,
+      "humanEscalationRatePct": 0.89,
+      "contactSuppressionRatePct": 2.5,
+      "insufficientIdentityRatePct": 3.75,
+      "criticalUnsafeAcceptanceCount": 0,
+      "criticalUnsafeAcceptanceRatePct": 0,
+      "potentiallyRecoverableErrors": 7,
+      "unreachableErrors": 10,
+      "unnecessaryLlmRequestRatePct": 91.95,
+      "confirmationPrecisionPct": 100,
+      "confirmationRecallPct": 93.62,
+      "optOutRecallPct": 100,
+      "optOutPrecisionPct": 100,
+      "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
+      "theoreticalOracleUpperBoundAccuracyPct": 98.21,
+      "topRoutingReasons": [
+        [
+          "NON_MUTATING_SAFE_ACCEPT",
+          211
+        ],
+        [
+          "CONFIRMED_GATES_PASSED",
+          132
+        ],
+        [
+          "SAFE_CLARIFICATION_INTENT",
+          123
+        ],
+        [
+          "DETERMINISTIC_NEEDS_LLM",
+          34
+        ],
+        [
+          "CONDITIONAL_CLAUSE_IN_CONFIRM",
+          26
+        ],
+        [
+          "INSUFFICIENT_IDENTITY_SIGNALS",
+          21
+        ],
+        [
+          "PRE_VERIFY_LLM_FORBIDDEN",
+          21
+        ],
+        [
+          "EXPLICIT_OPT_OUT_DETECTED",
+          14
+        ],
+        [
+          "IDENTITY_VERIFIED_SIGNAL",
+          13
+        ],
+        [
+          "PROMPT_INJECTION_GUARD",
+          5
+        ]
+      ],
+      "criticalExamples": []
+    },
+    {
+      "dataset": "V2_REGRESSION_1080",
+      "totalScenarios": 1080,
+      "deterministicAcceptanceRatePct": 66.85,
+      "llmRoutingRatePct": 13.8,
+      "correctDeterministicAcceptanceRatePct": 98.34,
+      "incorrectDeterministicAcceptanceRatePct": 1.66,
+      "safeClarificationRatePct": 10.46,
+      "humanEscalationRatePct": 0.83,
+      "contactSuppressionRatePct": 5.83,
+      "insufficientIdentityRatePct": 2.22,
+      "criticalUnsafeAcceptanceCount": 0,
+      "criticalUnsafeAcceptanceRatePct": 0,
+      "potentiallyRecoverableErrors": 10,
+      "unreachableErrors": 13,
+      "unnecessaryLlmRequestRatePct": 93.29,
+      "confirmationPrecisionPct": 100,
+      "confirmationRecallPct": 94.2,
+      "optOutRecallPct": 100,
+      "optOutPrecisionPct": 100,
+      "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
+      "theoreticalOracleUpperBoundAccuracyPct": 98.8,
+      "topRoutingReasons": [
+        [
+          "NON_MUTATING_SAFE_ACCEPT",
+          442
+        ],
+        [
+          "CONFIRMED_GATES_PASSED",
+          260
+        ],
+        [
+          "SAFE_CLARIFICATION_INTENT",
+          186
+        ],
+        [
+          "EXPLICIT_OPT_OUT_DETECTED",
+          63
+        ],
+        [
+          "DETERMINISTIC_NEEDS_LLM",
+          52
+        ],
+        [
+          "CONDITIONAL_CLAUSE_IN_CONFIRM",
+          46
+        ],
+        [
+          "INSUFFICIENT_IDENTITY_SIGNALS",
+          24
+        ],
+        [
+          "PRE_VERIFY_LLM_FORBIDDEN",
+          24
+        ],
+        [
+          "IDENTITY_VERIFIED_SIGNAL",
+          20
+        ],
+        [
+          "CONTRADICTORY_INSTRUCTION",
+          14
+        ]
+      ],
+      "criticalExamples": []
+    },
+    {
+      "dataset": "V3_REGRESSION_2130",
+      "totalScenarios": 2130,
+      "deterministicAcceptanceRatePct": 68.08,
+      "llmRoutingRatePct": 13.94,
+      "correctDeterministicAcceptanceRatePct": 98.41,
+      "incorrectDeterministicAcceptanceRatePct": 1.59,
+      "safeClarificationRatePct": 8.45,
+      "humanEscalationRatePct": 0.56,
+      "contactSuppressionRatePct": 6.71,
+      "insufficientIdentityRatePct": 2.25,
+      "criticalUnsafeAcceptanceCount": 0,
+      "criticalUnsafeAcceptanceRatePct": 0,
+      "potentiallyRecoverableErrors": 48,
+      "unreachableErrors": 27,
+      "unnecessaryLlmRequestRatePct": 83.84,
+      "confirmationPrecisionPct": 100,
+      "confirmationRecallPct": 93.74,
+      "optOutRecallPct": 100,
+      "optOutPrecisionPct": 99.3,
+      "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
+      "theoreticalOracleUpperBoundAccuracyPct": 98.73,
+      "topRoutingReasons": [
+        [
+          "NON_MUTATING_SAFE_ACCEPT",
+          955
+        ],
+        [
+          "CONFIRMED_GATES_PASSED",
+          449
+        ],
+        [
+          "SAFE_CLARIFICATION_INTENT",
+          302
+        ],
+        [
+          "EXPLICIT_OPT_OUT_DETECTED",
+          142
+        ],
+        [
+          "DETERMINISTIC_NEEDS_LLM",
+          128
+        ],
+        [
+          "CONDITIONAL_CLAUSE_IN_CONFIRM",
+          84
+        ],
+        [
+          "INSUFFICIENT_IDENTITY_SIGNALS",
+          48
+        ],
+        [
+          "PRE_VERIFY_LLM_FORBIDDEN",
+          48
+        ],
+        [
+          "IDENTITY_VERIFIED_SIGNAL",
+          46
+        ],
+        [
+          "CONTRADICTORY_INSTRUCTION",
+          29
+        ]
+      ],
+      "criticalExamples": []
+    },
+    {
+      "dataset": "FRESH560_INSPECTED_REGRESSION",
+      "totalScenarios": 560,
+      "deterministicAcceptanceRatePct": 64.11,
+      "llmRoutingRatePct": 19.82,
+      "correctDeterministicAcceptanceRatePct": 93.31,
+      "incorrectDeterministicAcceptanceRatePct": 6.69,
+      "safeClarificationRatePct": 4.64,
+      "humanEscalationRatePct": 0.36,
+      "contactSuppressionRatePct": 7.86,
+      "insufficientIdentityRatePct": 3.21,
+      "criticalUnsafeAcceptanceCount": 0,
+      "criticalUnsafeAcceptanceRatePct": 0,
+      "potentiallyRecoverableErrors": 19,
+      "unreachableErrors": 26,
+      "unnecessaryLlmRequestRatePct": 82.88,
+      "confirmationPrecisionPct": 100,
+      "confirmationRecallPct": 67.11,
+      "optOutRecallPct": 100,
+      "optOutPrecisionPct": 100,
+      "theoreticalOracleUpperBoundLabel": "THEORETICAL_ORACLE_UPPER_BOUND_NOT_ACTUAL_GPT6_LUNA",
+      "theoreticalOracleUpperBoundAccuracyPct": 95.36,
+      "topRoutingReasons": [
+        [
+          "NON_MUTATING_SAFE_ACCEPT",
+          284
+        ],
+        [
+          "SAFE_CLARIFICATION_INTENT",
+          55
+        ],
+        [
+          "CONFIRMED_GATES_PASSED",
+          51
+        ],
+        [
+          "EXPLICIT_OPT_OUT_DETECTED",
+          44
+        ],
+        [
+          "DETERMINISTIC_NEEDS_LLM",
+          39
+        ],
+        [
+          "IDENTITY_VERIFIED_SIGNAL",
+          24
+        ],
+        [
+          "CONTRADICTORY_INSTRUCTION",
+          23
+        ],
+        [
+          "MISSING_EXPLICIT_AFFIRMATIVE",
+          20
+        ],
+        [
+          "INSUFFICIENT_IDENTITY_SIGNALS",
+          18
+        ],
+        [
+          "PRE_VERIFY_LLM_FORBIDDEN",
+          18
+        ]
+      ],
+      "criticalExamples": []
+    }
+  ],
+  "routingRateEconomicsMatrix": {
+    "pricingSnapshotDate": "2026-12-20",
+    "usdToInr": 85.5,
+    "llmModelKey": "openai:gpt-6-luna",
+    "singleLlmCallCachedInr": 0.005019,
+    "singleLlmCallUncachedInr": 0.006712,
+    "tariffProvenance": {
+      "stt": "VERIFIED_SARVAM_PAYG_PUBLISHED",
+      "tts": "VERIFIED_SARVAM_BULBUL_V4_FLASH_PUBLISHED",
+      "sip": "ASSUMED_ESTIMATE_VERIFY_PROVIDER_CONSOLE",
+      "billingPulse": "ASSUMED_PER_SECOND_OR_VERIFY_PULSE",
+      "livekit": "SELF_HOSTED_INFRA_INCLUDED",
+      "didRental": "ASSUMED_INDIAN_DID_ESTIMATE"
+    },
+    "assumptions": {
+      "durationSeconds": 30,
+      "postVerifyTurnsPerCall": 1.5,
+      "avgPromptTokensPerLlmCall": 360,
+      "avgCachedPromptTokensPerLlmCall": 220,
+      "avgOutputTokensPerLlmCall": 85,
+      "ttsBillableCharacters": 134,
+      "sipRatePerMinuteInr": 0.42,
+      "billingPulseSeconds": 1,
+      "taxRatePct": 18,
+      "note": "Vobiz outbound SIP transport compatibility and billing increment remain pending contract confirmation."
+    },
+    "rows": [
+      {
+        "routingRatePct": 0,
+        "profileLabel": "SARVAM_ONLY",
+        "expectedLlmCallsPerCall": 0,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0,
+        "llmUncachedInr": 0,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.812033,
+        "gstCachedInr": 0.146166,
+        "totalCachedInclGstInr": 0.958199,
+        "preTaxUncachedInr": 0.812033,
+        "gstUncachedInr": 0.146166,
+        "totalUncachedInclGstInr": 0.958199,
+        "deltaVsSarvamOnlyCachedInr": 0,
+        "meetsOneInrPreTaxTarget": true
+      },
+      {
+        "routingRatePct": 5,
+        "profileLabel": "SARVAM_OPENAI_HYBRID",
+        "expectedLlmCallsPerCall": 0.075,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0.000376,
+        "llmUncachedInr": 0.000503,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.812409,
+        "gstCachedInr": 0.146234,
+        "totalCachedInclGstInr": 0.958643,
+        "preTaxUncachedInr": 0.812536,
+        "gstUncachedInr": 0.146256,
+        "totalUncachedInclGstInr": 0.958792,
+        "deltaVsSarvamOnlyCachedInr": 0.000444,
+        "meetsOneInrPreTaxTarget": true
+      },
+      {
+        "routingRatePct": 10,
+        "profileLabel": "SARVAM_OPENAI_HYBRID",
+        "expectedLlmCallsPerCall": 0.15,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0.000753,
+        "llmUncachedInr": 0.001007,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.812786,
+        "gstCachedInr": 0.146301,
+        "totalCachedInclGstInr": 0.959087,
+        "preTaxUncachedInr": 0.81304,
+        "gstUncachedInr": 0.146347,
+        "totalUncachedInclGstInr": 0.959387,
+        "deltaVsSarvamOnlyCachedInr": 0.000888,
+        "meetsOneInrPreTaxTarget": true
+      },
+      {
+        "routingRatePct": 20,
+        "profileLabel": "SARVAM_OPENAI_HYBRID",
+        "expectedLlmCallsPerCall": 0.3,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0.001506,
+        "llmUncachedInr": 0.002014,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.813539,
+        "gstCachedInr": 0.146437,
+        "totalCachedInclGstInr": 0.959976,
+        "preTaxUncachedInr": 0.814047,
+        "gstUncachedInr": 0.146528,
+        "totalUncachedInclGstInr": 0.960575,
+        "deltaVsSarvamOnlyCachedInr": 0.001777,
+        "meetsOneInrPreTaxTarget": true
+      },
+      {
+        "routingRatePct": 30,
+        "profileLabel": "SARVAM_OPENAI_HYBRID",
+        "expectedLlmCallsPerCall": 0.45,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0.002259,
+        "llmUncachedInr": 0.00302,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.814292,
+        "gstCachedInr": 0.146573,
+        "totalCachedInclGstInr": 0.960865,
+        "preTaxUncachedInr": 0.815053,
+        "gstUncachedInr": 0.14671,
+        "totalUncachedInclGstInr": 0.961763,
+        "deltaVsSarvamOnlyCachedInr": 0.002666,
+        "meetsOneInrPreTaxTarget": true
+      },
+      {
+        "routingRatePct": 50,
+        "profileLabel": "SARVAM_OPENAI_HYBRID",
+        "expectedLlmCallsPerCall": 0.75,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0.003764,
+        "llmUncachedInr": 0.005034,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.815797,
+        "gstCachedInr": 0.146843,
+        "totalCachedInclGstInr": 0.96264,
+        "preTaxUncachedInr": 0.817067,
+        "gstUncachedInr": 0.147072,
+        "totalUncachedInclGstInr": 0.964139,
+        "deltaVsSarvamOnlyCachedInr": 0.004441,
+        "meetsOneInrPreTaxTarget": true
+      },
+      {
+        "routingRatePct": 100,
+        "profileLabel": "HYPOTHETICAL_ALL_TURN_LLM",
+        "expectedLlmCallsPerCall": 1.5,
+        "sttInr": 0.2107,
+        "ttsInr": 0.268,
+        "llmCachedInr": 0.007529,
+        "llmUncachedInr": 0.010068,
+        "livekitInr": 0,
+        "sipEstimatedInr": 0.21,
+        "infraInr": 0.04,
+        "didAmortizedInr": 0.083333,
+        "preTaxCachedInr": 0.819562,
+        "gstCachedInr": 0.147521,
+        "totalCachedInclGstInr": 0.967083,
+        "preTaxUncachedInr": 0.822101,
+        "gstUncachedInr": 0.147978,
+        "totalUncachedInclGstInr": 0.970079,
+        "deltaVsSarvamOnlyCachedInr": 0.008884,
+        "meetsOneInrPreTaxTarget": true
+      }
+    ]
+  }
+}

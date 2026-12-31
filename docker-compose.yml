@@ -22,6 +22,11 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
     networks:
       - ordexa_network
 
@@ -37,19 +42,39 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SERVER_PORT: ${SERVER_PORT:-8080}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${POSTGRES_DB:-ordexa_db}
       DB_USERNAME: ${POSTGRES_USER:-ordexa_app}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env or environment}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (>= 32 chars)}
+      INTEGRATION_ENCRYPTION_SECRET: ${INTEGRATION_ENCRYPTION_SECRET:?INTEGRATION_ENCRYPTION_SECRET must be set}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
-      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      SWAGGER_ENABLED: "false"
       CALLING_ENABLED: ${CALLING_ENABLED:-true}
+      CALLING_PROVIDER_ACCOUNT: ${CALLING_PROVIDER_ACCOUNT:-default}
+      CALLING_DISPATCH_MODE: ${CALLING_DISPATCH_MODE:-DRY_RUN}
       CALLING_PROVIDER: ${CALLING_PROVIDER:-SANDBOX}
+      CALLING_REVIEW_ONLY_MODE: ${CALLING_REVIEW_ONLY_MODE:-true}
+      CALLING_VOICE_LAB_ENABLED: "false"
+      CALLING_PSTN_PILOT_ENABLED: "false"
+      CALLING_SIMULATOR_ENABLED: "false"
       CALLING_VOICE_SERVICE_URL: ${CALLING_VOICE_SERVICE_URL:-http://voice-service:3104}
-      CALLING_WEBHOOK_SECRET: ${CALLING_WEBHOOK_SECRET:-northstar-dev-calling-webhook-signing-secret-min-32b}
+      CALLING_WEBHOOK_SECRET: ${CALLING_WEBHOOK_SECRET:?CALLING_WEBHOOK_SECRET must be set (>= 32 chars)}
+      CALLING_EVIDENCE_SECRET: ${CALLING_EVIDENCE_SECRET:?CALLING_EVIDENCE_SECRET must be set (distinct, >= 32 chars)}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1536M
     ports:
       - "127.0.0.1:${SERVER_PORT:-8080}:8080"
     networks:
@@ -64,11 +89,22 @@ services:
       - full-stack
       - voice
     restart: unless-stopped
+    volumes:
+      - voice_ledger:/var/lib/northstar
     environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      VOICE_LEDGER_PATH: /var/lib/northstar/ledger.sqlite
+      VOICE_SERVICE_REPLICAS: "1"
+      CALLING_PROVIDER_ACCOUNT: ${CALLING_PROVIDER_ACCOUNT:-default}
       VOICE_SERVICE_PORT: 3104
       CALLING_DISPATCH_MODE: ${CALLING_DISPATCH_MODE:-DRY_RUN}
+      CALLING_TELEPHONY_ENABLED: "false"
+      CALLING_PSTN_PILOT_MODE: "false"
+      CALLING_PILOT_BUDGET_LIMIT_INR: "0"
+      VOICE_PROVIDER_PROFILE: ${VOICE_PROVIDER_PROFILE:-SARVAM_ONLY}
+      VOICE_LAB_ENABLED: "false"
       NORTHSTAR_BACKEND_URL: http://backend:8080
-      CALLING_WEBHOOK_SECRET: ${CALLING_WEBHOOK_SECRET:-northstar-dev-calling-webhook-signing-secret-min-32b}
+      CALLING_WEBHOOK_SECRET: ${CALLING_WEBHOOK_SECRET:?CALLING_WEBHOOK_SECRET must be set (>= 32 chars)}
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
@@ -76,12 +112,24 @@ services:
       LIVEKIT_SIP_TRUNK_ID_TWILIO: ${LIVEKIT_SIP_TRUNK_ID_TWILIO:-}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3104/ready || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
     ports:
       - "127.0.0.1:${VOICE_SERVICE_PORT:-3104}:3104"
     networks:
       - ordexa_network
 
 volumes:
+  voice_ledger:
   ordexa_postgres_data:
     name: ordexa_postgres_data
 

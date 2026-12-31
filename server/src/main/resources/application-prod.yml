@@ -1,6 +1,7 @@
 # ============================================================================
 # Production Profile (`SPRING_PROFILES_ACTIVE=prod`)
-# All connection and signing secrets must be supplied via runtime env vars.
+# All connection and signing secrets MUST be supplied via runtime env vars.
+# Safety defaults fail closed: SANDBOX / DRY_RUN / review-only / dev disabled.
 # ============================================================================
 spring:
   datasource:
@@ -20,6 +21,8 @@ management:
   endpoint:
     health:
       show-details: never
+      probes:
+        enabled: true
 
 springdoc:
   api-docs:
@@ -28,6 +31,20 @@ springdoc:
     enabled: false
 
 ordexa:
+  calling:
+    enabled: ${CALLING_ENABLED:true}
+    provider: ${CALLING_PROVIDER:SANDBOX}
+    dispatch-mode: ${CALLING_DISPATCH_MODE:DRY_RUN}
+    webhook-secret: ${CALLING_WEBHOOK_SECRET}
+    evidence-secret: ${CALLING_EVIDENCE_SECRET}
+    review-only-mode: ${CALLING_REVIEW_ONLY_MODE:true}
+    simulator-enabled: false
+    voice-lab:
+      enabled: false
+    pstn-pilot:
+      enabled: false
+  integrations:
+    encryption-secret: ${INTEGRATION_ENCRYPTION_SECRET}
   security:
     jwt:
       secret: ${JWT_SECRET}

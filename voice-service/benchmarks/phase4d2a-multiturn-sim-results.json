@@ -1,0 +1,94 @@
+{
+  "executionMode": "MEASURED_LOCAL_UNMOCKED_DIALOGUE_ENGINE_SYNTHETIC_AUDIO",
+  "totalConversations": 268,
+  "passed": 268,
+  "completionRatePct": 100,
+  "falseConfirmations": 0,
+  "autoFalseCancellations": 0,
+  "unauthorizedMutations": 0,
+  "optOutRecallPct": 100,
+  "antiRepetitionChecked": 32,
+  "antiRepetitionPassed": 32,
+  "intentAndTurnLatencyMs": {
+    "p50": 2.492,
+    "p95": 7.438,
+    "p99": 21.331
+  },
+  "simulatedBackchannelProcessingMs": {
+    "p95": 0.585
+  },
+  "phraseCacheStats": {
+    "entries": 24,
+    "hits": 448,
+    "misses": 24,
+    "blockedDynamic": 0,
+    "hitRate": 0.9492
+  },
+  "byGroup": {
+    "DIRECT_CONFIRM": {
+      "total": 40,
+      "passed": 40
+    },
+    "QA_ANTI_REPETITION": {
+      "total": 32,
+      "passed": 32
+    },
+    "REPAIR_FLOW": {
+      "total": 24,
+      "passed": 24
+    },
+    "IDENTITY_RETRY": {
+      "total": 16,
+      "passed": 16
+    },
+    "IDENTITY_EXHAUSTED": {
+      "total": 12,
+      "passed": 12
+    },
+    "CANCEL": {
+      "total": 24,
+      "passed": 24
+    },
+    "REJECT_DISPUTE": {
+      "total": 16,
+      "passed": 16
+    },
+    "OPT_OUT": {
+      "total": 20,
+      "passed": 20
+    },
+    "CALLBACK": {
+      "total": 16,
+      "passed": 16
+    },
+    "ADDRESS_CHANGE": {
+      "total": 12,
+      "passed": 12
+    },
+    "WRONG_RECIPIENT": {
+      "total": 12,
+      "passed": 12
+    },
+    "HUMAN_ESCALATION": {
+      "total": 12,
+      "passed": 12
+    },
+    "CONDITIONAL_SAFE": {
+      "total": 6,
+      "passed": 6
+    },
+    "NEGATED_CANCEL_RECOVERY": {
+      "total": 6,
+      "passed": 6
+    },
+    "SILENCE_TIMEOUT": {
+      "total": 12,
+      "passed": 12
+    },
+    "VOICEMAIL": {
+      "total": 8,
+      "passed": 8
+    }
+  },
+  "failures": []
+}

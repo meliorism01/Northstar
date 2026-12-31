@@ -67,7 +67,7 @@ public class CallAttempt {
     @Column(name = "failure_reason", length = 512)
     private String failureReason;
 
-    @Column(name = "started_at", nullable = false, updatable = false)
+    @Column(name = "started_at", nullable = false)
     private OffsetDateTime startedAt;
 
     @Column(name = "answered_at")
@@ -78,6 +78,21 @@ public class CallAttempt {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
+
+    @Column(name = "live_order_version")
+    private Long liveOrderVersion;
+
+    public Long getLiveOrderVersion() { return liveOrderVersion; }
+
+    public void markSending(OffsetDateTime now) {
+        if (status != CallAttemptStatus.INITIATED) throw new IllegalStateException("Attempt already sent");
+        startedAt = now;
+    }
+
+    public void bindLiveOrderVersion(long orderVersion) {
+        if (liveOrderVersion != null) throw new IllegalStateException("Attempt already bound");
+        this.liveOrderVersion = orderVersion;
+    }
 
     protected CallAttempt() {
     }

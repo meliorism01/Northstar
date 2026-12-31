@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ordexa.auth.entity.AuditLog;
 import com.ordexa.auth.token.AuditLogRepository;
+import com.ordexa.calling.service.CallingEnrollmentService;
 import com.ordexa.common.exception.ErrorCode;
 import com.ordexa.common.exception.OrdexaException;
 import com.ordexa.common.exception.ResourceNotFoundException;
@@ -83,6 +84,7 @@ public class WooCommerceIntegrationService {
     private final IntakeBackgroundJobExecutor jobExecutor;
     private final CsvIntakeService csvIntakeService;
     private final ShopifyIntegrationService shopifyIntegrationService;
+    private final CallingEnrollmentService callingEnrollmentService;
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -102,6 +104,7 @@ public class WooCommerceIntegrationService {
             IntakeBackgroundJobExecutor jobExecutor,
             CsvIntakeService csvIntakeService,
             ShopifyIntegrationService shopifyIntegrationService,
+            CallingEnrollmentService callingEnrollmentService,
             AuditLogRepository auditLogRepository,
             ObjectMapper objectMapper,
             Clock clock) {
@@ -119,6 +122,7 @@ public class WooCommerceIntegrationService {
         this.jobExecutor = jobExecutor;
         this.csvIntakeService = csvIntakeService;
         this.shopifyIntegrationService = shopifyIntegrationService;
+        this.callingEnrollmentService = callingEnrollmentService;
         this.auditLogRepository = auditLogRepository;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -281,8 +285,10 @@ public class WooCommerceIntegrationService {
             } else if ("completed".equalsIgnoreCase(wcStatus)) {
                 existing.setFulfillmentStatus(FulfillmentStatus.FULFILLED);
             }
-            orderRepository.save(existing);
-            orderId = existing.getId();
+            Order savedExisting = orderRepository.save(existing);
+            callingEnrollmentService.reconcileOrderLifecycle(
+                    savedExisting, "WOOCOMMERCE_WEBHOOK", "WooCommerce webhook " + topic + " (" + eventId + ")");
+            orderId = savedExisting.getId();
         } else {
             AdapterParseResult parsed = wooOrderAdapter.parse(
                     new AdapterContext(store.getMerchantId(), store.getId(), null, eventId, storedPayload.objectKey()),
@@ -322,7 +328,6 @@ public class WooCommerceIntegrationService {
                 "WooCommerce webhook processed into canonical order store");
     }
 
-    @Transactional
     public StoreSyncResponseDto synchronizeOrders(UUID storeConnectionId, Integer maxOrders, String clientIp) {
         TenantContext ctx = TenantContextHolder.requireActiveWorkspace();
         StoreConnection store = storeConnectionRepository.findByIdAndMerchantId(storeConnectionId, ctx.merchantId())

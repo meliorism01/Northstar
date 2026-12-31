@@ -1,6 +1,7 @@
 package com.ordexa.order.repository;
 
 import com.ordexa.order.entity.Order;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -10,12 +11,19 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecificationExecutor<Order> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :orderId AND o.merchantId = :merchantId")
+    Optional<Order> lockByIdAndMerchantId(
+            @Param("orderId") UUID orderId,
+            @Param("merchantId") UUID merchantId);
 
     @Override
     @EntityGraph(attributePaths = {"customer"})

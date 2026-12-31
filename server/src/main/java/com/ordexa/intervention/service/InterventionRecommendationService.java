@@ -430,31 +430,36 @@ public class InterventionRecommendationService {
         customerRepository.findByIdAndMerchantId(customerId, ctx.merchantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Customer not found in active merchant workspace"));
 
-        boolean dnc = callingPreferenceRepository
+        CustomerCallingPreference pref = callingPreferenceRepository
                 .findByMerchantIdAndCustomerId(ctx.merchantId(), customerId)
-                .map(CustomerCallingPreference::isOptedOut)
-                .orElse(false);
+                .orElse(null);
+        boolean voiceOptOut = pref != null && pref.isOptedOut();
+        boolean allChannelDnc = pref != null && pref.blocksNonVoiceOutreach();
 
         InterventionCustomerConsent consent = consentRepository
                 .findByMerchantIdAndCustomerId(ctx.merchantId(), customerId)
                 .orElse(null);
 
-        ConsentStatus effective = dnc
-                ? ConsentStatus.DENIED
-                : (consent != null ? consent.getConsentStatus() : ConsentStatus.UNKNOWN);
-
-        List<String> channels = (!dnc && consent != null)
+        List<String> channels = (!allChannelDnc && consent != null)
                 ? InterventionInputAssembler.parseChannels(consent.getPermittedChannels()).stream()
+                        .filter(ch -> !voiceOptOut || ch != com.ordexa.intervention.model.InterventionEnums.InterventionChannel.VOICE_SANDBOX)
                         .map(Enum::name)
                         .toList()
                 : List.of();
 
+        ConsentStatus effective = allChannelDnc || (voiceOptOut && channels.isEmpty() && consent != null)
+                ? ConsentStatus.DENIED
+                : (consent != null ? consent.getConsentStatus() : ConsentStatus.UNKNOWN);
+
         return new CustomerConsentDto(
                 customerId,
                 effective,
-                dnc,
+                voiceOptOut,
                 channels,
-                dnc ? "CUSTOMER_CALLING_OPT_OUT" : (consent != null ? consent.getConsentSource() : "NO_CONSENT_RECORD"),
+                allChannelDnc
+                        ? "CUSTOMER_CALLING_OPT_OUT"
+                        : (voiceOptOut ? "VOICE_OPT_OUT_NON_VOICE_RETAINED"
+                                : (consent != null ? consent.getConsentSource() : "NO_CONSENT_RECORD")),
                 consent != null ? consent.getRecordedAt() : null);
     }
 

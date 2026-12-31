@@ -64,7 +64,7 @@ public class WebhookSignatureVerifier {
         }
 
         long nowEpoch = Instant.now(clock).getEpochSecond();
-        if (Math.abs(nowEpoch - ts) > MAX_SKEW_SECONDS) {
+        if (ts < nowEpoch - MAX_SKEW_SECONDS || ts > nowEpoch + MAX_SKEW_SECONDS) {
             return false;
         }
 

@@ -1,5 +1,6 @@
 package com.ordexa.calling.scheduler;
 
+import com.ordexa.calling.service.DispatchWorker;
 import com.ordexa.calling.config.CallingProperties;
 import com.ordexa.calling.service.CallingWorkflowService;
 import org.slf4j.Logger;
@@ -16,12 +17,14 @@ public class CallingQueueScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(CallingQueueScheduler.class);
 
+    private final DispatchWorker worker;
     private final CallingProperties properties;
     private final CallingWorkflowService workflowService;
 
     public CallingQueueScheduler(
             CallingProperties properties,
-            CallingWorkflowService workflowService) {
+            CallingWorkflowService workflowService, DispatchWorker worker) {
+        this.worker = worker;
         this.properties = properties;
         this.workflowService = workflowService;
     }
@@ -32,14 +35,21 @@ public class CallingQueueScheduler {
                 || !Boolean.TRUE.equals(properties.schedulerEnabled())) {
             return;
         }
-        try {
-            int dispatched = workflowService.dispatchDueQueuedSessions(properties.batchSize());
-            int swept = workflowService.sweepTimedOutActiveSessions(properties.batchSize());
-            if (dispatched > 0 || swept > 0) {
-                log.info("[calling-scheduler] Dispatched {} due call(s), swept {} timed-out call(s)", dispatched, swept);
+        int batch = Math.min(50, properties.batchSize());
+        runStage("ADMISSION", () -> workflowService.dispatchDueQueuedSessions(batch));
+        runStage("DISPATCH", () -> {
+            for (int i = 0; i < batch; i++) {
+                if (!worker.runOne(null)) break;
             }
-        } catch (Exception ex) {
-            log.error("[calling-scheduler] Error during queue tick: {}", ex.getMessage(), ex);
+        });
+        runStage("SWEEP", () -> workflowService.sweepTimedOutActiveSessions(batch));
+    }
+
+    private void runStage(String stage, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException failure) {
+            log.error("calling stage={} error={}", stage, failure.getClass().getSimpleName());
         }
     }
 }
