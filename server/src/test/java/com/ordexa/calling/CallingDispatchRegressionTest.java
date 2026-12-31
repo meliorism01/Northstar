@@ -73,7 +73,8 @@ class CallingDispatchRegressionTest extends CallingCallbackFixture {
             calls.incrementAndGet();
             return new VoiceDispatchResult(true, false, "VOICE_SERVICE", "fake", "room", true, null);
         }).when(provider).initiateCall(any());
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
             var a = pool.submit(() -> { rendezvous.await(); return workflow.dispatchDueQueuedSessions(50); });
             var b = pool.submit(() -> { rendezvous.await(); return workflow.dispatchDueQueuedSessions(50); });
             pool.shutdown();
@@ -81,6 +82,8 @@ class CallingDispatchRegressionTest extends CallingCallbackFixture {
             drain(s);
             assertThat(calls.get()).isOne();
             assertThat(a.get() + b.get()).isOne();
+        } finally {
+            pool.shutdownNow();
         }
     }
 

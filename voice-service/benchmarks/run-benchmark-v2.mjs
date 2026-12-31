@@ -424,10 +424,10 @@ export function summarizePartitionV2(results, label) {
 }
 
 export async function runBenchmarkV2({ savePath = null } = {}) {
-  // Verify frozen Phase 4A artifacts remain byte-identical
-  const p4aBenchSha = createHash('sha256').update(readFileSync(FROZEN_P4A_PATH, 'utf8')).digest('hex');
+  // Verify frozen Phase 4A artifacts remain byte-identical (LF-normalized for cross-platform git checkouts)
+  const p4aBenchSha = createHash('sha256').update(readFileSync(FROZEN_P4A_PATH, 'utf8').replace(/\r\n/g, '\n')).digest('hex');
   const p4aResRaw = readFileSync(FROZEN_P4A_RESULTS_PATH, 'utf8');
-  const p4aResSha = createHash('sha256').update(p4aResRaw).digest('hex');
+  const p4aResSha = createHash('sha256').update(p4aResRaw.replace(/\r\n/g, '\n')).digest('hex');
   assert.equal(p4aBenchSha, '8e9dc29515a5458b4fc31e14771fce1125b9eb631a8e005489206c283ac2e37b');
   assert.equal(p4aResSha, '1cf74d3e1eb75b9741ab3add52e9fbd940e9ee3a3f26fedb49791c8a7ebec01c');
   const historicalBaseline = JSON.parse(p4aResRaw);

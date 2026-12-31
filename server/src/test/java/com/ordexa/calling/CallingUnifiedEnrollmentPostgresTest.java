@@ -173,7 +173,8 @@ class CallingUnifiedEnrollmentPostgresTest extends CallingCallbackFixture {
         int threads = 8;
         CyclicBarrier barrier = new CyclicBarrier(threads);
         Set<UUID> sessionIds = ConcurrentHashMap.newKeySet();
-        try (var pool = Executors.newFixedThreadPool(threads)) {
+        var pool = Executors.newFixedThreadPool(threads);
+        try {
             List<Future<UUID>> futures = new java.util.ArrayList<>();
             for (int i = 0; i < threads; i++) {
                 final int idx = i;
@@ -192,6 +193,8 @@ class CallingUnifiedEnrollmentPostgresTest extends CallingCallbackFixture {
             for (Future<UUID> f : futures) {
                 sessionIds.add(f.get(15, TimeUnit.SECONDS));
             }
+        } finally {
+            pool.shutdownNow();
         }
         assertThat(sessionIds).hasSize(1);
         assertThat(jdbc.queryForObject("select count(*) from call_sessions where order_id=?", Integer.class, orderId)).isOne();
@@ -224,11 +227,12 @@ class CallingUnifiedEnrollmentPostgresTest extends CallingCallbackFixture {
                 Integer.class, burstMerchant)).isZero();
 
         CyclicBarrier burstBarrier = new CyclicBarrier(4);
-        try (var pool = Executors.newFixedThreadPool(4)) {
+        var burstPool = Executors.newFixedThreadPool(4);
+        try {
             List<Future<Integer>> results = new java.util.ArrayList<>();
             for (int i = 0; i < 4; i++) {
                 final int n = i;
-                results.add(pool.submit(() -> {
+                results.add(burstPool.submit(() -> {
                     burstBarrier.await(10, TimeUnit.SECONDS);
                     return mockMvc.perform(post("/api/v1/intake/manual")
                                     .header("Authorization", "Bearer " + burstToken)
@@ -241,6 +245,8 @@ class CallingUnifiedEnrollmentPostgresTest extends CallingCallbackFixture {
             for (Future<Integer> r : results) {
                 assertThat(r.get(15, TimeUnit.SECONDS)).isEqualTo(201);
             }
+        } finally {
+            burstPool.shutdownNow();
         }
         assertThat(jdbc.queryForObject("select count(*) from calling_configurations where merchant_id=?",
                 Integer.class, burstMerchant)).isOne();

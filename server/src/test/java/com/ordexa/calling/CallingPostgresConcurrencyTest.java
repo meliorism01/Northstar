@@ -75,7 +75,8 @@ class CallingPostgresConcurrencyTest extends CallingCallbackFixture {
 
     private Set<String> race(ObjectNode first, ObjectNode second) throws Exception {
         var barrier = new CyclicBarrier(2);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        var pool = Executors.newFixedThreadPool(2);
+        try {
             var left = pool.submit(() -> {
                 barrier.await(10, TimeUnit.SECONDS);
                 return signed(first).get("decision").asText();
@@ -85,6 +86,8 @@ class CallingPostgresConcurrencyTest extends CallingCallbackFixture {
                 return signed(second).get("decision").asText();
             });
             return Set.of(left.get(30, TimeUnit.SECONDS), right.get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
         }
     }
 

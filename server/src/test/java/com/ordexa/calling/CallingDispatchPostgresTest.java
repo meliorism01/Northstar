@@ -77,7 +77,8 @@ class CallingDispatchPostgresTest extends CallingDispatchRegressionTest {
         clearInvocations(provider);
         UUID id = ready();
         var barrier = new CyclicBarrier(8);
-        try (var pool = Executors.newFixedThreadPool(8)) {
+        var pool = Executors.newFixedThreadPool(8);
+        try {
             var tasks = new java.util.ArrayList<Future<Boolean>>();
             for (int i = 0; i < 8; i++) {
                 var replica = new DispatchWorker(outbox, coordinator);
@@ -89,6 +90,8 @@ class CallingDispatchPostgresTest extends CallingDispatchRegressionTest {
             int wins = 0;
             for (var result : tasks) if (result.get(10, TimeUnit.SECONDS)) wins++;
             assertThat(wins).isOne();
+        } finally {
+            pool.shutdownNow();
         }
         verify(provider, times(1)).initiateCall(any());
         assertThat(state(id)).isEqualTo("ACCEPTED");
