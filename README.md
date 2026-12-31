@@ -637,10 +637,10 @@ Northstar/
 
 ## 👥 Team & Contribution
 
-Based on verified repository commit history (`git shortlog -sn --no-merges HEAD`):
+Based on verified repository commit history (`git shortlog -sn --no-merges HEAD`) — see [CONTRIBUTORS.md](CONTRIBUTORS.md) for full details:
 
-- **Manik Mehra** — Core NORTHSTAR / ORDEXA architecture, Unified Order Intake, `PP-OCRv5` & `Qwen3-VL-2B` pipelines, Customer Intelligence Graph, `RTO_ENGINE_V2`, `NBIE`, and system integration.
-- **Kanav-prog** — NORTHSTAR AI Calling Agent (`feat/northstar-ai-calling-agent`), durable dispatch outbox, Sarvam/OpenAI/LiveKit voice runtime, Business Action Queue, and Voice Lab.
+- **Manik Mehra (`meliorism01`)** — Project development and integration (Core NORTHSTAR / ORDEXA architecture, Unified Order Intake, `PP-OCRv5` & `Qwen3-VL-2B` pipelines, Customer Intelligence Graph, `RTO_ENGINE_V2`, `NBIE`, and system integration).
+- **Kanav Sharma (`Kanav-prog`)** — AI Calling Agent architecture and development (`feat/northstar-ai-calling-agent`, `47` commits: durable dispatch outbox, Sarvam/OpenAI/LiveKit voice runtime, outcome authorization, Business Action Queue, security hardening, and Voice Lab).
 
 ### Contributing
 1. Fork [meliorism01/Northstar](https://github.com/meliorism01/Northstar) and create a feature branch from `main`.
