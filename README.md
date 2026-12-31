@@ -1,379 +1,274 @@
-# ORDEXA
+<div align="center">
 
-**Intelligent Order Management. Explainable RTO Intelligence. Automated Rescue.**
+# NORTHSTAR
 
-![Java 17/21](https://img.shields.io/badge/Java-17%20%7C%2021-ED8B00?style=flat-square&logo=openjdk&logoColor=white)
-![Spring Boot 3.4.3](https://img.shields.io/badge/Spring_Boot-3.4.3-6DB33F?style=flat-square&logo=springboot&logoColor=white)
-![React 18.3](https://img.shields.io/badge/React-18.3-61DAFB?style=flat-square&logo=react&logoColor=black)
-![PostgreSQL / Supabase](https://img.shields.io/badge/PostgreSQL_16-Supabase-3ECF8E?style=flat-square&logo=supabase&logoColor=white)
-![Qwen3-VL-2B](https://img.shields.io/badge/AI-Qwen3--VL--2B--Instruct-5C6BC0?style=flat-square)
-![Flyway V1-V11](https://img.shields.io/badge/Flyway-V1--V11_Validated-CC0200?style=flat-square)
+### **Intelligent Commerce. Predictive Decisions. Automated Operations.**
 
-ORDEXA is a multi-tenant e-commerce order intelligence and Return-to-Origin (RTO) prevention platform built for Indian D2C brands, Cash-on-Delivery (COD) merchants, dropshippers, and WhatsApp/social-commerce sellers. It unifies fragmented order intake channels—including unstructured WhatsApp chat screenshots, CSV batches, manual entries, Shopify, and WooCommerce—into a deterministic validation pipeline, a Customer Intelligence Graph, an explainable Four-Pillar RTO Risk Engine (`LOW` / `MEDIUM` / `HIGH`), and a policy-governed Next-Best-Intervention Engine (NBIE).
+*AI-Powered Order Intelligence, Explainable RTO Risk Prevention, and Automated Voice Verification for Modern E-Commerce*
 
-> **Verification & Operational Status:** Core backend modules (`88` automated Spring Boot tests), React 18 frontend build, local OCR microservice, and local `Qwen/Qwen3-VL-2B-Instruct` 4-bit GPU inference (`5/5` `pytest` suite on NVIDIA RTX 4050) are implemented and verified. Outbound telephony, WhatsApp Business messaging, and external courier webhooks operate in **SANDBOX / DRY_RUN** mode by default until live production credentials and DLT/KYC approvals are provisioned.
+[![Java 17 | 21](https://img.shields.io/badge/Java-17%20%7C%2021-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)](server/pom.xml)
+[![Spring Boot 3.4.3](https://img.shields.io/badge/Spring_Boot-3.4.3-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)](server/pom.xml)
+[![React 18.3](https://img.shields.io/badge/React-18.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)](package.json)
+[![PostgreSQL / Supabase](https://img.shields.io/badge/PostgreSQL-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](server/src/main/resources/db/migration)
+[![Flyway V1-V16](https://img.shields.io/badge/Flyway-V1--V16-CC0200?style=for-the-badge&logo=flyway&logoColor=white)](server/src/main/resources/db/migration)
+[![Qwen3-VL-2B](https://img.shields.io/badge/AI-Qwen3--VL--2B--Instruct-5C6BC0?style=for-the-badge)](ai-service/requirements.txt)
+[![PP-OCRv5](https://img.shields.io/badge/OCR-PP--OCRv5-009688?style=for-the-badge)](ocr-service/requirements.txt)
+[![Voice Gateway](https://img.shields.io/badge/Voice-LiveKit_%2B_Sarvam_v4-7C3AED?style=for-the-badge)](voice-service/package.json)
 
----
+**Documentation Date:** 31 December 2026 · **Verified Commit:** [`31e5790`](https://github.com/meliorism01/Northstar/commit/31e57901c5e4ae906cc4bc68cc80b64b6b84fa9e) · **Branch:** `main`
 
-## Table of Contents
+[Platform Overview](#-platform-overview) •
+[AI Calling Agent](#-ai-calling-agent) •
+[Architecture](#-system-architecture) •
+[Database](#-database-architecture) •
+[Testing](#-testing--verification) •
+[Readiness](#-production-readiness--known-limitations) •
+[Setup](#-local-setup--deployment)
 
-1. [Problem Statement & Architectural Philosophy](#1-problem-statement--architectural-philosophy)
-2. [Core Capabilities & Implementation Matrix](#2-core-capabilities--implementation-matrix)
-3. [Verified Technology Stack & AI Models](#3-verified-technology-stack--ai-models)
-4. [System Architecture](#4-system-architecture)
-5. [End-to-End Intelligence Pipeline](#5-end-to-end-intelligence-pipeline)
-6. [Deep-Dive Engineering Layers](#6-deep-dive-engineering-layers)
-7. [Repository Structure](#7-repository-structure)
-8. [Local Setup & Installation](#8-local-setup--installation)
-9. [Environment Variables Reference](#9-environment-variables-reference)
-10. [REST API Surface (`/api/v1`)](#10-rest-api-surface-apiv1)
-11. [Testing & Verification](#11-testing--verification)
-12. [Security, Privacy & Multi-Tenant Isolation](#12-security-privacy--multi-tenant-isolation)
-13. [Development Roadmap](#13-development-roadmap)
+</div>
 
 ---
 
-## 1. Problem Statement & Architectural Philosophy
+**NORTHSTAR** (formerly **ORDEXA**) is a multi-tenant commerce intelligence, order management, and Return-to-Origin (RTO) prevention platform built for Indian D2C brands, Cash-on-Delivery (COD) merchants, dropshippers, and social-commerce sellers. It unifies fragmented order channels into a single deterministic pipeline combining **Vision OCR (`PP-OCRv5`)**, **Multimodal Conversation AI (`Qwen/Qwen3-VL-2B-Instruct`)**, a **Customer Intelligence Graph**, an explainable **Four-Pillar RTO Risk Engine (`RTO_ENGINE_V2`)**, a policy-governed **Next-Best-Intervention Engine (NBIE)**, and an **AI Calling Agent** (`SANDBOX` / `DRY_RUN` verified).
 
-Indian D2C and social-commerce merchants suffer severe margin erosion from avoidable COD Return-to-Origin (RTO) failures driven by:
-- **Fragmented Order Channels:** Orders arrive across Shopify, WooCommerce, spreadsheets, and informal Hinglish/Hindi WhatsApp chat screenshots.
-- **Incomplete Indian Addresses:** Missing landmarks, flat numbers, or unverified 6-digit PIN codes cause last-mile courier exceptions.
-- **Unconfirmed COD Intent:** Impulse COD orders and unanswered verification attempts create pre-dispatch uncertainty.
-- **Opaque "Black-Box" Scoring:** Arbitrary AI risk percentages or aggressive order auto-cancellations destroy legitimate revenue.
-
-**ORDEXA's Engineering Principles:**
-1. **Single Canonical Pipeline:** Every channel normalizes into one canonical candidate schema before persistence.
-2. **Strict AI Authority Boundary:** Vision-Language AI (`Qwen3-VL-2B-Instruct`) extracts conversational intents, chronological modifications, and entities—it **never** assigns RTO risk scores, overwrites verified customer records, or bypasses merchant review.
-3. **Deterministic Risk vs. Proportionate Rescue:** The Four-Pillar RTO Engine measures and explains risk (`0–100`), while NBIE recommends the lightest proportionate pre-dispatch intervention (`COD_CONFIRMATION`, `ADDRESS_CLARIFICATION`, `OPTIONAL_PARTIAL_ADVANCE`, `HUMAN_REVIEW`, or `NO_INTERVENTION`).
+> [!IMPORTANT]
+> **Operational & Verification Transparency:** Core backend services (`392` passing Maven tests), `voice-service` offline workflows (`100` passing tests, `94.28%` line coverage), `ocr-service` (`8/8`), `ai-service` (`5/5`), and the React 18 production build (`2,403` modules) are verified. Outbound telephony and WhatsApp Business messaging default to **`SANDBOX` / `DRY_RUN`** mode; live PSTN calling, live Shopify/WooCommerce store sync, Meta WhatsApp Cloud API, and native PostgreSQL 16/17 execution on this host remain **blocked on external credentials, carrier DLT/KYC, or infrastructure**.
 
 ---
 
-## 2. Core Capabilities & Implementation Matrix
+## 🎯 Problem Statement
 
-| Capability | Status | Implementation Details |
+Indian D2C and social-commerce merchants face severe margin erosion from avoidable COD Return-to-Origin (RTO) losses and fragmented operations:
+
+| Operational Challenge | Industry Impact | NORTHSTAR Approach |
 |---|---|---|
-| **Multi-Tenant Auth & RBAC** | Implemented & Verified | BCrypt-10 passwords, workspace-scoped JWTs (`JJWT 0.12.6`), rotated SHA-256 `HttpOnly` refresh cookies, 5 roles (`OWNER`, `ADMIN`, `MANAGER`, `OPERATOR`, `VIEWER`). |
-| **Unified Order Intake** | Implemented & Verified | Shared `OrderSourceAdapter` contract across Manual, CSV (reusable mapping profiles), WhatsApp Screenshots, Shopify OAuth/GraphQL/HMAC webhooks, and WooCommerce REST v3. |
-| **Vision OCR Microservice** | Implemented & Verified | Independent Python FastAPI microservice (`ocr-service`, port `8091`) with CLAHE/denoise/sharpen preprocessing, bounding boxes, reading order, and confidence flags. |
-| **Qwen3-VL Conversation Intelligence** | Implemented & Verified | Independent Python FastAPI microservice (`ai-service`, port `8092`) running `Qwen/Qwen3-VL-2B-Instruct` (`nf4_4bit` / `fp16` / `cpu_fp32`), 23 intent categories, 8 lifecycle states, and contradiction tracking. |
-| **Phase 2 Canonical Data Validation** | Implemented & Verified | 7 deterministic domain validators (`Customer`, `Address`, `Product`, `Order`, `Payment`, `DuplicateDetection`, `CrossFieldConsistency`), field-level provenance, and correction audit history (`V10`). |
-| **Customer Intelligence Graph** | Implemented & Verified | Merchant-scoped Customer 360 profiles, 7 deterministic behavioral segments, SKU co-purchase analytics, and interactive `CUSTOMER`–`ORDER`–`PRODUCT`–`SEGMENT` graph (`V4`). |
-| **Phase 4 Advanced RTO Risk Engine** | Implemented & Verified | Deterministic 4-pillar scoring (`RTO_ENGINE_V2`), `LOW (0–24)` / `MEDIUM (25–54)` / `HIGH (55–100)`, persistent assessment history, normalized courier outcomes, PIN sample thresholds, and calibration (`V11`). |
-| **Phase 5 NBIE Rescue Engine** | Implemented & Verified | Deterministic rule evaluation (`NBIE_RULESET_V1`), consent & TRAI DND enforcement, multi-language WhatsApp rescue (`en`/`hi`/`hinglish` in sandbox), and closed-loop attribution (`V6`, `V11`). |
-| **AI Calling Agent & Voice Gateway** | Sandbox / Activation Pending | Spring Boot calling scheduler (`V5`) + Node.js LiveKit/Sarvam worker (`voice-service`, port `3104`); defaults to `SANDBOX` & `DRY_RUN` pending live SIP/DLT activation. |
-| **Marketplace Connectors (Amazon/Flipkart)** | Planned Adapter Stub | `FutureMarketplaceAdapter` contract registered; live marketplace API sync deferred. |
+| **Fragmented Order Channels** | Orders arrive across Shopify, WooCommerce, CSV sheets, and unstructured Hindi/Hinglish WhatsApp screenshots. | Single `OrderSourceAdapter` intake pipeline normalizing all channels into one canonical `OrderDraft` -> `Order` schema. |
+| **Incomplete Indian Addresses** | Missing flat numbers, landmarks, or valid 6-digit PIN codes cause last-mile delivery failures. | Deterministic `AddressValidator` + `PinCodePerformance` intelligence + targeted clarification workflows. |
+| **High COD Cancellations & Impulse Orders** | Unverified COD shipments lead to buyer refusal at the doorstep and two-way shipping losses. | `RTO_ENGINE_V2` risk scoring + automated **AI Calling Agent** COD confirmation with strict evidence authorization. |
+| **Lack of Customer Intelligence** | Merchants lack cross-order behavioural visibility (true courier RTO vs. pre-dispatch cancellation). | Merchant-scoped **Customer Intelligence Graph** separating courier refusal from pre-dispatch cancellation. |
+| **Black-Box AI Risk & Unsafe Automation** | Arbitrary AI percentages or unguarded auto-cancellations destroy legitimate revenue. | **Strict AI Authority Boundary:** AI extracts signals; deterministic engines score risk and require operator approval before mutating canonical state. |
 
 ---
 
-## 3. Verified Technology Stack & AI Models
+## 🧩 Platform Overview
 
-### Frontend (`/src`)
-- **Framework & Build:** React `18.3.1`, Vite `6.0+`, React Router `6.28.0` (route-level `React.lazy` code splitting + vendor chunking)
-- **State & Styling:** Zustand `5.0.2`, Tailwind CSS `3.4.17`, Framer Motion `11.15.0`, Recharts `2.15.0`, Lucide React `0.468.0`
+| Module | Purpose | Current Status |
+|---|---|---|
+| **Order Management System** | Canonical order lifecycle (`CREATED` → `CONFIRMED` / `CANCELLED` → `DELIVERED` / `RTO`), COD & prepaid separation, optimistic locking | **Verified** |
+| **Unified Order Intake** | Manual, CSV, WhatsApp Screenshot, Shopify, and WooCommerce ingestion into `OrderDraft` with 7 deterministic validators | **Verified** (Live store sync **Blocked** without creds) |
+| **Customer Intelligence Graph** | Customer 360 profiles, lifetime value, repeat rate, 7 behavioral segments, SKU co-purchase analytics | **Verified** |
+| **RTO Engine V2 (`RTO_ENGINE_V2`)** | Deterministic 4-pillar scoring (`0–100`: `LOW 0–24`, `MEDIUM 25–54`, `HIGH 55–100`), reason codes, PIN calibration | **Verified** |
+| **NBIE (Business Intelligence Engine)** | Strictly advisory rescue recommendations (`COD_CONFIRMATION`, `ADDRESS_CLARIFICATION`, `OPTIONAL_PARTIAL_ADVANCE`, `HUMAN_REVIEW`) | **Verified** |
+| **AI Calling Agent** | Automated COD verification, durable outbox dispatch, Sarvam/OpenAI/LiveKit runtime, Business Action Queue, post-call feedback | **Verified (`SANDBOX`/`DRY_RUN`)** · Live PSTN **Blocked** |
+| **OCR Intelligence (`ocr-service`)** | Independent FastAPI service (`:8091`) running `PP-OCRv5` with OpenCV preprocessing, bounding boxes & blur scoring | **Verified** |
+| **AI Intelligence (`ai-service`)** | Independent FastAPI service (`:8092`) running `Qwen/Qwen3-VL-2B-Instruct` (`nf4_4bit` CUDA + CPU fallback) | **Verified** |
+| **WhatsApp Intelligence** | Automated screenshot OCR + Qwen extraction + sandbox rescue templates (`en`/`hi`/`hinglish`) | **Verified (Screenshot)** · Live Cloud API **Not Implemented** |
+| **Analytics, Financial & NDR Pages** | Merchant dashboards (`AnalyticsPage`, `FinancialIntelligencePage`, `NdrRecoveryPage`) | **Mock-Backed** (`useOrdexaStore`) |
 
-### Backend (`/server`)
-- **Core Runtime:** Java `17` / `21` LTS, Spring Boot `3.4.3`, Maven Wrapper (`3.9.9`)
-- **Security & Data:** Spring Security (stateless JWT + method RBAC), `io.jsonwebtoken:jjwt` `0.12.6`, Spring Data JPA / Hibernate (`ddl-auto=validate`), HikariCP, Flyway (`V1`–`V11`), PostgreSQL JDBC
-- **API & Testing:** Springdoc OpenAPI `2.8.5`, JUnit 5, Spring MockMvc, H2 (PostgreSQL mode), Testcontainers `1.20.5`
+<details>
+<summary><strong>Deep Dive: Core Commerce & Intelligence Modules</strong></summary>
 
-### Database & Object Storage
-- **Primary Database:** PostgreSQL `16` / Supabase PostgreSQL (`flyway_schema_history` managed)
-- **Private Screenshot Storage:** `SupabaseAndLocalPrivateStorageService` supporting private Supabase Storage buckets or merchant-isolated local storage streamed via short-lived HMAC-signed URLs (never public URLs)
+- **Order Management & Unified Intake (`com.ordexa.order`, `com.ordexa.intake`):** All channels pass through `OrderSourceAdapter`, `CanonicalValidationEngine` (7 validators: Customer, Address, Product, Order, Payment, DuplicateDetection, CrossFieldConsistency), and mandatory merchant review (`OrderDraft` → `Order`). `PaymentStatus` (`PENDING`/`PAID`) and `FulfillmentStatus` remain decoupled so COD preference is never misclassified as paid.
+- **Customer Intelligence Graph (`com.ordexa.customer.intelligence`):** Computes merchant-scoped Customer 360 profiles, behavioural events (`CustomerBehaviouralEvent`), RFM/segmentation, and product co-purchase graphs rendered in `CustomerGraphPage.jsx`.
+- **RTO Engine V2 (`com.ordexa.risk`):** Combines 4 deterministic pillars—**Behavioural**, **Order Characteristics**, **Calling Outcome**, and **Historical/PIN**—with merchant-configurable thresholds (`MerchantRiskConfiguration`) and sample-thresholded `PinCodePerformance`.
+- **NBIE (`com.ordexa.intervention`):** Evaluates `InterventionInputAssembler` context against `InterventionRuleEvaluator` and `InterventionFeasibilityService` (consent, TRAI DND quiet hours, contact caps). Never auto-cancels or auto-approves orders.
+- **Financial Intelligence, NDR Recovery & Analytics (`src/pages/FinancialIntelligencePage.jsx`, `NdrRecoveryPage.jsx`, `AnalyticsPage.jsx`):** Currently render local Zustand `useOrdexaStore` mock arrays; `DashboardPage.jsx` mixes live order/customer KPIs with hardcoded `capsuleSeries` chart values, and `SettingsPage.jsx` mixes live `workspaceApi` with local store preferences.
 
-### AI, OCR & Voice Models
-
-| Service | Model / Engine | Purpose | Runtime & Config | License |
-|---|---|---|---|---|
-| `ai-service` (Python 3.12, FastAPI, port `8092`) | `Qwen/Qwen3-VL-2B-Instruct` | Multi-turn EN/HI/Hinglish buyer-seller conversation understanding, 23-intent classification, quantity/address modification resolution, schema-constrained JSON | PyTorch `2.6+` (`cu126`), Transformers `>=4.57`, BitsAndBytes `nf4_4bit` (~`1.73 GB` peak VRAM on RTX 4050 6GB) with `fp16` & `cpu_fp32` fallback | Apache-2.0 (`ai-service/THIRD_PARTY_LICENSES.md`) |
-| `ocr-service` (Python 3.12, FastAPI, port `8091`) | `PP-OCRv5_mobile_det` / `PP-OCRv5_server_det` + `en_PP-OCRv5_mobile_rec` & `devanagari_PP-OCRv5_mobile_rec` | Text detection, bounding-box extraction, and English/Hindi/Devanagari recognition on chat screenshots | OpenCV headless preprocessing (CLAHE, bilateral denoise, unsharp mask, Laplacian blur score), persistent worker pool | Apache-2.0 (`ocr-service/THIRD_PARTY_LICENSES.md`) |
-| `voice-service` (Node.js, port `3104`) | LiveKit Agents `1.2.6` + Sarvam AI TTS / Silero VAD / OpenAI `gpt-4o-mini` | Automated multilingual COD confirmation & address clarification voice sessions | Stateless worker; guarded by `CALLING_PROVIDER=SANDBOX` & `CALLING_DISPATCH_MODE=DRY_RUN` | MIT / Third-party notices (`voice-service/LICENSE.third-party.txt`) |
+</details>
 
 ---
 
-## 4. System Architecture
+## 📞 AI Calling Agent
+
+The **NORTHSTAR AI Calling Agent** (`com.ordexa.calling` + `voice-service/`) is an automated COD verification and rescue system engineered to confirm buyer intent, detect cancellation/address-change requests, and feed verified outcomes back into `RTO_ENGINE_V2` and NBIE.
+
+### 1. Calling Enrollment (`CallingEnrollmentService`)
+- Automatically enrolls eligible `CREATED` COD orders inside the order creation/ingestion transaction (`OrderService`, `CanonicalOrderIngestionService`), preventing orphan orders or duplicate sessions.
+- Supports manual idempotent sync (`POST /api/v1/calling/sync-eligible-orders`), lifecycle reconciliation on order status/payment updates, and revocation on deletion.
+
+### 2. Durable Dispatch Architecture (`DispatchOutbox`, `DispatchCoordinator`, `DispatchWorker`)
+- Persists dispatch intent in `call_dispatches` (`V13`) with lease tokens (`READY` → `CLAIMED` → `IN_FLIGHT` → `ACCEPTED` / `UNKNOWN` / `CHECKING` / `REVIEW`).
+- Guarantees single-dial idempotency across concurrent schedulers and safe recovery after process restarts.
+
+### 3. Voice Infrastructure (`voice-service`, Port `3104`)
+- Node.js 24 Express gateway + `@livekit/agents` (`1.2.6`) worker backed by a single-host SQLite WAL dispatch/budget ledger (`dispatch-ledger.js`).
+- **Hybrid Provider Architecture:** Supports `SARVAM_ONLY` (Sarvam Saaras v4 STT + Bulbul v4 TTS + Silero VAD) and optional OpenAI (`gpt-4o-mini` / `openai-interpreter.js`) hybrid conversational routing with strict cost caps (`usage-cost.js`).
+
+### 4. AI Conversation Intelligence & Safety Guards
+- Handles **English, Hindi, and Hinglish** (including Devanagari) verification dialogues, Q&A, barge-in recovery, and spoken order-reference normalization (`SpokenReferenceNormalizer`, `spoken-reference.js`).
+- **Zero False Confirmation Guard:** Ambiguous, conditional, noisy, or unverified turns never trigger `CONFIRMED` or auto-cancellation (`CallingIntentPolicy`, verified across 181 Java policy tests and 1,080-scenario Benchmark V2).
+
+### 5. Outcome Authorization & Business Action Queue
+- `CallingOutcomeAuthorization` requires evidence-backed proposals before mutating canonical state.
+- `CallingBusinessActionService` (`V14`) routes sensitive outcomes—cancellations, address updates, callbacks, Do-Not-Call opt-outs (`VOICE_ONLY` vs. `ALL_CHANNELS`), and escalations—through an operator-reviewed **Business Action Queue** with optimistic order version checks.
+
+### 6. Post-Call Intelligence (`PostCallIntelligenceService`)
+- Persists verified call outcomes as `CustomerBehaviouralEvent` records and triggers `RtoRiskAssessmentService` (`RTO_ENGINE_V2`) and `InterventionRecommendationService` (NBIE) re-evaluation.
+
+### 7. Calling Security & Dashboards
+- **Security:** `CallingProdSecurityGuard` (`@Profile("prod")` fail-closed secret/flag validation), `CallingWebhookRateLimitFilter` (600 req/min bounded window), HMAC-SHA256 raw-body signature verification (`CallingWebhookController`), strict Jackson deserialization, and TRAI DND quiet-hours enforcement (`CallingDndPolicy`).
+- **Dashboards:** `CallingIntelligencePage.jsx` (`/app/calling`) provides merchant session monitoring and the Business Action Queue. `VoiceLabPage.jsx` (`/dev/voice-lab`) and `PstnPilotController` are **development-only** (`@Profile("!prod")`, `ADMIN`-gated, disabled in `prod`).
+
+### 8. Operational Modes
+
+| Mode | Behaviour | Status |
+|---|---|---|
+| `SANDBOX` / `DRY_RUN` | Executes full enrollment, outbox, signed gateway dispatch, and offline/WebRTC dialogue without placing real telecom calls | **Verified** |
+| `LIVE` (PSTN / SIP) | Places outbound Indian PSTN calls via LiveKit Cloud + Vobiz SIP + Sarvam v4 | **Blocked** (Pending credentials, DLT/KYC, SIP trunk & Egress storage) |
+
+---
+
+## 🏗 System Architecture
+
+### Overall Platform Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Client["Merchant Console (React 18 + Vite)"]
-        UI["Routes: Dashboard, Order Intake, Orders, Customer Graph, Interventions, Rescue Centre, Calling"]
+    User["Merchant / Operator"] --> UI["React 18 + Vite Frontend (:5173)"]
+    UI -->|"HTTPS REST + Bearer JWT"| SB["Spring Boot 3.4.3 Monolith (:8080)"]
+
+    subgraph Engines["Core Business & Intelligence Engines"]
+        ORDER["Order Management & Unified Intake"]
+        CIG["Customer Intelligence Graph"]
+        RTO["RTO Engine V2 (Four-Pillar)"]
+        NBIE["NBIE Advisory Engine"]
+        CALL["Calling Enrollment, Outbox & Business Actions"]
     end
 
-    subgraph Backend["ORDEXA Modular Monolith (Spring Boot 3.4.3 · Port 8080)"]
-        SEC["SecurityFilterChain · JWT + Refresh Cookie + Rate Limit + TenantContext"]
-        INTAKE["Unified Order Intake · Adapters + Normalization + Draft Staging"]
-        OCR_INT["OCR Integration · OcrProcessingService"]
-        AI_INT["AI Integration · ConversationReconstruction + ContextBuilder + AiOutputValidation"]
-        CANON_VAL["Phase 2 Canonical Validation Engine · 7 Domain Validators + Provenance"]
-        INGEST["CanonicalOrderIngestionService"]
-        CIG["Customer Intelligence Graph · 7 Behavioral Segments + RFM"]
-        RTO["Phase 4 Four-Pillar RTO Engine · Assessment History + Calibration + Courier/PIN"]
-        NBIE["Phase 5 NBIE Rescue Engine · Rules + Policy + WhatsApp + Rescue Analytics"]
-        CALL["AI Calling Module · Scheduler + TRAI DND Policy"]
-    end
+    SB --> ORDER & CIG & RTO & NBIE & CALL
+    ORDER --> CIG --> RTO --> NBIE --> CALL
 
-    subgraph Microservices["Independent Inference & Voice Services"]
-        OCR_SVC["ocr-service (FastAPI · Port 8091)\nPP-OCRv5 Det + EN/Devanagari Rec"]
-        AI_SVC["ai-service (FastAPI · Port 8092)\nQwen/Qwen3-VL-2B-Instruct (NF4 4-bit)"]
-        VOICE_SVC["voice-service (Node.js · Port 3104)\nLiveKit + Sarvam AI (DRY_RUN)"]
-    end
+    SB -->|"Multipart HTTP (:8091)"| OCR["ocr-service (FastAPI · PP-OCRv5)"]
+    SB -->|"JSON HTTP (:8092)"| AI["ai-service (FastAPI · Qwen3-VL-2B NF4)"]
+    CALL -->|"HMAC-SHA256 HTTP (:3104)"| VOICE["voice-service (Node.js · LiveKit/Sarvam)"]
+    VOICE -->|"Signed Webhooks"| SB
 
-    subgraph Data["Persistence & Private Storage"]
-        PG[("Supabase / PostgreSQL 16\nFlyway Migrations V1–V11")]
-        OBJ[("Private Screenshot Storage\nHMAC-Signed Access")]
-    end
-
-    UI -->|"HTTPS REST + Bearer JWT"| SEC
-    SEC --> INTAKE & OCR_INT & AI_INT & CANON_VAL & CIG & RTO & NBIE & CALL
-    INTAKE --> OBJ
-    OCR_INT -->|"Multipart HTTP"| OCR_SVC
-    AI_INT -->|"JSON HTTP"| AI_SVC
-    CALL -->|"HMAC Signed HTTP (SANDBOX/DRY_RUN)"| VOICE_SVC
-    AI_INT --> CANON_VAL
-    INTAKE --> CANON_VAL
-    CANON_VAL -->|"Merchant Approval"| INGEST
-    INGEST --> CIG & RTO
-    RTO --> NBIE
-    NBIE --> CALL
-    INGEST & CIG & RTO & NBIE & CANON_VAL & AI_INT & OCR_INT --> PG
+    Engines --> PG[("PostgreSQL / Supabase (Flyway V1–V16)")]
+    VOICE --> SQLITE[("SQLite WAL Ledger (Single-Host)")]
 ```
 
----
-
-## 5. End-to-End Intelligence Pipeline
+### AI Calling Agent & Post-Call Feedback Loop
 
 ```mermaid
-flowchart TD
-    SRC["Order Sources\n(WhatsApp Screenshots, CSV, Manual, Shopify, WooCommerce)"] --> INTAKE["Unified Order Intake Layer"]
-    INTAKE -->|"Screenshots"| OCR["OCR Extraction (ocr-service)\nText Regions + Bounding Boxes + Confidence"]
-    OCR --> RECON["Conversation Reconstruction\nChronological Timeline + Speaker Attribution"]
-    RECON --> QWEN["Qwen3-VL-2B-Instruct (ai-service)\n23 Intents + Modifications + Contradictions JSON"]
-    QWEN --> AIVAL["AiOutputValidationService\nEnum, Confidence, Message Ownership & Seller-Claim Guards"]
-    AIVAL --> MAP["Canonical Order Draft Mapping"]
-    INTAKE -->|"Structured Channels"| MAP
-    MAP --> CVAL["Phase 2 Canonical Data Validation Engine\nCustomer · Address · Product · Order · Payment · Dedup · Consistency"]
-    CVAL -->|"Merchant Review & Approval"| CANON["Canonical Customer & Order Persistence"]
-    CANON --> GRAPH["Customer Intelligence Graph\nBehavioral Events & 7 Segments"]
-    CANON --> P4["Four-Pillar RTO Risk Engine (RTO_ENGINE_V2)\nBehaviour · Order · Calling · Historical/PIN"]
-    GRAPH --> P4
-    P4 --> BAND["Deterministic Risk Classification\nLOW (0–24) · MEDIUM (25–54) · HIGH (55–100)"]
-    BAND --> NBIE["NBIE Intelligent Rescue Engine\nReason-Matched Intervention + Consent/DND Check"]
-    NBIE --> EXEC["Sandbox Execution\nWhatsApp (EN/HI/Hinglish) & AI Voice Call"]
-    EXEC --> COURIER["Normalized Courier Outcomes\n(DELIVERED, NDR_RAISED, CUSTOMER_REFUSED, RTO_DELIVERED)"]
-    COURIER --> CLOSED["Closed-Loop Rescue Attribution & PIN Calibration"]
+sequenceDiagram
+    participant O as Order Intake / Service
+    participant E as CallingEnrollmentService
+    participant Q as DispatchOutbox & Worker
+    participant V as voice-service (:3104)
+    participant W as CallingWebhookController
+    participant B as CallingBusinessActionService
+    participant P as PostCallIntelligenceService
+
+    O->>E: Enroll CREATED COD Order (same TX)
+    E->>Q: Write call_dispatches (READY)
+    Q->>V: Lease & Signed Dispatch (DRY_RUN / LIVE)
+    V-->>W: HMAC-SHA256 OutcomeProposal + Evidence
+    W->>B: Authorize & Stage Action / Update Session
+    B->>P: Publish Verified Call Outcome
+    P->>O: Refresh Customer Graph, RTO_ENGINE_V2 & NBIE
 ```
 
 ---
 
-## 6. Deep-Dive Engineering Layers
+## 🗄 Database Architecture
 
-### 6.1 OCR Text Extraction (`ocr-service` & `com.ordexa.ocr`)
-- Validates MIME magic bytes, image dimensions (`100x80` to `4096px`), and file size (`<= 8 MB`).
-- Applies non-destructive OpenCV preprocessing (upscaling small mobile captures, bilateral denoising, CLAHE contrast enhancement, unsharp masking, and Laplacian variance blur scoring) without overwriting original evidence.
-- Preserves spatial bounding boxes, reading sequence, language hints, and `requiresReview` flags in `ocr_documents` (`V8`).
+- **ORM & Migration Stack:** `52` JPA entities, `46` Spring Data repositories, Hibernate `ddl-auto=validate`, Flyway migrations **`V1`–`V16`**.
+- **Core Schema (`V1`–`V11`):** Multi-tenant merchants, users/RBAC, orders/items/addresses, Customer Intelligence Graph (`V4`), calling core (`V5`), NBIE (`V6`), unified intake (`V7`), OCR documents (`V8`), Qwen AI (`V9`), canonical validation (`V10`), and RTO Engine V2 / NBIE rescue (`V11`).
+- **Calling Agent Extensions (`V12`–`V16`):**
+  - `V12__calling_dispatch_evidence.sql`: Adds `live_order_version` tracking to `call_attempts`.
+  - `V13__calling_dispatch_outbox.sql`: Creates `call_dispatches` durable outbox with lease/state constraints and indexes.
+  - `V14__calling_business_actions.sql`: Creates `call_business_actions` for operator-reviewed cancellations, address updates, callbacks, opt-outs, and escalations.
+  - `V15__calling_opt_out_scope_and_timezone.sql`: Adds `merchant_timezone`, `opt_out_scope` (`VOICE_ONLY` / `ALL_CHANNELS`), provisional opt-out index, and restoration audit fields.
+  - `V16__calling_review_only_default.sql`: Defaults `auto_confirm_order_on_yes` to `FALSE` for new merchant configurations.
+- **Tenant Isolation:** Enforced at the application/JPA layer via `merchantId` filtering and pessimistic locks (`OrderRepository.lockByIdAndMerchantId`); PostgreSQL Row-Level Security (RLS) policies are not yet enabled.
 
-### 6.2 Qwen3-VL Conversation Intelligence (`ai-service` & `com.ordexa.ai`)
-- `ConversationReconstructionService` orders OCR regions into buyer/seller turns (marking uncertain visual alignment as `UNKNOWN` rather than fabricating speaker identity).
-- `ConversationContextBuilder` assembles strictly merchant-scoped customer history, active orders, and policies.
-- `PersistentQwenAiEngine` loads `Qwen/Qwen3-VL-2B-Instruct` once at startup (`nf4_4bit` via `bitsandbytes` on CUDA, `use_kernels=False` for Windows compatibility).
-- `AiOutputValidationService` independently classifies responses into `ACCEPTED`, `ACCEPTED_WITH_WARNINGS`, `NEEDS_REVIEW`, `REJECTED`, or `FAILED`—preventing seller statements from becoming `CUSTOMER_CONFIRMED` and blocking self-verified `ADDRESS_UPDATE` or `CANCELLATION_INTENT` mutations (`V9`).
-
-### 6.3 Phase 2 Canonical Data Validation (`com.ordexa.intake.validation`)
-- Separates extraction confidence from deterministic format validity (`DETERMINISTICALLY_VALIDATED`), external postal lookup (`EXTERNALLY_VERIFIED` via extensible `PincodeLookupProvider`), and human review (`MERCHANT_APPROVED`).
-- Keeps payment preference, payment method, and settlement status separate (`COD_ENQUIRY` never becomes `PAID`).
-- Persists `canonical_validation_records` and `draft_field_correction_history` (`V10`).
-
-### 6.4 Phase 4 Four-Pillar RTO Risk Engine (`com.ordexa.risk`)
-- **Pillar 1 (Customer Behaviour):** Prior deliveries, cancellations, and verified courier RTO/refusal events (`ACTUAL_COURIER_RTO_HISTORY`)—generic cancellations are never conflated with RTO.
-- **Pillar 2 (Order Characteristics):** COD vs. prepaid, merchant-configurable `highTicketCodThreshold` & `codConfirmThreshold`, and address landmark completeness.
-- **Pillar 3 (Calling & Communication):** AI voice call confirmation, denial, or cancellation request (unanswered calls are never treated as buyer refusal).
-- **Pillar 4 (Historical & PIN Intelligence):** Historical voice confirmation reliability and sample-thresholded `PinCodePerformance` (`INSUFFICIENT_DATA` until `minHistoricalSampleSize` is met).
-- Produces deterministic `0–100` scores (`LOW: 0–24`, `MEDIUM: 25–54`, `HIGH: 55–100`) stored immutably in `rto_risk_assessments` (`V11`).
-
-### 6.5 Phase 5 NBIE Intelligent Rescue Engine (`com.ordexa.intervention`)
-- Maps risk reason codes to bounded pre-dispatch actions (`COD_CONFIRMATION`, `ADDRESS_CLARIFICATION`, `OPTIONAL_PARTIAL_ADVANCE`, `HUMAN_REVIEW`, `NO_INTERVENTION`). NBIE never approves, declines, or cancels an order directly.
-- Enforces `InterventionCustomerConsent` (`GRANTED` required; `UNKNOWN` is not permission), TRAI DND windows, contact caps, and cooldowns.
-- Supports English, Hindi, and Hinglish WhatsApp rescue templates (`WhatsAppRescueService`, sandbox mode) and tracks closed-loop `RescueEffectivenessRecord` outcomes with qualified non-causal attribution disclaimers.
+> [!NOTE]
+> `V1`–`V16` migrations and schema validation passed in H2 PostgreSQL compatibility mode (`mvn clean test` and `mvn spring-boot:test-run`). Native PostgreSQL 16/17 execution remains **partially blocked** locally because the `.env` Supabase project is unreachable (`ENOTFOUND`), local PostgreSQL test credentials are unset, and Docker is unavailable.
 
 ---
 
-## 7. Repository Structure
+## 🧪 Testing & Verification
 
-```text
-ordexa/
-├── ai-service/                      # Python FastAPI Qwen3-VL-2B-Instruct microservice (port 8092)
-│   ├── app/                         # config.py, engine.py, main.py, prompt_builder.py, schemas.py
-│   ├── scripts/                     # download_model.py, benchmark_qwen.py, evaluate_qwen.py
-│   ├── tests/                       # test_ai_service.py, eval_dataset.py (100 synthetic cases)
-│   ├── Dockerfile                   # Non-root container image (weights mounted externally)
-│   ├── requirements.txt             # Transformers, Accelerate, BitsAndBytes, FastAPI, Pytest
-│   └── THIRD_PARTY_LICENSES.md      # Apache-2.0 model & dependency notices
-├── ocr-service/                     # Python FastAPI PP-OCRv5 Vision OCR microservice (port 8091)
-│   ├── app/                         # config.py, engine.py, main.py, preprocessing.py, schemas.py
-│   ├── scripts/                     # Model bootstrap & benchmark utilities
-│   ├── tests/                       # test_ocr_service.py
-│   ├── Dockerfile                   # Container build for OCR service
-│   ├── requirements.txt             # PaddleOCR, OpenCV-headless, Pillow, FastAPI
-│   └── THIRD_PARTY_LICENSES.md      # Apache-2.0 notices
-├── voice-service/                   # Node.js stateless AI voice gateway (port 3104, DRY_RUN default)
-│   ├── profiles/                    # northstar-cod-verify agent profile
-│   └── src/                         # server.js, livekit-worker.js, DND/HMAC helpers
-├── server/                          # Spring Boot 3.4.3 modular monolith backend (port 8080)
-│   ├── src/main/java/com/ordexa/    # ai, auth, calling, common, config, customer, health,
-│   │                                # intake, integration, intervention, membership, merchant,
-│   │                                # ocr, order, risk, store, tenant, user
-│   ├── src/main/resources/          # application*.yml & Flyway migrations V1..V11
-│   ├── src/test/java/com/ordexa/    # 88 unit, security, & end-to-end MockMvc/Testcontainers tests
-│   ├── Dockerfile                   # Multi-stage Java 21 container build
-│   └── pom.xml                      # Maven manifest
-├── src/                             # React 18 + Vite 6 + Tailwind CSS merchant console (port 5173)
-│   ├── components/                  # Shared UI primitives, auth guards, communication sandbox
-│   ├── layouts/                     # AppShell.jsx
-│   ├── pages/                       # Lazy-loaded route modules (Intake, Orders, Rescue, Graph, etc.)
-│   ├── services/api/                # apiClient.js, intakeApi.js, ocrApi.js, aiApi.js, riskNbieApi.js
-│   └── store/                       # useAuthStore.js, useOrdexaStore.js
-├── docs/                            # Architecture, evaluation, audit, and test reports
-├── docker-compose.yml               # Local PostgreSQL 16 + backend container orchestration
-├── .env.example                     # Sanitized environment configuration template
-├── package.json                     # Frontend dependencies & build scripts
-└── vite.config.js                   # Dev proxy (/api -> 8080) & Rollup vendor chunking
-```
+Latest verified execution on `main` (`31e5790`, **31 December 2026**):
+
+| Component | Command | Result | Scope & Disclosures |
+|---|---|---|---|
+| **Backend (`server/`)** | `cd server && mvn clean test` | **392 passed, 0 failed, 0 errors, 1 skipped** (`02:11 min`) | `PostgresTestcontainersIntegrationTest` skipped (no Docker). 8 native PostgreSQL suites (`*PostgresTest`) aborted in `@BeforeAll` via `assumeTrue` when `NORTHSTAR_TEST_PG_URL` is unset. |
+| **Voice Service (`voice-service/`)** | `node --test --test-concurrency=1 --experimental-test-coverage <offline>` | **100 passed, 0 failed, 0 skipped** (`94.28%` line cov) | Excludes 3 live-network/WebRTC suites (`real-webrtc-livekit.test.js`, `phase3c2-r1-live-audio-pipeline.test.js`, `phase4d4-r1-inbound-audio-recovery.test.js`). |
+| **OCR Service (`ocr-service/`)** | `cd ocr-service && pytest -q` | **8 passed, 0 failed** (`61.01s`) | Verified on CPU with `PP-OCRv5` models. |
+| **AI Service (`ai-service/`)** | `cd ai-service && pytest -q` | **5 passed, 0 failed** (`278.74s`) | Verified with `Qwen/Qwen3-VL-2B-Instruct` (`nf4_4bit`). |
+| **Frontend (`src/`)** | `npm ci && npm run build` | **Build succeeded** (`2,403` modules, `38.14s`) | No automated frontend unit/E2E test suite configured; interactive Chrome DevTools verification blocked (`DevToolsActivePort` `ENOENT`). |
+| **Live Stack E2E (`:8080` + `:3104`)** | Custom HTTP verification (`e2e_verify.py`) | **10/10 checks passed** | Verified auth, manual COD intake, customer graph, RTO V2, NBIE, auto-enrollment, idempotent resync, security (`401`/`404`), and fail-closed Voice Lab. |
 
 ---
 
-## 8. Local Setup & Installation
+## 🚦 Production Readiness & Known Limitations
+
+| Category | Status | Details |
+|---|---|---|
+| **Verified** | Ready in Sandbox/Staging | Backend core, Order Management, Customer Intelligence Graph, RTO Engine V2, NBIE, AI Calling Agent (`SANDBOX`/`DRY_RUN`), `ocr-service`, `ai-service`, calling security guards. |
+| **Partially Verified** | Needs Target Env Check | Native PostgreSQL `V1`–`V16` execution (verified on H2 PG mode only), frontend interactive UI (build + API verified; Chrome DevTools blocked), Shopify/WooCommerce adapters (unit-tested; live stores blocked). |
+| **Mock-Backed** | Pre-Existing UI Gaps | `AnalyticsPage.jsx`, `FinancialIntelligencePage.jsx`, `NdrRecoveryPage.jsx`, `DashboardPage.jsx` (`capsuleSeries` & NDR/activity widgets), `SettingsPage.jsx` (local automation/privacy/notification prefs). |
+| **Blocked / Missing** | External Dependencies | Live PSTN calling (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_SIP_TRUNK_ID_VOBIZ`, `CALLING_SIP_CALLER_ID`, `SARVAM_API_KEY`, optional `OPENAI_API_KEY`, Vobiz DLT/KYC, LiveKit Egress storage), Meta WhatsApp Cloud API (`NOT IMPLEMENTED`), production PostgreSQL & secrets. |
+
+---
+
+## 🚀 Local Setup & Deployment
+
+<details>
+<summary><strong>Prerequisites, Installation & Run Commands</strong></summary>
 
 ### Prerequisites
-- **Java:** JDK `17` or `21` LTS
-- **Node.js:** `20+` and `npm`
-- **Python:** `3.12+` (NVIDIA CUDA 12.6 GPU with `>= 6 GB` VRAM recommended for 4-bit `ai-service`; CPU fallback supported)
-- **Database:** PostgreSQL `16+` or a Supabase PostgreSQL project
+- **Java:** JDK `17` or `21` + Maven (`3.9+` or `./mvnw`)
+- **Node.js:** `24.x` (for `voice-service` and frontend)
+- **Python:** `3.12+` (CUDA 12.6 GPU with `>=6 GB` VRAM recommended for `ai-service`)
+- **Database:** PostgreSQL `16+` / Supabase (or `test` profile H2 for local evaluation)
 
 ### 1. Environment Configuration
 ```powershell
 Copy-Item .env.example .env
-# Populate JWT_SECRET (>= 32 chars) and your PostgreSQL or Supabase credentials in .env
+# Populate JWT_SECRET (>= 32 chars), CALLING_WEBHOOK_SECRET (>= 32 chars),
+# CALLING_EVIDENCE_SECRET (distinct, >= 32 chars), and PostgreSQL credentials.
 ```
 
-### 2. OCR Microservice (`port 8091`)
+### 2. Start Services Locally
 ```powershell
-cd ocr-service
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8091
+# Terminal 1 — OCR Microservice (:8091)
+cd ocr-service; python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8091
+
+# Terminal 2 — AI Microservice (:8092)
+cd ai-service; python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8092
+
+# Terminal 3 — Voice Service (:3104, DRY_RUN)
+cd voice-service; npm ci; npm start
+
+# Terminal 4 — Spring Boot Backend (:8080)
+cd server; mvn spring-boot:run
+
+# Terminal 5 — React Frontend (:5173)
+npm ci; npm run dev
 ```
 
-### 3. Qwen3-VL AI Microservice (`port 8092`)
-```powershell
-cd ai-service
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# Optional for NVIDIA CUDA GPUs on Windows:
-.\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps torch torchvision --index-url https://download.pytorch.org/whl/cu126
+### 3. Production Hardening Notes
+- Activate `SPRING_PROFILES_ACTIVE=prod` (enforces `CallingProdSecurityGuard`, disables Swagger, Voice Lab, PSTN Pilot, and Simulator, and defaults `CALLING_DISPATCH_MODE=DRY_RUN` and `CALLING_REVIEW_ONLY_MODE=true`).
+- See [docker-compose.yml](docker-compose.yml) and [.github/workflows/calling-ci.yml](.github/workflows/calling-ci.yml) for containerized deployment and CI gates.
 
-# Download Qwen/Qwen3-VL-2B-Instruct weights (~3.97 GB) into git-ignored ./models
-$env:HF_HUB_DISABLE_XET = "1"
-.\.venv\Scripts\python.exe scripts\download_model.py
-
-.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8092
-```
-
-### 4. Spring Boot Backend (`port 8080`)
-```powershell
-cd server
-.\mvnw.cmd spring-boot:run
-```
-
-### 5. React Frontend (`port 5173`)
-```powershell
-npm install
-npm run dev
-```
-
-### Health-Check Verification
-- Backend JDBC Health: `GET http://127.0.0.1:8080/api/v1/health`
-- OCR Service Health: `GET http://127.0.0.1:8091/health`
-- Qwen AI Service Health: `GET http://127.0.0.1:8092/health`
+</details>
 
 ---
 
-## 9. Environment Variables Reference
+## 📚 Additional Documentation
 
-| Group | Variable | Required | Example / Default | Purpose |
-|---|---|---|---|---|
-| **Database** | `SPRING_PROFILES_ACTIVE` | Yes | `local` / `supabase` | Active Spring profile |
-| **Database** | `SPRING_DATASOURCE_URL` | Optional | `jdbc:postgresql://...` | Explicit JDBC URL override |
-| **Database** | `SUPABASE_DB_HOST` / `SUPABASE_DB_PASSWORD` | When `supabase` | `aws-0-region.pooler.supabase.com` | Supabase Session Pooler host & secret |
-| **Security** | `JWT_SECRET` | Yes (Prod) | `<min-32-char-secret>` | HMAC-SHA256 JWT signing key |
-| **Security** | `CORS_ALLOWED_ORIGINS` | Yes | `http://localhost:5173` | Permitted browser origins |
-| **Storage** | `INTAKE_STORAGE_MODE` | No | `PRIVATE_LOCAL` / `SUPABASE` | Screenshot object storage backend |
-| **Integrations** | `INTEGRATION_ENCRYPTION_SECRET` | Yes (Prod) | `<aes-256-master-secret>` | Encrypts store OAuth/API credentials |
-| **OCR** | `ORDEXA_OCR_BASE_URL` | No | `http://127.0.0.1:8091` | OCR microservice base URL |
-| **OCR** | `ORDEXA_OCR_MODEL_PROFILE` | No | `mobile_v5` | `mobile_v5` / `server_v5` |
-| **AI (Qwen)** | `ORDEXA_AI_BASE_URL` | No | `http://127.0.0.1:8092` | Qwen AI microservice base URL |
-| **AI (Qwen)** | `ORDEXA_AI_QUANTIZATION_MODE` | No | `auto` | `auto` / `nf4_4bit` / `fp16` / `bf16` / `cpu_fp32` |
-| **AI (Qwen)** | `ORDEXA_AI_MAX_NEW_TOKENS` | No | `640` | Token budget for structured JSON generation |
-| **Calling** | `CALLING_PROVIDER` | No | `SANDBOX` | Keep `SANDBOX` to prevent live PSTN calls |
-| **Voice** | `CALLING_DISPATCH_MODE` | No | `DRY_RUN` | Keep `DRY_RUN` in development |
-
-See [`.env.example`](.env.example) for the complete list.
+- **[NORTHSTAR Complete Project Knowledge Base](docs/NORTHSTAR_COMPLETE_PROJECT_KNOWLEDGE_BASE.md)** — Comprehensive 18-chapter technical reference designed for Google Gemini Notebook, onboarding, and deep architectural review.
+- **[Documentation Changelog](docs/NORTHSTAR_DOCUMENTATION_CHANGELOG.md)** — Summary of verified sources, documentation updates, and verification boundaries.
+- **[Post-Merge Verification Reports](audit/final-system-verification/)** — Full regression, pipeline, security, database, and production readiness reports.
 
 ---
 
-## 10. REST API Surface (`/api/v1`)
+## 👥 Project Contributors
 
-| Domain | Controller | Key Endpoints |
-|---|---|---|
-| **Health** | `HealthController` | `GET /api/v1/health`, `GET /api/v1/health/envelope` |
-| **Auth & Workspaces** | `AuthController`, `UserController`, `MerchantWorkspaceController` | `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`, `/select-workspace`, `GET /api/v1/users/me`, `GET/POST /api/v1/merchants/{id}/members` |
-| **Unified Intake** | `OrderIntakeController` | `GET /api/v1/intake/overview`, `POST /api/v1/intake/manual`, `POST /api/v1/intake/csv/upload`, `POST /api/v1/intake/whatsapp/screenshots` |
-| **Canonical Validation** | `OrderIntakeController` | `POST /api/v1/intake/drafts/{draftId}/validate`, `GET .../validation`, `PATCH .../fields`, `POST .../approve`, `POST .../reject`, `POST .../clarification`, `GET .../history` |
-| **Store Integrations** | `StoreIntegrationsController` | Shopify OAuth/callback/sync/HMAC webhooks & WooCommerce connection/webhooks under `/api/v1/integrations/**` |
-| **Vision OCR** | `OcrDocumentController` | `POST /api/v1/ocr/documents`, `GET /api/v1/ocr/documents/{id}`, `GET .../result`, `POST .../retry`, `GET /api/v1/ocr/health` |
-| **Qwen AI Intelligence** | `AiIntelligenceController` | `POST /api/v1/ai/conversations/{id}/analyze`, `GET .../analysis`, `GET .../intents`, `PATCH /api/v1/ai/intents/{id}`, `POST /api/v1/ai/analyses/{id}/review`, `GET /api/v1/ai/health` |
-| **Orders & Customers** | `OrderController`, `CustomerController` | `GET/POST /api/v1/orders`, `PATCH /api/v1/orders/{id}`, `POST .../status`, `GET /api/v1/customers`, `GET /api/v1/customers/{id}/orders` |
-| **Customer Intelligence** | `CustomerIntelligenceController` | `GET /api/v1/intelligence/overview`, `/graph`, `/customers/{id}`, `/segments`, `/products`, `/products/co-purchases` |
-| **RTO Risk Engine** | `RtoRiskController` | `GET /api/v1/risk/orders/{orderId}`, `POST .../assess`, `GET .../history`, `GET /api/v1/risk/analytics`, `GET/PUT .../configuration`, `GET .../calibration`, `POST .../courier-events`, `GET .../pincodes/{pinCode}` |
-| **NBIE Rescue Engine** | `InterventionController`, `NbieRescueController` | `POST /api/v1/nbie/orders/{orderId}/recommend`, `GET /api/v1/nbie/interventions`, `POST .../approve`, `POST .../reject`, `POST .../execute`, `POST /api/v1/nbie/whatsapp/send`, `POST .../outcomes/{orderId}`, `GET .../analytics`, `GET/PUT .../policies` |
-| **AI Calling** | `CallingController`, `CallingWebhookController` | `GET /api/v1/calling/overview`, `/sessions`, `POST /api/v1/calling/sync-cod-orders`, `POST /api/v1/calling/webhooks/provider` |
-
----
-
-## 11. Testing & Verification
-
-```powershell
-# 1. Spring Boot Backend Unit, Security & End-to-End Pipeline Suite (88 tests)
-cd server
-.\mvnw.cmd test -B
-
-# 2. Frontend Production Bundle Verification
-npm run build
-
-# 3. OCR Microservice Test Suite
-cd ocr-service
-.\.venv\Scripts\python.exe -m pytest tests/test_ocr_service.py -v
-
-# 4. Qwen3-VL AI Microservice Unit & Live GPU Evaluation Suite
-cd ai-service
-$env:ORDEXA_AI_LOCAL_FILES_ONLY = "true"
-.\.venv\Scripts\python.exe -m pytest tests/test_ai_service.py -v
-```
-
-- **Docker Note:** `PostgresTestcontainersIntegrationTest` requires a running Docker daemon and is automatically skipped when Docker is absent.
-- **GPU Note:** `test_live_qwen3_vl_evaluation_dataset` runs automatically when `Qwen/Qwen3-VL-2B-Instruct` weights are present in `ai-service/models/`.
-
----
-
-## 12. Security, Privacy & Multi-Tenant Isolation
-
-- **Zero Cross-Tenant Leakage:** Every entity, repository query, AI context assembly, storage path, and REST controller derives `merchantId` strictly from the authenticated `TenantContext` JWT—never from client-supplied payloads.
-- **Hardened HTTP & Session Security:** Short-lived in-memory access tokens, rotated SHA-256 hashed `HttpOnly` refresh cookies with replay revocation, auth endpoint rate limiting (`AuthRateLimitFilter`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`.
-- **Private Evidence Handling:** Customer chat screenshots are never exposed via public bucket URLs; viewing requires short-lived HMAC-signed streaming tokens. Model weights, `.venv` directories, and `.env` secrets are excluded from Git.
-- **Communication Compliance:** Outbound interventions enforce explicit customer consent (`GRANTED`), TRAI DND hours, per-order/24h contact caps, and `SANDBOX` / `DRY_RUN` defaults.
-
----
-
-## 13. Development Roadmap
-
-- **Implemented:** Multi-Tenant Auth & RBAC (`V1`–`V2`), Orders & Customers (`V3`), Customer Intelligence Graph (`V4`), AI Calling Backend & Dashboard (`V5`), NBIE Core (`V6`), Unified Order Intake Foundation (`V7`), Vision OCR Microservice (`V8`), Qwen3-VL AI Intelligence Layer (`V9`), Phase 2 Canonical Data Validation Engine (`V10`), Phase 4 Advanced RTO Risk Engine & Phase 5 NBIE Rescue Workflows (`V11`).
-- **In Progress / Production Activation Pending:** Live SIP trunk & DLT/KYC activation for `voice-service`, live Meta WhatsApp Business Cloud API credentials, live courier webhook credentials (Delhivery/Shiprocket), and live Supabase production cutover verification.
-- **Planned:** External postal `PincodeLookupProvider` integration, Amazon/Flipkart marketplace adapters, and a separate post-NBIE Final Order Decision Engine.
+Based on verified repository commit history (`git shortlog -sn --no-merges HEAD`):
+- **Manik Mehra** — Core NORTHSTAR / ORDEXA architecture, Unified Order Intake, OCR & Qwen3-VL AI pipelines, Customer Intelligence Graph, RTO Engine V2, NBIE, and system integration.
+- **Kanav-prog** — NORTHSTAR AI Calling Agent (`feat/northstar-ai-calling-agent`), durable dispatch outbox, Sarvam/OpenAI/LiveKit voice runtime, Business Action Queue, and Voice Lab.
