@@ -1,7 +1,7 @@
 package com.ordexa.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.ordexa.testing.PostgresTestEnv;
 
 import com.ordexa.auth.dto.AuthSessionResponse;
 import com.ordexa.auth.dto.LoginRequest;
@@ -52,9 +52,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest
 class LivePostgresMultiTenantIntegrationTest {
 
-    private static final String PG_URL = "jdbc:postgresql://127.0.0.1:5433/ordexa_test_db";
-    private static final String PG_USER = "ordexa_app";
-    private static final String PG_PASS = "";
+    private static final String PG_URL = PostgresTestEnv.url();
+    private static final String PG_USER = PostgresTestEnv.username();
+    private static final String PG_PASS = PostgresTestEnv.password();
 
     @DynamicPropertySource
     static void registerPostgresProperties(DynamicPropertyRegistry registry) {
@@ -68,13 +68,12 @@ class LivePostgresMultiTenantIntegrationTest {
 
     @BeforeAll
     static void checkLocalPostgresReachable() {
-        boolean reachable = false;
-        try (Connection conn = DriverManager.getConnection(PG_URL, PG_USER, PG_PASS)) {
-            reachable = conn.isValid(2);
-        } catch (Exception ignored) {
-            reachable = false;
-        }
-        assumeTrue(reachable, "Local PostgreSQL cluster on 127.0.0.1:5433 is not reachable");
+        PostgresTestEnv.ensureReachable(
+                PG_URL,
+                PG_USER,
+                PG_PASS,
+                PostgresTestEnv.isRequired(),
+                "Local PostgreSQL cluster on 127.0.0.1:5433 is not reachable");
     }
 
     @AfterEach

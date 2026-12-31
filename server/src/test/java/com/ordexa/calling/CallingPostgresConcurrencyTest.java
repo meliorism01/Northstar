@@ -2,8 +2,7 @@ package com.ordexa.calling;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
-
+import com.ordexa.testing.PostgresTestEnv;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.persistence.EntityManager;
 import java.sql.DriverManager;
@@ -20,27 +19,37 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:postgresql://127.0.0.1:5433/ordexa_test_db",
-        "spring.datasource.username=ordexa_app", "spring.datasource.password=",
-        "spring.datasource.driver-class-name=org.postgresql.Driver"
-})
+@SpringBootTest(properties = "spring.datasource.driver-class-name=org.postgresql.Driver")
 @Import(CallingCallbackFixture.Daytime.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class CallingPostgresConcurrencyTest extends CallingCallbackFixture {
+    private static final String PG_URL = PostgresTestEnv.url();
+    private static final String PG_USER = PostgresTestEnv.username();
+    private static final String PG_PASS = PostgresTestEnv.password();
+
+    @DynamicPropertySource
+    static void postgresProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> PG_URL);
+        registry.add("spring.datasource.username", () -> PG_USER);
+        registry.add("spring.datasource.password", () -> PG_PASS);
+    }
+
     @Autowired PlatformTransactionManager transactions;
 
     @BeforeAll
     static void localDatabase() {
-        try (var conn = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:5433/ordexa_test_db", "ordexa_app", "")) {
-            assumeTrue(conn.isValid(2));
-        } catch (java.sql.SQLException unavailable) {
-            assumeTrue(false, "Dedicated native PostgreSQL test database unavailable");
-        }
+        PostgresTestEnv.ensureReachable(
+                PG_URL,
+                PG_USER,
+                PG_PASS,
+                PostgresTestEnv.isRequired(),
+                "Dedicated native PostgreSQL test database unavailable");
     }
 
     @Test

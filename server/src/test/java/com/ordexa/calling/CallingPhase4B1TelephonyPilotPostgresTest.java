@@ -26,6 +26,7 @@ import com.ordexa.order.repository.OrderRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.math.BigDecimal;
 import java.sql.Connection;
+import com.ordexa.testing.PostgresTestEnv;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.Clock;
@@ -61,10 +62,9 @@ import org.springframework.test.web.servlet.MvcResult;
 @ActiveProfiles("test")
 class CallingPhase4B1TelephonyPilotPostgresTest {
 
-    private static final String PG_URL =
-            System.getenv().getOrDefault("NORTHSTAR_TEST_PG_URL", "jdbc:postgresql://127.0.0.1:5433/ordexa_test_db");
-    private static final String PG_USER = System.getenv().getOrDefault("NORTHSTAR_TEST_PG_USER", "ordexa_app");
-    private static final String PG_PASS = System.getenv().getOrDefault("NORTHSTAR_TEST_PG_PASSWORD", "");
+    private static final String PG_URL = PostgresTestEnv.url();
+    private static final String PG_USER = PostgresTestEnv.username();
+    private static final String PG_PASS = PostgresTestEnv.password();
     private static final String SCHEMA = "phase4b1_" + UUID.randomUUID().toString().replace("-", "");
     private static final String ALLOWLISTED_DEV_PHONE = "+919811990001";
 
@@ -91,10 +91,13 @@ class CallingPhase4B1TelephonyPilotPostgresTest {
     }
 
     @BeforeAll
-    static void verifyPostgres() throws Exception {
-        try (Connection conn = DriverManager.getConnection(PG_URL, PG_USER, PG_PASS)) {
-            org.junit.jupiter.api.Assumptions.assumeTrue(conn.isValid(2), "Dedicated native PostgreSQL unavailable");
-        }
+    static void verifyPostgres() {
+        PostgresTestEnv.ensureReachable(
+                PG_URL,
+                PG_USER,
+                PG_PASS,
+                PostgresTestEnv.isRequired(),
+                "Dedicated native PostgreSQL unavailable");
     }
 
     @Autowired private MockMvc mockMvc;

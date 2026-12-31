@@ -2,7 +2,7 @@ package com.ordexa.calling;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.ordexa.testing.PostgresTestEnv;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
@@ -79,24 +79,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class CallingUnifiedEnrollmentPostgresTest extends CallingCallbackFixture {
 
-    private static final String URL = "jdbc:postgresql://127.0.0.1:5433/ordexa_test_db";
+    private static final String URL = PostgresTestEnv.url();
+    private static final String USER = PostgresTestEnv.username();
+    private static final String PASSWORD = PostgresTestEnv.password();
     private static final String SCHEMA = "enroll_" + UUID.randomUUID().toString().replace("-", "");
 
     @DynamicPropertySource
     static void postgresSchema(DynamicPropertyRegistry r) {
         r.add("spring.datasource.url", () -> URL + "?currentSchema=" + SCHEMA);
-        r.add("spring.datasource.username", () -> "ordexa_app");
-        r.add("spring.datasource.password", () -> "");
+        r.add("spring.datasource.username", () -> USER);
+        r.add("spring.datasource.password", () -> PASSWORD);
         r.add("spring.flyway.schemas", () -> SCHEMA);
     }
 
     @BeforeAll
     static void checkPostgres() {
-        try (var conn = DriverManager.getConnection(URL, "ordexa_app", "")) {
-            assumeTrue(conn.isValid(2), "Dedicated native PostgreSQL unavailable");
-        } catch (Exception unavailable) {
-            assumeTrue(false, "Dedicated native PostgreSQL unavailable");
-        }
+        PostgresTestEnv.ensureReachable(
+                URL,
+                USER,
+                PASSWORD,
+                PostgresTestEnv.isRequired(),
+                "Dedicated native PostgreSQL unavailable");
     }
 
     @Autowired private OrderRepository orderRepository;

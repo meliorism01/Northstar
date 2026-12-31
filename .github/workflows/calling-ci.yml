@@ -2,7 +2,7 @@ name: NORTHSTAR Calling CI (Offline, Zero Paid Providers)
 
 on:
   push:
-    branches: ["main", "feat/calling-*"]
+    branches: ["main", "feat/calling-*", "feat/northstar-*"]
   pull_request:
     branches: ["main"]
 
@@ -43,11 +43,19 @@ jobs:
         env:
           SARVAM_API_KEY: ""
           OPENAI_API_KEY: ""
-      - name: Run offline telephony config preflight
-        run: node scripts/livekit-vobiz-preflight.mjs --offline || true
+      - name: Verify offline telephony config preflight fails closed with valid JSON
+        run: |
+          node scripts/livekit-vobiz-preflight.mjs --offline --json --pilot-env /nonexistent-ci-pilot.env | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            if (d.overallStatus !== 'BLOCKED' || d.callsPlaced !== 0) {
+              console.error('Unexpected offline preflight output:', d.overallStatus, d.callsPlaced);
+              process.exit(1);
+            }
+            console.log('Offline preflight verified:', d.overallStatus, 'callsPlaced=' + d.callsPlaced);
+          "
 
   backend-java-postgres:
-    name: Spring Boot Tests & Flyway Migrations (PostgreSQL 16)
+    name: Spring Boot Tests & Flyway Migrations (H2 + PostgreSQL 16)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -73,13 +81,73 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - run: chmod +x mvnw && ./mvnw -B -Pjava21 package
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: voice-service/package-lock.json
+      - name: Install voice-service dependencies for cross-runtime Java integration tests
+        working-directory: voice-service
+        run: npm ci
+      - name: Verify Maven package (H2 tests isolated; native PostgreSQL 16 required)
+        run: chmod +x mvnw && ./mvnw -B -Pjava21 package
         env:
-          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5433/ordexa_test_db
-          SPRING_DATASOURCE_USERNAME: ordexa_app
-          SPRING_DATASOURCE_PASSWORD: ci-disposable-pg-password
+          # Intentionally do NOT set SPRING_DATASOURCE_* globally so H2 @ActiveProfiles("test")
+          # suites keep jdbc:h2:mem:ordexa_test with org.h2.Driver.
+          NORTHSTAR_TEST_PG_URL: jdbc:postgresql://127.0.0.1:5433/ordexa_test_db
+          NORTHSTAR_TEST_PG_USER: ordexa_app
+          NORTHSTAR_TEST_PG_PASSWORD: ci-disposable-pg-password
+          NORTHSTAR_REQUIRE_NATIVE_PG: "true"
           CALLING_PROVIDER: SANDBOX
           CALLING_DISPATCH_MODE: DRY_RUN
+          SARVAM_API_KEY: ""
+          OPENAI_API_KEY: ""
+      - name: Fail if any required native PostgreSQL integration suite executed zero tests or skipped
+        run: |
+          python3 - <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+
+          required = [
+              "com.ordexa.auth.LivePostgresMultiTenantIntegrationTest",
+              "com.ordexa.calling.CallingDispatchPostgresTest",
+              "com.ordexa.calling.CallingPhase3AConversationalIntegrationTest",
+              "com.ordexa.calling.CallingPhase3DBusinessActionsPostgresIntegrationTest",
+              "com.ordexa.calling.CallingPhase4AIntegratedAcceptancePostgresTest",
+              "com.ordexa.calling.CallingPhase4B1TelephonyPilotPostgresTest",
+              "com.ordexa.calling.CallingPostgresConcurrencyTest",
+              "com.ordexa.calling.CallingUnifiedEnrollmentPostgresTest",
+          ]
+          report_dir = "target/surefire-reports"
+          failed = []
+          for cls in required:
+              path = os.path.join(report_dir, f"TEST-{cls}.xml")
+              if not os.path.isfile(path):
+                  failed.append(f"{cls}: missing report {path}")
+                  continue
+              root = ET.parse(path).getroot()
+              tests = int(root.attrib.get("tests", "0"))
+              skipped = int(root.attrib.get("skipped", "0"))
+              failures = int(root.attrib.get("failures", "0"))
+              errors = int(root.attrib.get("errors", "0"))
+              print(f"OK_CHECK {cls}: tests={tests} skipped={skipped} failures={failures} errors={errors}")
+              if tests < 1 or skipped > 0 or failures > 0 or errors > 0:
+                  failed.append(f"{cls}: tests={tests} skipped={skipped} failures={failures} errors={errors}")
+
+          tc_path = os.path.join(report_dir, "TEST-com.ordexa.PostgresTestcontainersIntegrationTest.xml")
+          if os.path.isfile(tc_path):
+              tc = ET.parse(tc_path).getroot()
+              print(
+                  f"TESTCONTAINERS com.ordexa.PostgresTestcontainersIntegrationTest: "
+                  f"tests={tc.attrib.get('tests')} skipped={tc.attrib.get('skipped')} "
+                  f"failures={tc.attrib.get('failures')} errors={tc.attrib.get('errors')}"
+              )
+
+          if failed:
+              print("REQUIRED POSTGRESQL TEST CHECK FAILED:", file=sys.stderr)
+              for line in failed:
+                  print("  - " + line, file=sys.stderr)
+              sys.exit(1)
+          PY
 
   frontend-build-and-secrets:
     name: Frontend Production Build & Secret Scan
@@ -95,7 +163,7 @@ jobs:
       - run: npm run build
       - name: Scan source and dist for leaked secret patterns
         run: |
-          if grep -rnE 'sk_live_|BEGIN (RSA |EC )?PRIVATE KEY|AIza[0-9A-Za-z_-]{20,}' src/ dist/ server/src/main/ voice-service/src/; then
+          if grep -rnE 'sk_live_|BEGIN (RSA |EC )?PRIVATE KEY|AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,}|AKIA[0-9A-Z]{16}' src/ dist/ server/src/main/ voice-service/src/; then
             echo "Potential secret detected!"
             exit 1
           fi

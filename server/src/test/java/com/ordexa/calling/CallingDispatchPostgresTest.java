@@ -1,7 +1,7 @@
 package com.ordexa.calling;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.ordexa.testing.PostgresTestEnv;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -25,28 +25,32 @@ import org.springframework.test.context.DynamicPropertySource;
 
 @SpringBootTest(properties = "spring.datasource.driver-class-name=org.postgresql.Driver")
 class CallingDispatchPostgresTest extends CallingDispatchRegressionTest {
-    private static final String PASSWORD = System.getenv("NORTHSTAR_PHASE2C_DB_PASSWORD");
-    private static final String USER = PASSWORD == null ? "ordexa_app" : "northstar_phase0_app";
-    private static final String URL = "jdbc:postgresql://127.0.0.1:5433/" +
-            (PASSWORD == null ? "ordexa_test_db" : "northstar_phase2c");
-    private static final String SCHEMA = PASSWORD == null ? "dispatch_" + UUID.randomUUID().toString().replace("-", "") : "public";
+    private static final String PHASE2C_PASSWORD = System.getenv("NORTHSTAR_PHASE2C_DB_PASSWORD");
+    private static final boolean USE_PHASE2C_LEGACY =
+            PHASE2C_PASSWORD != null && System.getenv("NORTHSTAR_TEST_PG_URL") == null;
+    private static final String PASSWORD = USE_PHASE2C_LEGACY ? PHASE2C_PASSWORD : PostgresTestEnv.password();
+    private static final String USER = USE_PHASE2C_LEGACY ? "northstar_phase0_app" : PostgresTestEnv.username();
+    private static final String URL = USE_PHASE2C_LEGACY
+            ? "jdbc:postgresql://127.0.0.1:5433/northstar_phase2c"
+            : PostgresTestEnv.url();
+    private static final String SCHEMA = USE_PHASE2C_LEGACY ? "public" : "dispatch_" + UUID.randomUUID().toString().replace("-", "");
 
     @DynamicPropertySource
     static void nativeDatabase(DynamicPropertyRegistry r) {
         r.add("spring.datasource.url", () -> URL + "?currentSchema=" + SCHEMA);
         r.add("spring.datasource.username", () -> USER);
-        r.add("spring.datasource.password", () -> PASSWORD == null ? "" : PASSWORD);
+        r.add("spring.datasource.password", () -> PASSWORD);
         r.add("spring.flyway.schemas", () -> SCHEMA);
     }
 
     @BeforeAll
-    static void localOnly() throws Exception {
-        try (var connection = DriverManager.getConnection(URL, USER, PASSWORD == null ? "" : PASSWORD)) {
-            assertThat(connection.isValid(2)).isTrue();
-        } catch (java.sql.SQLException unavailable) {
-            if (PASSWORD != null) throw unavailable;
-            assumeTrue(false, "Dedicated native PostgreSQL unavailable");
-        }
+    static void localOnly() {
+        PostgresTestEnv.ensureReachable(
+                URL,
+                USER,
+                PASSWORD,
+                USE_PHASE2C_LEGACY || PostgresTestEnv.isRequired(),
+                "Dedicated native PostgreSQL unavailable");
     }
 
     @Autowired DispatchOutbox outbox;

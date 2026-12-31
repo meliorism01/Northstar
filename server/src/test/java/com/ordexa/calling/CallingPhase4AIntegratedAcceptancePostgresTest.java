@@ -32,6 +32,7 @@ import com.ordexa.risk.service.RtoRiskAssessmentService;
 import java.io.File;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import com.ordexa.testing.PostgresTestEnv;
 import java.sql.DriverManager;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -86,7 +87,9 @@ import org.springframework.test.web.servlet.MvcResult;
 @ActiveProfiles("test")
 class CallingPhase4AIntegratedAcceptancePostgresTest {
 
-    private static final String PG_URL = "jdbc:postgresql://127.0.0.1:5433/ordexa_test_db";
+    private static final String PG_URL = PostgresTestEnv.url();
+    private static final String PG_USER = PostgresTestEnv.username();
+    private static final String PG_PASS = PostgresTestEnv.password();
     private static final String SCHEMA = "phase4a_" + UUID.randomUUID().toString().replace("-", "");
     private static final String WEBHOOK_KEY = "wh-" + UUID.randomUUID() + UUID.randomUUID();
     private static final String EVIDENCE_KEY = "ev-" + UUID.randomUUID() + UUID.randomUUID();
@@ -94,8 +97,8 @@ class CallingPhase4AIntegratedAcceptancePostgresTest {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> PG_URL + "?currentSchema=" + SCHEMA);
-        registry.add("spring.datasource.username", () -> "ordexa_app");
-        registry.add("spring.datasource.password", () -> "");
+        registry.add("spring.datasource.username", () -> PG_USER);
+        registry.add("spring.datasource.password", () -> PG_PASS);
         registry.add("spring.flyway.schemas", () -> SCHEMA);
         registry.add("ordexa.calling.webhook-secret", () -> WEBHOOK_KEY);
         registry.add("ordexa.calling.evidence-secret", () -> EVIDENCE_KEY);
@@ -108,11 +111,12 @@ class CallingPhase4AIntegratedAcceptancePostgresTest {
 
     @BeforeAll
     static void checkPostgres() {
-        try (var conn = DriverManager.getConnection(PG_URL, "ordexa_app", "")) {
-            org.junit.jupiter.api.Assumptions.assumeTrue(conn.isValid(2), "Dedicated native PostgreSQL unavailable");
-        } catch (Exception unavailable) {
-            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Dedicated native PostgreSQL unavailable");
-        }
+        PostgresTestEnv.ensureReachable(
+                PG_URL,
+                PG_USER,
+                PG_PASS,
+                PostgresTestEnv.isRequired(),
+                "Dedicated native PostgreSQL unavailable");
     }
 
     @LocalServerPort private int port;
